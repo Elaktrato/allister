@@ -249,6 +249,7 @@ The universal backup includes these settings and the uploaded fonts. A restore s
 | `POST /settings/backup/target` | Save the upload target (`target` none, webdav or s3, the WebDAV and S3 fields, `allow_http`); a secret left empty is kept, `clear=webdav_password` or `clear=s3_secret_key` removes one |
 | `POST /settings/backup/password` | Set the backup password (`password`, `password_confirm`) or remove it (`action=clear`) |
 | `POST /settings/backup/now`, `POST /settings/backup/test` | Run a backup now; test the saved target |
+| `POST /settings/backup/cleanup` | Delete the unused images in `covers/` now (refused while a restore runs) |
 | `POST /settings/tags/{id}`, `POST /settings/tags/{id}/delete` | Rename an own tag (`name`; a name that differs from another tag's only by case merges the two: the entries of both keep one tag, the existing one) or delete it from every entry. Tag names are one line of 1 to 40 characters, unique regardless of case, and keep the spelling first typed |
 | `/settings/plugins/{id}` | A plugin's settings: title language, home view and status, table columns and, for Games, the inactivity cutoff (see [Plugin settings](#plugin-settings)) |
 | `/appearance.css?v=...` | The generated stylesheet of the appearance settings (linked by every page) |
@@ -298,7 +299,7 @@ Schedules are not fetched while a calendar app polls: the database answers, and 
 - A live overview of an item that is not saved makes two AniList requests (details, then recommendations). Both are cached for 10 minutes.
 - The JSON export builds the whole list in memory (fine for a few thousand entries).
 - A restored AVIF cover is recognised by the file's main brand only. A rare AVIF file that declares another main brand is restored without its cover.
-- Files of removed or re-matched entries are not deleted from `covers/` (see Disk use in the README).
+- Images of removed or re-matched entries stay in `covers/` until the next cleanup: Allister deletes unused ones once a day (never a file younger than 24 hours), and Settings > Backup > Unused images does it at once.
 - When AniList answers with unusable data, the search page says "unavailable" instead of naming the cause.
 - An edited colour palette is one scheme; System's light/dark switch applies to the presets only. Contrast is checked for the listed pairs, not for every combination a page shows. Midnight keeps the original look's two known shortfalls, faint text (4.24:1 on the page, 3.75:1 on panels) and input borders (below 3:1); every other preset meets 4.5:1 for text and 3:1 for input borders.
 - The import progress bar sets its width with an inline style, the one thing on the way to a strict Content-Security-Policy without `style-src 'unsafe-inline'`.
