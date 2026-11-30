@@ -807,3 +807,35 @@ func (s *Store) SetBackupState(ctx context.Context, st BackupState) error {
 	}
 	return s.Set(ctx, keyBackupState, string(b))
 }
+
+const keyCoverSweep = "covers.sweep"
+
+// CoverSweepState is the result of the last sweep of unused images.
+type CoverSweepState struct {
+	At      time.Time
+	Removed int
+	Bytes   int64
+	Error   string
+}
+
+// CoverSweep returns the stored result of the last sweep (zero when none).
+func (s *Store) CoverSweep(ctx context.Context) (CoverSweepState, error) {
+	var st CoverSweepState
+	v, ok, err := s.Get(ctx, keyCoverSweep)
+	if err != nil || !ok {
+		return st, err
+	}
+	if err := json.Unmarshal([]byte(v), &st); err != nil {
+		return CoverSweepState{}, fmt.Errorf("settings: read image sweep state: %w", err)
+	}
+	return st, nil
+}
+
+// SetCoverSweep stores st.
+func (s *Store) SetCoverSweep(ctx context.Context, st CoverSweepState) error {
+	b, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	return s.Set(ctx, keyCoverSweep, string(b))
+}

@@ -167,6 +167,17 @@
       {{end}}{{end}}
     </section>
 
+    {{with .Cleanup}}{{if .Available}}
+    <section id="cleanup" class="mt-10 max-w-2xl">
+      <h2 class="mb-2 text-lg font-semibold">Unused images</h2>
+      <p class="mb-4 text-sm text-slate-300">Covers, banners and photos that no item, series or person uses any more (after a removed entry, a new match or a restore) are deleted once a day. Files younger than 24 hours are always kept. A cleanup also waits while a restore runs.</p>
+      <p class="mb-4 text-sm text-slate-300" data-cleanup-status>Last cleanup: {{if .HasRun}}{{.LastRun}}. {{.Last}}{{if .LastError}} <span class="text-amber-200">It stopped on an error: {{.LastError}}</span>{{end}}{{else}}none yet.{{end}}</p>
+      <form method="post" action="/settings/backup/cleanup">
+        <button type="submit" class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Clean up unused images</button>
+      </form>
+    </section>
+    {{end}}{{end}}
+
     {{if .CanRestore}}
     <h2 class="mb-2 mt-10 text-lg font-semibold">Restore</h2>
     <p class="mb-3 max-w-2xl text-sm text-slate-300">By default, restoring adds the items of a backup that are not in your library yet. Items you already have are skipped and never overwritten, and nothing is deleted. Restored items are synced again in the background. Uploaded fonts are added; the appearance settings are restored only when this installation has none of its own.</p>

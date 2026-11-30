@@ -172,7 +172,7 @@ func run() error {
 		}
 	}
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(3)
 	go func() {
 		defer wg.Done()
 		queue.Run(workerCtx)
@@ -180,6 +180,13 @@ func run() error {
 	go func() {
 		defer wg.Done()
 		backups.Run(workerCtx)
+	}()
+	// Unused images are swept daily; a restore holds the same lock, so the two
+	// never overlap.
+	restoreLock := new(sync.Mutex)
+	go func() {
+		defer wg.Done()
+		sweepLoop(workerCtx, restoreLock, lib, settingsStore, coversDir)
 	}()
 
 	// No Read/WriteTimeout: uploads and slow responses must not be cut off.
@@ -203,6 +210,7 @@ func run() error {
 			CoversDir:    coversDir,
 			DataDir:      cfg.DataDir,
 			SafetyBackup: safetyBackup,
+			RestoreLock:  restoreLock,
 			Backups:      backupRunner,
 			BackupTarget: backupTarget,
 			Imports:      imports,
@@ -222,6 +230,37 @@ func run() error {
 	stopWorker()
 	wg.Wait()
 	return err
+}
+
+// Image sweep schedule: the first sweep shortly after start, then daily.
+const (
+	sweepFirst = 10 * time.Minute
+	sweepEvery = 24 * time.Hour
+)
+
+// sweepLoop removes the unused images of coversDir until ctx ends. A round
+// that finds a restore running is skipped.
+func sweepLoop(ctx context.Context, lock *sync.Mutex, lib *library.Library, st *settings.Store, coversDir string) {
+	wait := sweepFirst
+	for {
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+		wait = sweepEvery
+		res, err := web.SweepImages(ctx, lock, lib, st, coversDir, time.Now())
+		switch {
+		case errors.Is(err, web.ErrSweepBusy):
+			log.Printf("image sweep: skipped, a restore is running")
+		case err != nil:
+			log.Printf("image sweep: %v", err)
+		case res.Removed > 0:
+			log.Printf("image sweep: removed %d files (%d bytes)", res.Removed, res.Bytes)
+		}
+	}
 }
 
 // backupWriter adapts backup.Write for the automatic backups: the same file as

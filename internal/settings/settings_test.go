@@ -698,3 +698,19 @@ func TestSetBackupTargetIsAtomic(t *testing.T) {
 		t.Fatalf("password changed by a refused save: %q", v)
 	}
 }
+
+func TestCoverSweepRoundTrip(t *testing.T) {
+	s, _ := newStore(t)
+	ctx := context.Background()
+	if st, err := s.CoverSweep(ctx); err != nil || st != (CoverSweepState{}) {
+		t.Fatalf("zero: %+v %v", st, err)
+	}
+	want := CoverSweepState{At: time.Date(2026, 11, 30, 3, 0, 0, 0, time.UTC), Removed: 3, Bytes: 4096, Error: "e"}
+	if err := s.SetCoverSweep(ctx, want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.CoverSweep(ctx)
+	if err != nil || !got.At.Equal(want.At) || got.Removed != 3 || got.Bytes != 4096 || got.Error != "e" {
+		t.Fatalf("got %+v err %v", got, err)
+	}
+}

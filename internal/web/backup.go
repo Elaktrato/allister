@@ -37,6 +37,7 @@ type backupPage struct {
 	// Auto is the automatic backup section; overlay (a refused form) shows
 	// the posted values in it.
 	Auto    autoBackupView
+	Cleanup cleanupView
 	overlay func(*autoBackupView)
 }
 
@@ -74,6 +75,9 @@ func (s *server) backupPage(ctx context.Context, p backupPage) backupPage {
 		if p.Error == "" {
 			p.Error = "The automatic backup settings could not be read (see the log)."
 		}
+	}
+	if err := s.fillCleanup(ctx, &p); err != nil {
+		log.Printf("backup page: %v", err)
 	}
 	p.CanRestore = s.deps.DataDir != "" && s.deps.Library != nil
 	p.CanReplace = p.CanRestore && s.deps.SafetyBackup != nil

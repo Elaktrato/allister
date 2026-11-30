@@ -75,6 +75,9 @@ type Deps struct {
 	// up now"); when nil the page says automatic backups are not available
 	// and their routes answer 404.
 	Backups BackupRunner
+	// RestoreLock is shared with the image sweeper: a restore and a sweep never
+	// overlap. When nil the server uses a lock of its own.
+	RestoreLock *sync.Mutex
 	// BackupTarget builds the remote target from the saved settings for the
 	// test button (autobackup.TargetUploader.ConfiguredTarget); when nil the
 	// test route answers 404.
@@ -128,7 +131,7 @@ type server struct {
 	pickCap int
 	// restoreMu allows one backup restore at a time; maxBackupBody caps its
 	// upload; spoolHook (tests) sees the spooled temp file.
-	restoreMu     sync.Mutex
+	restoreMu     *sync.Mutex
 	maxBackupBody int64
 	spoolHook     func(path string)
 	// backupWrite produces the download (backup.Write; tests replace it).
@@ -196,8 +199,11 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 		deps.Appearance = appearance.NewService(st, nil)
 	}
 	s := &server{deps: deps, pages: parsePages(), cache: newDetailCache(now, cacheMaxEntries, cacheTTL),
-		recs: newRecCache(now, recCacheMaxEntries, cacheTTL), recTimeout: recTimeout, now: now, pickCap: defaultPickCap, rand: rand.IntN, maxBackupBody: maxBackupBody, backupWrite: backup.Write,
+		recs: newRecCache(now, recCacheMaxEntries, cacheTTL), recTimeout: recTimeout, now: now, pickCap: defaultPickCap, rand: rand.IntN, maxBackupBody: maxBackupBody, backupWrite: backup.Write, restoreMu: deps.RestoreLock,
 		appearance: deps.Appearance}
+	if s.restoreMu == nil {
+		s.restoreMu = new(sync.Mutex)
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("ok"))
@@ -241,6 +247,7 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 	mux.HandleFunc("POST /settings/backup/target", s.postBackupTarget)
 	mux.HandleFunc("POST /settings/backup/password", s.postBackupPassword)
 	mux.HandleFunc("POST /settings/backup/now", s.postBackupNow)
+	mux.HandleFunc("POST /settings/backup/cleanup", s.postBackupCleanup)
 	mux.HandleFunc("POST /settings/backup/test", s.postBackupTest)
 	s.mountLists(mux)
 	s.mountPlugins(mux)
