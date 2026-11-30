@@ -324,6 +324,42 @@ func (s *server) postBackupSchedule(w http.ResponseWriter, r *http.Request) {
 // secretNames names the target secrets the target form may clear.
 var secretNames = map[string]string{"webdav_password": "The WebDAV password", "s3_secret_key": "The S3 secret key"} //nolint:gosec // G101: field names and labels, no credentials
 
+// targetSecret describes the secret of an upload target.
+type targetSecret struct {
+	field, label, noun string
+	// address is the server the secret is sent to
+	address func(settings.BackupConfig) string
+}
+
+// targetSecrets are the secrets of the upload targets, by target.
+var targetSecrets = map[string]targetSecret{
+	settings.BackupTargetWebDAV: {"webdav_password", "WebDAV password", "password", func(c settings.BackupConfig) string { return c.WebDAVURL }},
+	settings.BackupTargetS3:     {"s3_secret_key", "secret key", "secret key", func(c settings.BackupConfig) string { return c.S3Endpoint }},
+}
+
+// sameServer reports whether the URLs a and b have the same scheme, host and
+// port (a missing port is the scheme's default).
+func sameServer(a, b string) bool {
+	ua, err := url.Parse(a)
+	if err != nil || ua.Hostname() == "" {
+		return false
+	}
+	ub, err := url.Parse(b)
+	if err != nil || ub.Hostname() == "" {
+		return false
+	}
+	port := func(u *url.URL) string {
+		if p := u.Port(); p != "" {
+			return p
+		}
+		if strings.EqualFold(u.Scheme, "http") {
+			return "80"
+		}
+		return "443"
+	}
+	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Hostname(), ub.Hostname()) && port(ua) == port(ub)
+}
+
 // textProblem says why a setting is refused, "" when it is acceptable.
 func textProblem(label, v string, max int) string {
 	if !utf8.ValidString(v) {
@@ -355,6 +391,14 @@ func urlProblem(label, v string, allowHTTP bool) string {
 	return ""
 }
 
+// readBackupSecret reads the stored backup secret field.
+func (s *server) readBackupSecret(ctx context.Context, field string) (string, error) {
+	if s.backupSecret != nil {
+		return s.backupSecret(ctx, field)
+	}
+	return s.deps.Settings.BackupSecret(ctx, field)
+}
+
 // postBackupTarget saves the upload target (POST /settings/backup/target).
 // A secret field left empty keeps the stored secret; clear=<field> removes
 // one secret and changes nothing else. Secrets are never shown again.
@@ -374,11 +418,20 @@ func (s *server) postBackupTarget(w http.ResponseWriter, r *http.Request) {
 			s.refuseAuto(w, r, "There is no such secret.", nil)
 			return
 		}
+		cfg, err := s.deps.Settings.BackupConfig(ctx)
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
 		if err := s.deps.Settings.ClearBackupSecret(ctx, field); err != nil {
 			s.internalError(w, r, err)
 			return
 		}
-		s.redirectBackup(w, r, name+" was removed.", "")
+		notice := name + " was removed."
+		if t, ok := targetSecrets[cfg.Target]; ok && t.field == field {
+			notice += " Uploads stop until a new " + t.noun + " is saved."
+		}
+		s.redirectBackup(w, r, notice, "")
 		return
 	}
 	cfg, err := s.deps.Settings.BackupConfig(ctx)
@@ -386,6 +439,7 @@ func (s *server) postBackupTarget(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	saved := cfg
 	get := func(k string) string { return strings.TrimSpace(f.Get(k)) }
 	target := get("target")
 	if target == "none" {
@@ -433,18 +487,11 @@ func (s *server) postBackupTarget(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	stored := func(field string) bool {
-		v, err := s.deps.Settings.BackupSecret(ctx, field)
-		return err == nil && v != ""
-	}
 	var missing string
 	switch target {
 	case settings.BackupTargetWebDAV:
-		switch {
-		case cfg.WebDAVURL == "":
+		if cfg.WebDAVURL == "" {
 			missing = "Please enter the WebDAV folder URL."
-		case davPass == "" && !stored("webdav_password"):
-			missing = "Please enter the WebDAV password."
 		}
 	case settings.BackupTargetS3:
 		switch {
@@ -454,27 +501,34 @@ func (s *server) postBackupTarget(w http.ResponseWriter, r *http.Request) {
 			missing = "Please enter the bucket."
 		case cfg.S3AccessKey == "":
 			missing = "Please enter the access key ID."
-		case s3Secret == "" && !stored("s3_secret_key"):
-			missing = "Please enter the secret key."
+		}
+	}
+	entered := map[string]string{"webdav_password": davPass, "s3_secret_key": s3Secret}
+	if t, ok := targetSecrets[target]; ok && missing == "" && entered[t.field] == "" {
+		// an empty replace field keeps the stored secret, but only for the
+		// server it was entered for
+		v, err := s.readBackupSecret(ctx, t.field)
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		switch {
+		case v == "":
+			missing = "Please enter the " + t.label + "."
+		case saved.Target != target || !sameServer(t.address(saved), t.address(cfg)):
+			missing = "Please enter the " + t.noun + " again for the new server."
 		}
 	}
 	if missing != "" {
 		refuse(missing)
 		return
 	}
-	if err := s.deps.Settings.SetBackupConfig(ctx, cfg); err != nil {
+	// one transaction: a failed write never leaves a new server with the old
+	// secret
+	if err := s.deps.Settings.SetBackupTarget(ctx, cfg, entered); err != nil {
 		log.Printf("backup settings: %v", err)
 		refuse("These settings could not be saved (see the log).")
 		return
-	}
-	for field, v := range map[string]string{"webdav_password": davPass, "s3_secret_key": s3Secret} {
-		if v == "" {
-			continue // an empty replace field keeps the stored secret
-		}
-		if err := s.deps.Settings.SetBackupSecret(ctx, field, v); err != nil {
-			s.internalError(w, r, err)
-			return
-		}
 	}
 	s.redirectBackup(w, r, "The backup target was saved.", "")
 }

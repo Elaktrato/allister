@@ -663,3 +663,38 @@ func TestValidBackupURL(t *testing.T) {
 		}
 	}
 }
+
+func TestSetBackupTargetIsAtomic(t *testing.T) {
+	s, _ := newStore(t)
+	ctx := context.Background()
+	cfg := BackupConfig{Keep: 7, Target: BackupTargetWebDAV, WebDAVURL: "https://a.example.com/dav/"}
+	if err := s.SetBackupTarget(ctx, cfg, map[string]string{"webdav_password": " pw ", "s3_secret_key": ""}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.BackupConfig(ctx); got != cfg {
+		t.Fatalf("config = %+v", got)
+	}
+	if v, _ := s.BackupSecret(ctx, "webdav_password"); v != "pw" {
+		t.Fatalf("password = %q", v)
+	}
+	if v, _, _ := s.Get(ctx, "backup.secret.s3_secret_key"); v != "" {
+		t.Fatalf("an empty secret was stored: %q", v)
+	}
+	// a refused config stores no secret, a refused secret no config
+	bad := cfg
+	bad.WebDAVURL = "ftp://b.example.com/"
+	if err := s.SetBackupTarget(ctx, bad, map[string]string{"webdav_password": "new"}); err == nil {
+		t.Fatal("invalid config accepted")
+	}
+	next := cfg
+	next.WebDAVURL = "https://b.example.com/dav/"
+	if err := s.SetBackupTarget(ctx, next, map[string]string{"webdav_password": "new", "nope": "x"}); err == nil {
+		t.Fatal("unknown secret accepted")
+	}
+	if got, _ := s.BackupConfig(ctx); got != cfg {
+		t.Fatalf("config changed by a refused save: %+v", got)
+	}
+	if v, _ := s.BackupSecret(ctx, "webdav_password"); v != "pw" {
+		t.Fatalf("password changed by a refused save: %q", v)
+	}
+}

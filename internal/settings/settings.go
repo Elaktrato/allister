@@ -738,6 +738,44 @@ func (s *Store) SetBackupSecret(ctx context.Context, field, value string) error 
 	return s.Set(ctx, k, strings.TrimSpace(value))
 }
 
+// SetBackupTarget validates and stores c together with the non-empty
+// secrets (field name -> value, each stored without surrounding white space;
+// an empty value keeps the stored secret) in one transaction: either all are
+// saved or, on a failure, none and the old values stay. A target never gets
+// a new host with the old secret, or a new secret with the old host.
+func (s *Store) SetBackupTarget(ctx context.Context, c BackupConfig, secrets map[string]string) error {
+	if err := validateBackupConfig(c); err != nil {
+		return err
+	}
+	b, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	rows := map[string]string{keyBackupConfig: string(b)}
+	for field, v := range secrets {
+		k, err := backupSecretKey(field)
+		if err != nil {
+			return err
+		}
+		if v = strings.TrimSpace(v); v != "" {
+			rows[k] = v
+		}
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, k := range slices.Sorted(maps.Keys(rows)) {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO settings(key, value) VALUES(?, ?)
+			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, k, rows[k]); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // ClearBackupSecret removes the backup secret field.
 func (s *Store) ClearBackupSecret(ctx context.Context, field string) error {
 	k, err := backupSecretKey(field)

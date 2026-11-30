@@ -478,3 +478,134 @@ func TestRestoreEncrypted(t *testing.T) {
 		t.Fatalf("temp files left: %v", left)
 	}
 }
+
+// countingServer counts the requests it receives and answers 401.
+func countingServer(t *testing.T) (*httptest.Server, func() int) {
+	t.Helper()
+	var mu sync.Mutex
+	n := 0
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		n++
+		mu.Unlock()
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(ts.Close)
+	return ts, func() int { mu.Lock(); defer mu.Unlock(); return n }
+}
+
+func TestBackupTargetSecretDoesNotFollowANewServer(t *testing.T) {
+	e, _ := autoEnv(t)
+	ctx := context.Background()
+	dav := &davFake{user: "alice", pass: "dav-secret-1", files: map[string][]byte{}}
+	old := httptest.NewServer(dav)
+	defer old.Close()
+	other, hits := countingServer(t)
+
+	mustContain(t, e.follow(t, "/settings/backup/target", davTargetForm(old.URL, "dav-secret-1")).Body.String(), "The backup target was saved.")
+	saved, _ := e.set.BackupConfig(ctx)
+
+	// another host with the password left empty: refused, nothing stored
+	rec := e.do("POST", "/settings/backup/target", davTargetForm(other.URL, ""), false)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("new host without a password: status %d", rec.Code)
+	}
+	mustContain(t, rec.Body.String(), "Please enter the password again for the new server.")
+	if got, _ := e.set.BackupConfig(ctx); got != saved {
+		t.Fatalf("a refused form changed the config: %+v", got)
+	}
+	// the saved target is still the old server: the test never reaches the new one
+	mustContain(t, e.follow(t, "/settings/backup/test", nil).Body.String(), "The test succeeded")
+	if n := hits(); n != 0 {
+		t.Fatalf("%d requests reached the new host", n)
+	}
+	// another scheme or port is another server too
+	u, _ := url.Parse(old.URL)
+	for _, addr := range []string{"https://" + u.Host, "http://" + u.Hostname() + ":1"} {
+		rec := e.do("POST", "/settings/backup/target", davTargetForm(addr, ""), false)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("%s without a password: status %d", addr, rec.Code)
+		}
+		mustContain(t, rec.Body.String(), "Please enter the password again for the new server.")
+	}
+
+	// the same server under another path keeps the password
+	form := davTargetForm(old.URL, "")
+	form.Set("webdav_url", old.URL+"/dav/sub/")
+	mustContain(t, e.follow(t, "/settings/backup/target", form).Body.String(), "The backup target was saved.")
+	if got, _ := e.set.BackupSecret(ctx, "webdav_password"); got != "dav-secret-1" {
+		t.Fatalf("password = %q", got)
+	}
+	// a new password for the new host is accepted
+	mustContain(t, e.follow(t, "/settings/backup/target", davTargetForm(other.URL, "dav-secret-9")).Body.String(), "The backup target was saved.")
+	if got, _ := e.set.BackupSecret(ctx, "webdav_password"); got != "dav-secret-9" {
+		t.Fatalf("password = %q", got)
+	}
+
+	// S3: another endpoint host or port needs the secret key again
+	s3 := url.Values{"target": {"s3"}, "s3_endpoint": {"https://s3.example.com"}, "s3_bucket": {"b"}, "s3_access_key": {"AKID"}, "s3_secret_key": {"s3-secret-2"}}
+	mustContain(t, e.follow(t, "/settings/backup/target", s3).Body.String(), "The backup target was saved.")
+	saved, _ = e.set.BackupConfig(ctx)
+	for _, ep := range []string{"https://s3.other.example.com", "https://s3.example.com:9000"} {
+		f := url.Values{"target": {"s3"}, "s3_endpoint": {ep}, "s3_bucket": {"b"}, "s3_access_key": {"AKID"}}
+		rec := e.do("POST", "/settings/backup/target", f, false)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("%s without a secret key: status %d", ep, rec.Code)
+		}
+		mustContain(t, rec.Body.String(), "Please enter the secret key again for the new server.")
+	}
+	if got, _ := e.set.BackupConfig(ctx); got != saved {
+		t.Fatalf("a refused form changed the config: %+v", got)
+	}
+	// the same endpoint keeps the secret key
+	keep := url.Values{"target": {"s3"}, "s3_endpoint": {"https://S3.example.com:443/"}, "s3_bucket": {"b2"}, "s3_access_key": {"AKID"}}
+	mustContain(t, e.follow(t, "/settings/backup/target", keep).Body.String(), "The backup target was saved.")
+	if got, _ := e.set.BackupSecret(ctx, "s3_secret_key"); got != "s3-secret-2" {
+		t.Fatalf("secret key = %q", got)
+	}
+
+	// switching the target type back to WebDAV asks for its password again,
+	// even for the server its stored password belongs to
+	rec = e.do("POST", "/settings/backup/target", davTargetForm(other.URL, ""), false)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("target type change without a password: status %d", rec.Code)
+	}
+	mustContain(t, rec.Body.String(), "Please enter the password again for the new server.")
+	if n := hits(); n != 0 {
+		t.Fatalf("%d requests reached the new host", n)
+	}
+}
+
+func TestBackupTargetSecretReadErrorIs500(t *testing.T) {
+	e, _ := autoEnv(t)
+	if err := e.set.SetBackupConfig(context.Background(), settings.BackupConfig{Keep: 7, Target: settings.BackupTargetS3,
+		S3Endpoint: "https://s3.example.com", S3Bucket: "b", S3AccessKey: "AKID"}); err != nil {
+		t.Fatal(err)
+	}
+	e.srv.backupSecret = func(context.Context, string) (string, error) { return "", errors.New("disk gone") }
+	rec := e.do("POST", "/settings/backup/target", url.Values{"target": {"s3"}, "s3_endpoint": {"https://s3.example.com"},
+		"s3_bucket": {"b"}, "s3_access_key": {"AKID"}}, false)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	mustNotContain(t, rec.Body.String(), "Please enter")
+}
+
+func TestBackupClearSelectedTargetSecretSaysUploadsStop(t *testing.T) {
+	e, _ := autoEnv(t)
+	dav := &davFake{user: "alice", pass: "p", files: map[string][]byte{}}
+	ts := httptest.NewServer(dav)
+	defer ts.Close()
+	e.follow(t, "/settings/backup/target", davTargetForm(ts.URL, "p"))
+	e.follow(t, "/settings/backup/target", url.Values{"target": {"s3"}, "s3_endpoint": {"https://s3.example.com"}, "s3_bucket": {"b"},
+		"s3_access_key": {"AKID"}, "s3_secret_key": {"k"}})
+	// not the selected target: no warning
+	page := e.follow(t, "/settings/backup/target", url.Values{"clear": {"webdav_password"}}).Body.String()
+	mustContain(t, page, "The WebDAV password was removed.")
+	mustNotContain(t, page, "Uploads stop")
+	page = e.follow(t, "/settings/backup/target", url.Values{"clear": {"s3_secret_key"}}).Body.String()
+	mustContain(t, page, "The S3 secret key was removed. Uploads stop until a new secret key is saved.")
+	e.follow(t, "/settings/backup/target", davTargetForm(ts.URL, "p"))
+	page = e.follow(t, "/settings/backup/target", url.Values{"clear": {"webdav_password"}}).Body.String()
+	mustContain(t, page, "The WebDAV password was removed. Uploads stop until a new password is saved.")
+}

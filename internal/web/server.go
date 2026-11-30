@@ -135,6 +135,9 @@ type server struct {
 	backupWrite func(ctx context.Context, w io.Writer, lib *library.Library, plugins []backup.PluginVersion, coversDir string, app *appearance.Service, general backup.Settings, now time.Time) error
 	// flashes hold the one-time notices of the automatic backup forms.
 	flashes flashStore
+	// backupSecret reads a stored backup secret (Settings.BackupSecret;
+	// tests replace it).
+	backupSecret func(ctx context.Context, field string) (string, error)
 	// appearance is Deps.Appearance (or the default one).
 	appearance *appearance.Service
 	// rand returns a uniform number in [0, n) for n > 0 (the randomiser's
