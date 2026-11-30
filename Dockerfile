@@ -52,6 +52,8 @@ ARG TARGETARCH
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
       -ldflags="-s -w -X github.com/allister/allister/internal/version.Version=${VERSION} -X github.com/allister/allister/internal/version.Commit=${COMMIT} -X github.com/allister/allister/internal/version.Date=${DATE}" \
       -o /allister ./cmd/allister
+# an empty backup folder for the runtime image (distroless has no shell to mkdir)
+RUN mkdir /backups
 
 # The bare binary, for release assets: docker buildx build --target binary
 # --output type=local,dest=dist (one directory per platform).
@@ -63,7 +65,9 @@ FROM gcr.io/distroless/static-debian12:latest@sha256:d75cdd72874d4790092fcb1b058
 COPY --from=build /allister /allister
 # licences of the vendored fonts (OFL-1.1, Apache-2.0), see PINS.md
 COPY LICENSES /licenses
+# the empty backup folder (BACKUP_DIR, Settings > Backup)
+COPY --from=build /backups /backups
 ENV PORT=8080 DATA_DIR=/data
-VOLUME /data
+VOLUME /data /backups
 EXPOSE 8080
 ENTRYPOINT ["/allister"]
