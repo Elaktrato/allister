@@ -580,3 +580,35 @@ func TestErrorDetailShowsTextOfMarkup(t *testing.T) {
 		}
 	}
 }
+
+// TestWebDAVListKeepsOnlyFilesInsideFolder feeds the client a canned
+// multistatus with entries it must drop: the folder itself, nested files,
+// siblings outside the folder and collections without a trailing slash.
+func TestWebDAVListKeepsOnlyFilesInsideFolder(t *testing.T) {
+	const body = `<?xml version="1.0"?>
+<d:multistatus xmlns:d="DAV:">
+ <d:response><d:href>/dav/my%20backups/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>
+ <d:response><d:href>/dav/my%20backups/keep.zip</d:href><d:propstat><d:prop><d:resourcetype/></d:prop></d:propstat></d:response>
+ <d:response><d:href>/dav/my%20backups/sub/nested.zip</d:href><d:propstat><d:prop><d:resourcetype/></d:prop></d:propstat></d:response>
+ <d:response><d:href>/dav/elsewhere.zip</d:href><d:propstat><d:prop><d:resourcetype/></d:prop></d:propstat></d:response>
+ <d:response><d:href>/dav/my%20backups/folder-no-slash</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>
+ <d:response><d:href>https://host.example/dav/my%20backups/a%20b.zip</d:href><d:propstat><d:prop><d:resourcetype/></d:prop></d:propstat></d:response>
+</d:multistatus>`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "PROPFIND" {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		w.WriteHeader(http.StatusMultiStatus)
+		_, _ = io.WriteString(w, body)
+	}))
+	defer srv.Close()
+	names, err := NewWebDAV(srv.URL+"/dav/my%20backups", "u", "p", nil).List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(names)
+	if want := []string{"a b.zip", "keep.zip"}; !slices.Equal(names, want) {
+		t.Fatalf("List = %q, want %q", names, want)
+	}
+}
