@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -16,6 +17,8 @@ import (
 	_ "time/tzdata" // the distroless image has no zone database
 
 	"github.com/allister/allister/internal/appearance"
+	"github.com/allister/allister/internal/autobackup"
+	"github.com/allister/allister/internal/backup"
 	"github.com/allister/allister/internal/config"
 	"github.com/allister/allister/internal/db"
 	"github.com/allister/allister/internal/importer"
@@ -144,11 +147,24 @@ func run() error {
 	} else if n > 0 {
 		log.Printf("startup: queued %d unfinished item syncs", n)
 	}
+	// uploaded fonts live in DATA_DIR/fonts next to the covers
+	appearanceService := appearance.NewService(settingsStore, appearance.NewFontStore(database, filepath.Join(cfg.DataDir, "fonts")))
+	// Automatic backups run beside the job queue (an upload must not hold up
+	// syncs) and stop with it, after the HTTP drain.
+	backups := autobackup.New(autobackup.Deps{
+		Dir:      cfg.BackupDir,
+		Settings: settingsStore,
+		Write:    backupWriter(registry, lib, settingsStore, coversDir, appearanceService),
+	})
 	var wg sync.WaitGroup
-	wg.Add(1)
+	wg.Add(2)
 	go func() {
 		defer wg.Done()
 		queue.Run(workerCtx)
+	}()
+	go func() {
+		defer wg.Done()
+		backups.Run(workerCtx)
 	}()
 
 	// No Read/WriteTimeout: uploads and slow responses must not be cut off.
@@ -177,18 +193,38 @@ func run() error {
 			SourceKey: sourceKey,
 			// named credential fields (IGDB's Client ID/Secret) resolve the same way
 			SourceKeyField: credential,
-			// uploaded fonts live in DATA_DIR/fonts next to the covers
-			Appearance: appearance.NewService(settingsStore, appearance.NewFontStore(database, filepath.Join(cfg.DataDir, "fonts"))),
+			Appearance:     appearanceService,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
-	log.Printf("listening on %s (data dir %s)", srv.Addr, cfg.DataDir)
+	log.Printf("listening on %s (data dir %s, backup dir %s)", srv.Addr, cfg.DataDir, cfg.BackupDir)
 	err = serve(sigCtx, srv, 10*time.Second)
 	// HTTP is drained (or failed to start): now stop the worker, then the DB closes.
 	stopWorker()
 	wg.Wait()
 	return err
+}
+
+// backupWriter adapts backup.Write for the automatic backups: the same file as
+// the download in Settings > Backup (installed plugins and the stored General
+// settings, read at each run).
+func backupWriter(reg *plugin.Registry, lib *library.Library, st *settings.Store, coversDir string, app *appearance.Service) func(context.Context, io.Writer, time.Time) error {
+	return func(ctx context.Context, w io.Writer, now time.Time) error {
+		var plugins []backup.PluginVersion
+		for _, m := range reg.Manifests() {
+			plugins = append(plugins, backup.PluginVersion{ID: m.ID, Version: m.Version})
+		}
+		var general backup.Settings
+		var err error
+		if general.TimeZone, err = st.StoredTimeZone(ctx); err != nil {
+			return err
+		}
+		if general.ListPaging, err = st.StoredListPaging(ctx); err != nil {
+			return err
+		}
+		return backup.Write(ctx, w, lib, plugins, coversDir, app, general, now)
+	}
 }
 
 // sourceKeyFallback maps source id and credential field to the environment

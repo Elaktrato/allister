@@ -1,7 +1,10 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -11,8 +14,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/allister/allister/internal/appearance"
+	"github.com/allister/allister/internal/backup"
 	"github.com/allister/allister/internal/config"
+	"github.com/allister/allister/internal/db"
 	"github.com/allister/allister/internal/jobs"
+	"github.com/allister/allister/internal/library"
 	"github.com/allister/allister/internal/plugin"
 	"github.com/allister/allister/internal/plugin/plugintest"
 	"github.com/allister/allister/internal/plugins/anime"
@@ -21,6 +28,7 @@ import (
 	"github.com/allister/allister/internal/plugins/manga"
 	"github.com/allister/allister/internal/plugins/movie"
 	"github.com/allister/allister/internal/plugins/tv"
+	"github.com/allister/allister/internal/settings"
 )
 
 func TestServeDrainsInFlightRequestsOnShutdown(t *testing.T) {
@@ -265,5 +273,48 @@ func TestShippedKindsDeclareRepeat(t *testing.T) {
 				t.Errorf("%s/%s: no repeat labels", m.ID, k.Key)
 			}
 		}
+	}
+}
+
+func TestBackupWriterWritesTheUniversalBackup(t *testing.T) {
+	ctx := context.Background()
+	database, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	st := settings.New(database)
+	if err := st.SetTimeZone(ctx, "Europe/Berlin"); err != nil {
+		t.Fatal(err)
+	}
+	reg := plugin.NewRegistry(st)
+	if err := reg.Register(anime.New(anime.Options{})); err != nil {
+		t.Fatal(err)
+	}
+	lib := library.New(database, reg)
+	app := appearance.NewService(st, appearance.NewFontStore(database, t.TempDir()))
+	var buf bytes.Buffer
+	now := time.Date(2026, 11, 30, 3, 30, 0, 0, time.UTC)
+	if err := backupWriter(reg, lib, st, t.TempDir(), app)(ctx, &buf, now); err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := zr.Open("backup.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var head struct {
+		Plugins  []backup.PluginVersion `json:"plugins"`
+		TimeZone string                 `json:"time_zone"`
+	}
+	if err := json.NewDecoder(f).Decode(&head); err != nil {
+		t.Fatal(err)
+	}
+	if len(head.Plugins) != 1 || head.Plugins[0].ID != "anime" || head.TimeZone != "Europe/Berlin" {
+		t.Fatalf("backup head = %+v", head)
 	}
 }

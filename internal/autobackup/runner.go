@@ -1,0 +1,280 @@
+// Package autobackup runs the automatic backups: on the configured schedule
+// or on request it writes the universal backup to the local backup folder,
+// applies retention there and hands the file to the upload target. It runs
+// outside the job queue, one backup at a time, and keeps its state in the
+// settings (settings.BackupState).
+package autobackup
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/allister/allister/internal/settings"
+)
+
+// ErrRunning is returned by BackupNow while a backup (or its upload) runs.
+var ErrRunning = errors.New("a backup is already running")
+
+// retryDelay is how long the loop waits after it could not read the settings.
+const retryDelay = time.Minute
+
+// Uploader copies a finished local backup to the remote target under name.
+type Uploader interface {
+	Upload(ctx context.Context, localPath, name string) error
+}
+
+// Deps are the runner's collaborators.
+type Deps struct {
+	// Dir is the local backup folder (BACKUP_DIR).
+	Dir      string
+	Settings *settings.Store
+	// Write writes one universal backup zip to w, stamped now.
+	Write func(ctx context.Context, w io.Writer, now time.Time) error
+	// Upload, when set, receives each new local backup after it is written.
+	Upload Uploader
+	// Now is the clock (time.Now when nil).
+	Now func() time.Time
+	// Location is the configured time zone of the schedule (the settings'
+	// zone when nil).
+	Location func(ctx context.Context) *time.Location
+	// Logf logs (log.Printf when nil). Never given a secret.
+	Logf func(string, ...any)
+}
+
+// Runner runs the automatic backups. Create it with New and start Run once.
+type Runner struct {
+	d     Deps
+	wake  chan struct{}
+	after func(time.Duration) <-chan time.Time
+
+	mu      sync.Mutex
+	running bool
+	life    context.Context // Run's context, for uploads that outlive a request
+	lastRun time.Time       // the latest start, in case the state could not be stored
+
+	uploads sync.WaitGroup
+}
+
+// New returns a runner over d.
+func New(d Deps) *Runner {
+	if d.Now == nil {
+		d.Now = time.Now
+	}
+	if d.Logf == nil {
+		d.Logf = log.Printf
+	}
+	return &Runner{d: d, wake: make(chan struct{}, 1), after: time.After}
+}
+
+func (r *Runner) now() time.Time { return r.d.Now() }
+
+func (r *Runner) location(ctx context.Context) *time.Location {
+	if r.d.Location != nil {
+		if loc := r.d.Location(ctx); loc != nil {
+			return loc
+		}
+	}
+	if r.d.Settings != nil {
+		return r.d.Settings.TimeLocation(ctx)
+	}
+	return time.UTC
+}
+
+// Reschedule makes Run read the settings again (after they were saved).
+func (r *Runner) Reschedule() {
+	select {
+	case r.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Running reports whether a backup or its upload is in progress.
+func (r *Runner) Running() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.running
+}
+
+// Run waits for each scheduled backup and runs it, until ctx is done. A run
+// missed while the app was down runs once at the start. It returns after a
+// running upload has stopped.
+func (r *Runner) Run(ctx context.Context) {
+	r.mu.Lock()
+	r.life = ctx
+	r.mu.Unlock()
+	defer r.uploads.Wait()
+	for {
+		at, ok, err := r.next(ctx)
+		var timer <-chan time.Time
+		switch {
+		case err != nil:
+			r.d.Logf("backup: %v", err)
+			timer = r.after(retryDelay)
+		case ok:
+			timer = r.after(max(at.Sub(r.now()), 0))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-r.wake:
+			continue
+		case <-timer:
+		}
+		if err != nil || r.now().Before(at) {
+			continue // retry the settings, or the timer fired early
+		}
+		if err := r.start(); err != nil {
+			// a manual run is going; it covers this slot
+			r.mu.Lock()
+			r.lastRun = r.now()
+			r.mu.Unlock()
+			continue
+		}
+		_ = r.run(ctx) // recorded in the state and logged
+	}
+}
+
+// next is when the next scheduled run is due (false: none scheduled).
+func (r *Runner) next(ctx context.Context) (time.Time, bool, error) {
+	cfg, err := r.d.Settings.BackupConfig(ctx)
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	st, err := r.d.Settings.BackupState(ctx)
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	r.mu.Lock()
+	last := r.lastRun
+	r.mu.Unlock()
+	if st.LastRun.After(last) {
+		last = st.LastRun
+	}
+	at, ok := NextRun(cfg, last, r.now(), r.location(ctx))
+	return at, ok, nil
+}
+
+// BackupNow runs a backup at once. It returns ErrRunning while one runs, and
+// otherwise returns when the local file is written (or failed); the upload
+// continues in the background.
+func (r *Runner) BackupNow(ctx context.Context) error {
+	if err := r.start(); err != nil {
+		return err
+	}
+	return r.run(ctx)
+}
+
+// start takes the run lock.
+func (r *Runner) start() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.running {
+		return ErrRunning
+	}
+	r.running = true
+	return nil
+}
+
+func (r *Runner) finish() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.running = false
+}
+
+// run does one backup under the run lock taken by start and releases it when
+// the run, including its upload, is over.
+func (r *Runner) run(ctx context.Context) error {
+	start := r.now()
+	r.mu.Lock()
+	r.lastRun = start
+	r.mu.Unlock()
+	uploading := false
+	defer func() {
+		if !uploading {
+			r.finish()
+		}
+	}()
+	if err := removeStaleParts(r.d.Dir, start); err != nil {
+		r.d.Logf("backup: remove unfinished files: %v", err)
+	}
+	st, err := r.d.Settings.BackupState(ctx)
+	if err != nil {
+		r.d.Logf("backup: %v", err)
+	}
+	st.LastRun = start
+	name, size, err := r.WriteLocal(ctx, "")
+	if err != nil {
+		r.d.Logf("backup: %v", err)
+		st.LastFile, st.LastSize, st.LastError = "", 0, err.Error()
+		r.saveState(ctx, st)
+		return err
+	}
+	st.LastFile, st.LastSize, st.LastError = name, size, ""
+	// retention only after the new backup is safely on disk
+	cfg, err := r.d.Settings.BackupConfig(ctx)
+	if err == nil {
+		err = pruneLocal(r.d.Dir, cfg.Keep)
+	}
+	if err != nil {
+		r.d.Logf("backup: retention: %v", err)
+		st.LastError = "retention: " + err.Error()
+	}
+	if r.d.Upload != nil {
+		st.Upload, st.UploadError, st.PendingUpload = settings.BackupUploadPending, "", name
+	}
+	r.saveState(ctx, st)
+	if r.d.Upload != nil {
+		uploading = true
+		r.uploads.Add(1)
+		go r.upload(r.uploadContext(ctx), name)
+	}
+	return nil
+}
+
+// uploadContext is Run's context, so an upload outlives the request that
+// started it but stops at shutdown.
+func (r *Runner) uploadContext(ctx context.Context) context.Context {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.life != nil {
+		return r.life
+	}
+	return context.WithoutCancel(ctx)
+}
+
+// upload hands the local file to the uploader and records the result. An
+// upload stopped by shutdown stays pending.
+func (r *Runner) upload(ctx context.Context, name string) {
+	defer r.uploads.Done()
+	defer r.finish()
+	err := r.d.Upload.Upload(ctx, filepath.Join(r.d.Dir, name), name)
+	if err != nil && ctx.Err() != nil {
+		r.d.Logf("backup: upload of %s interrupted", name)
+		return
+	}
+	// a fresh context: the state must be written even as ctx ends
+	sctx := context.WithoutCancel(ctx)
+	st, serr := r.d.Settings.BackupState(sctx)
+	if serr != nil {
+		r.d.Logf("backup: %v", serr)
+	}
+	st.PendingUpload = ""
+	if err != nil {
+		r.d.Logf("backup: upload: %v", err)
+		st.Upload, st.UploadError = settings.BackupUploadFailed, err.Error()
+	} else {
+		st.Upload, st.UploadError = settings.BackupUploadOK, ""
+	}
+	r.saveState(sctx, st)
+}
+
+func (r *Runner) saveState(ctx context.Context, st settings.BackupState) {
+	if err := r.d.Settings.SetBackupState(ctx, st); err != nil {
+		r.d.Logf("backup: store state: %v", err)
+	}
+}
