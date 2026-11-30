@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/allister/allister/internal/db"
 	"github.com/allister/allister/internal/plugin"
@@ -531,5 +532,114 @@ func TestHideAdult(t *testing.T) {
 	}
 	if err := s.Set(ctx, "plugin.a.hide_adult", "yes"); err != nil || s.HideAdult(ctx, "a") {
 		t.Fatalf("a stored value other than 1 is off: %v", err)
+	}
+}
+
+func TestBackupConfigDefaultsAndValidation(t *testing.T) {
+	s, _ := newStore(t)
+	ctx := context.Background()
+	c, err := s.BackupConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Keep != 7 || c.Enabled || c.Target != "" {
+		t.Fatalf("defaults = %+v", c)
+	}
+	bad := map[string]func(*BackupConfig){
+		"keep 0":      func(c *BackupConfig) { c.Keep = 0 },
+		"keep 366":    func(c *BackupConfig) { c.Keep = 366 },
+		"hour 24":     func(c *BackupConfig) { c.Hour = 24 },
+		"hour -1":     func(c *BackupConfig) { c.Hour = -1 },
+		"minute 60":   func(c *BackupConfig) { c.Minute = 60 },
+		"weekday 7":   func(c *BackupConfig) { c.Weekday = 7 },
+		"target ftp":  func(c *BackupConfig) { c.Target = "ftp" },
+		"http public": func(c *BackupConfig) { c.Target = "webdav"; c.WebDAVURL = "http://example.com/dav" },
+		"http no opt": func(c *BackupConfig) { c.Target = "webdav"; c.WebDAVURL = "http://192.168.1.5/dav" },
+		"http s3 pub": func(c *BackupConfig) { c.Target = "s3"; c.S3Endpoint = "http://8.8.8.8"; c.AllowHTTP = true },
+		"ftp scheme":  func(c *BackupConfig) { c.Target = "webdav"; c.WebDAVURL = "ftp://nas/dav" },
+		"newline":     func(c *BackupConfig) { c.WebDAVUser = "a\nb" },
+		"control":     func(c *BackupConfig) { c.S3Bucket = "b\x00" },
+	}
+	for name, mod := range bad {
+		c := BackupConfig{Keep: 7}
+		mod(&c)
+		if err := s.SetBackupConfig(ctx, c); err == nil {
+			t.Errorf("%s: want error", name)
+		}
+	}
+	if got, _ := s.BackupConfig(ctx); got.Keep != 7 || got.Target != "" {
+		t.Fatalf("refused config was stored: %+v", got)
+	}
+	for _, u := range []string{"http://192.168.1.5/dav", "http://localhost:8080", "http://nas.local/x", "http://nas.lan", "http://x.home.arpa", "http://[::1]/"} {
+		c := BackupConfig{Keep: 3, Target: "webdav", WebDAVURL: u, AllowHTTP: true}
+		if err := s.SetBackupConfig(ctx, c); err != nil {
+			t.Errorf("%s: %v", u, err)
+		}
+	}
+	want := BackupConfig{
+		Enabled: true, Weekly: true, Weekday: time.Friday, Hour: 23, Minute: 59, Keep: 365,
+		Target: "s3", S3Endpoint: "https://s3.example.com", S3Region: "eu", S3Bucket: "b", S3Prefix: "p/",
+		S3AccessKey: "AK", S3PathStyle: true,
+	}
+	if err := s.SetBackupConfig(ctx, want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.BackupConfig(ctx)
+	if err != nil || got != want {
+		t.Fatalf("got %+v err %v want %+v", got, err, want)
+	}
+}
+
+func TestBackupSecrets(t *testing.T) {
+	s, _ := newStore(t)
+	ctx := context.Background()
+	for _, f := range []string{"webdav_password", "s3_secret_key", "password"} {
+		if v, err := s.BackupSecret(ctx, f); err != nil || v != "" {
+			t.Fatalf("%s unset: %q %v", f, v, err)
+		}
+		if err := s.SetBackupSecret(ctx, f, "  pw-"+f+" "); err != nil {
+			t.Fatal(err)
+		}
+		if v, _ := s.BackupSecret(ctx, f); v != "pw-"+f {
+			t.Fatalf("%s = %q", f, v)
+		}
+		if v, ok, _ := s.Get(ctx, "backup.secret."+f); !ok || v != "pw-"+f {
+			t.Fatalf("key backup.secret.%s = %q %v", f, v, ok)
+		}
+		if err := s.ClearBackupSecret(ctx, f); err != nil {
+			t.Fatal(err)
+		}
+		if v, _ := s.BackupSecret(ctx, f); v != "" {
+			t.Fatalf("%s not cleared", f)
+		}
+	}
+	if err := s.SetBackupSecret(ctx, "nope", "x"); err == nil {
+		t.Fatal("unknown field accepted")
+	}
+	if _, err := s.BackupSecret(ctx, "nope"); err == nil {
+		t.Fatal("unknown field read")
+	}
+	if err := s.ClearBackupSecret(ctx, "nope"); err == nil {
+		t.Fatal("unknown field cleared")
+	}
+}
+
+func TestBackupStateRoundTrip(t *testing.T) {
+	s, _ := newStore(t)
+	ctx := context.Background()
+	if st, err := s.BackupState(ctx); err != nil || st != (BackupState{}) {
+		t.Fatalf("zero: %+v %v", st, err)
+	}
+	want := BackupState{
+		LastRun: time.Date(2026, 11, 30, 3, 0, 0, 0, time.UTC), LastFile: "allister-backup-20261130-030000.zip",
+		LastSize: 1234, LastError: "e", Upload: "pending", UploadError: "u", PendingUpload: "x.zip",
+	}
+	if err := s.SetBackupState(ctx, want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.BackupState(ctx)
+	if err != nil || !got.LastRun.Equal(want.LastRun) || got.LastFile != want.LastFile || got.LastSize != 1234 ||
+		got.Upload != "pending" || got.PendingUpload != "x.zip" || got.LastError != "e" || got.UploadError != "u" {
+		t.Fatalf("got %+v err %v", got, err)
 	}
 }
