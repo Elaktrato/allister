@@ -53,6 +53,9 @@ Fold in along the way: the goose bump PR #47 (green, needs an owner merge) and t
 
 ## Known follow-ups (none blocking)
 
+Automatic backups (1a), deferred from review: the replace transaction should drop its connection when ROLLBACK fails (`internal/db/bound.go`); `canonicalQuery` should sort by name then value; secrets shorter than 4 characters are not scrubbed from server text; non-EOF read errors during decryption are reported as damage; a WebDAV `.part` left by a crash between PUT and MOVE stays on the server; concurrent saves of the schedule and target forms can overwrite each other; test gaps (chunk-0 retry, DST gap slot, a rich-fixture replace round trip, temp-file removal on failed uploads).
+
+
 - **Not run in the tracking-depth session (no Docker):** golangci-lint, the Tailwind build with `internal/appearance/css-smoke.sh`, and `scripts/ci.sh all`. Run them before merging; only `go test` and gofmt were run.
 - Deferred, minor, from the tracking-depth work:
   - Runs: DeleteRun/UpdateRun of a non-display run do not bump `entries.updated_at`; a NULL `display_run_id` gives a generic "no rows" error; `validateRunUpdate` duplicates `ValidateEntry`'s scalar rules; some coverage gaps (display run planned/paused, deleting run 1 of several).
