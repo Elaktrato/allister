@@ -206,6 +206,10 @@ func TestBackupNow(t *testing.T) {
 
 	f.err = autobackup.ErrRunning
 	mustContain(t, e.follow(t, "/settings/backup/now", nil).Body.String(), "A backup is already running.")
+	f.err = autobackup.ErrHeld
+	page := e.follow(t, "/settings/backup/now", nil).Body.String()
+	mustContain(t, page, "A restore is running. Try again when it has finished.")
+	mustNotContain(t, page, "A backup is already running.")
 	f.err = errors.New("disk full")
 	mustContain(t, e.follow(t, "/settings/backup/now", nil).Body.String(), "disk full")
 	// a notice is shown once
@@ -636,4 +640,39 @@ func TestBackupClearSelectedTargetSecretSaysUploadsStop(t *testing.T) {
 	e.follow(t, "/settings/backup/target", davTargetForm(ts.URL, "p"))
 	page = e.follow(t, "/settings/backup/target", url.Values{"clear": {"webdav_password"}}).Body.String()
 	mustContain(t, page, "The WebDAV password was removed. Uploads stop until a new password is saved.")
+}
+
+func TestTimeZoneSaveReschedulesBackups(t *testing.T) {
+	e, f := autoEnv(t)
+	if rec := e.do("POST", "/settings/time-zone", url.Values{"time_zone": {"Nowhere/Atlantis"}}, false); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status %d", rec.Code)
+	}
+	if f.rescheds != 0 {
+		t.Fatalf("a refused zone rescheduled")
+	}
+	if rec := e.do("POST", "/settings/time-zone", url.Values{"time_zone": {"Europe/Berlin"}}, false); rec.Code != http.StatusSeeOther {
+		t.Fatalf("status %d", rec.Code)
+	}
+	if f.rescheds != 1 {
+		t.Fatalf("rescheduled %d times after saving the zone, want 1", f.rescheds)
+	}
+}
+
+func TestMergeRestoreReschedulesBackups(t *testing.T) {
+	a := backupEnv(t)
+	a.do("POST", "/settings/time-zone", url.Values{"time_zone": {"Europe/Berlin"}}, false)
+	data := a.download(t)
+	b := backupEnv(t)
+	f := &fakeBackups{set: b.set}
+	b.srv.deps.Backups = f
+	if rec := b.restoreUpload(t, data); rec.Code != 200 {
+		t.Fatalf("restore: %d %s", rec.Code, rec.Body.String())
+	}
+	if b.setting(t, "time_zone") != "Europe/Berlin" {
+		t.Fatalf("zone after restore: %q", b.setting(t, "time_zone"))
+	}
+	// the restored zone moves the backup schedule
+	if f.rescheds != 1 {
+		t.Fatalf("rescheduled %d times after the restore, want 1", f.rescheds)
+	}
 }

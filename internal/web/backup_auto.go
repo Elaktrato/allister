@@ -24,14 +24,17 @@ import (
 // BackupRunner is what Settings > Backup needs from the automatic backup
 // runner (autobackup.Runner).
 type BackupRunner interface {
-	// BackupNow writes a backup at once; autobackup.ErrRunning while one runs.
+	// BackupNow writes a backup at once; autobackup.ErrRunning while one runs,
+	// autobackup.ErrHeld while a replace restore holds the runner.
 	BackupNow(ctx context.Context) error
-	// Reschedule makes the runner read the schedule again.
+	// Reschedule makes the runner read the schedule (and the time zone)
+	// again.
 	Reschedule()
 	// Running reports whether a backup is being written.
 	Running() bool
 	// Hold takes the run lock for a replace restore (autobackup.ErrRunning
-	// while a backup is being written); until Release no backup starts.
+	// while a backup is being written, autobackup.ErrHeld while held);
+	// until Release no backup starts.
 	Hold() error
 	// Release ends Hold.
 	Release()
@@ -593,6 +596,8 @@ func (s *server) postBackupNow(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, autobackup.ErrRunning):
 		s.redirectBackup(w, r, "", "A backup is already running.")
+	case errors.Is(err, autobackup.ErrHeld):
+		s.redirectBackup(w, r, "", "A restore is running. Try again when it has finished.")
 	case err != nil:
 		s.redirectBackup(w, r, "", "The backup failed: "+err.Error())
 	default:

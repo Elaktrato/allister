@@ -249,6 +249,9 @@ func TestRestoreReplaceHoldsTheBackups(t *testing.T) {
 	if got := confirmToken(t, rec.Body.String()); got != token {
 		t.Fatalf("token %q, want %q", got, token)
 	}
+	if f.rescheds != 0 {
+		t.Fatalf("a refused replace rescheduled")
+	}
 	if safety.calls != 0 || strings.Join(e.sourceIDs(t), ",") != "2,3" || len(e.tmpFiles(t)) != 1 {
 		t.Fatalf("changed while a backup runs: safety %d, items %v, tmp %v", safety.calls, e.sourceIDs(t), e.tmpFiles(t))
 	}
@@ -264,5 +267,9 @@ func TestRestoreReplaceHoldsTheBackups(t *testing.T) {
 	}
 	if got := strings.Join(e.sourceIDs(t), ","); got != "1" {
 		t.Fatalf("items = %s", got)
+	}
+	// the backup's time zone may have replaced ours: the schedule is read again
+	if f.rescheds != 1 {
+		t.Fatalf("rescheduled %d times after the replace, want 1", f.rescheds)
 	}
 }

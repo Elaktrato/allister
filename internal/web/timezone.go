@@ -60,5 +60,9 @@ func (s *server) postTimeZone(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	if s.deps.Backups != nil {
+		// the backup schedule is a local time in this zone
+		s.deps.Backups.Reschedule()
+	}
 	http.Redirect(w, r, "/settings", http.StatusSeeOther)
 }

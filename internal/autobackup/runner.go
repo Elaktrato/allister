@@ -37,8 +37,9 @@ type enabler interface {
 	Enabled(ctx context.Context) (bool, error)
 }
 
-// errHeld: the run lock is held by Hold, not by a backup.
-var errHeld = errors.New("the backups are on hold")
+// ErrHeld is returned by BackupNow and Hold while Hold holds the run lock
+// (a replace restore runs).
+var ErrHeld = errors.New("a restore is running")
 
 // Deps are the runner's collaborators.
 type Deps struct {
@@ -171,7 +172,7 @@ func (r *Runner) Run(ctx context.Context) {
 			continue
 		}
 		switch err := r.start(); {
-		case errors.Is(err, errHeld):
+		case errors.Is(err, ErrHeld):
 			held, heldSet, heldAt = true, set, at
 			continue
 		case err != nil:
@@ -207,18 +208,18 @@ func (r *Runner) next(ctx context.Context, now time.Time) (time.Time, bool, erro
 }
 
 // BackupNow runs a backup at once. It returns ErrRunning while a local
-// backup is being written or Hold holds the run lock, and otherwise returns when the local file is
-// written (or failed); the upload continues in the background, after any
-// upload still running.
+// backup is being written and ErrHeld while Hold holds the run lock, and
+// otherwise returns when the local file is written (or failed); the upload
+// continues in the background, after any upload still running.
 func (r *Runner) BackupNow(ctx context.Context) error {
 	if err := r.start(); err != nil {
-		return ErrRunning
+		return err
 	}
 	return r.run(ctx)
 }
 
 // start takes the run lock: ErrRunning while a backup is being written,
-// errHeld while Hold holds it.
+// ErrHeld while Hold holds it.
 func (r *Runner) start() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -226,26 +227,31 @@ func (r *Runner) start() error {
 	case r.running:
 		return ErrRunning
 	case r.held:
-		return errHeld
+		return ErrHeld
 	}
 	r.running = true
 	return nil
 }
 
 // Hold takes the run lock for work no backup may overlap (a replace
-// restore): ErrRunning while a backup is being written or the lock is held.
-// Until Release, BackupNow returns ErrRunning and a scheduled slot waits.
+// restore): ErrRunning while a backup is being written, ErrHeld while the
+// lock is held already. Until Release, BackupNow returns ErrHeld and a
+// scheduled slot waits.
 func (r *Runner) Hold() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.running || r.held {
+	switch {
+	case r.running:
 		return ErrRunning
+	case r.held:
+		return ErrHeld
 	}
 	r.held = true
 	return nil
 }
 
-// Release ends Hold; a slot that came due meanwhile runs at once.
+// Release ends Hold and makes Run read the settings again (as Reschedule); a
+// slot that came due meanwhile runs at once.
 func (r *Runner) Release() {
 	r.mu.Lock()
 	r.held = false

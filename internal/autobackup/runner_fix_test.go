@@ -174,11 +174,11 @@ func TestHoldBlocksBackupsUntilReleased(t *testing.T) {
 	if err := r.Hold(); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Hold(); err != ErrRunning {
-		t.Fatalf("second Hold = %v, want ErrRunning", err)
+	if err := r.Hold(); err != ErrHeld {
+		t.Fatalf("second Hold = %v, want ErrHeld", err)
 	}
-	if err := r.BackupNow(ctx); err != ErrRunning {
-		t.Fatalf("BackupNow while held = %v, want ErrRunning", err)
+	if err := r.BackupNow(ctx); err != ErrHeld {
+		t.Fatalf("BackupNow while held = %v, want ErrHeld", err)
 	}
 	if r.Running() {
 		t.Fatal("Running() = true while only held")
@@ -212,5 +212,58 @@ func TestHoldBlocksBackupsUntilReleased(t *testing.T) {
 	}
 	r.Release()
 	cancel()
+	<-runDone
+}
+
+// A zone change followed by Reschedule (what saving the time zone and a
+// replace restore do) moves the slot even when an earlier run is stored:
+// nothing runs at the old instant.
+func TestRunZoneChangeWithAStoredLastRun(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	store := newStore(t)
+	if err := store.SetBackupConfig(ctx, settings.BackupConfig{Enabled: true, Hour: 3, Minute: 30, Keep: 7}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetBackupState(ctx, settings.BackupState{LastRun: time.Date(2026, 11, 29, 3, 30, 0, 0, time.UTC)}); err != nil {
+		t.Fatal(err)
+	}
+	clk := &clock{t: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)}
+	var zmu sync.Mutex
+	zone := time.UTC
+	wrote := make(chan time.Time, 4)
+	write := func(ctx context.Context, w io.Writer, now time.Time) error {
+		wrote <- now
+		return writeBytes(ctx, w, now)
+	}
+	tm := &fakeTimers{waits: make(chan fakeWait)}
+	r := New(Deps{Dir: t.TempDir(), Settings: store, Write: write, Now: clk.Now, Logf: t.Logf,
+		Location: func(context.Context) *time.Location { zmu.Lock(); defer zmu.Unlock(); return zone }})
+	r.after = tm.after
+	runDone := make(chan struct{})
+	go func() { r.Run(ctx); close(runDone) }()
+	if w := <-tm.waits; w.d != 210*time.Minute {
+		t.Fatalf("first wait = %v, want 3h30m", w.d)
+	}
+	zmu.Lock()
+	zone = time.FixedZone("UTC+2", 2*60*60)
+	zmu.Unlock()
+	clk.Set(time.Date(2026, 11, 30, 0, 5, 0, 0, time.UTC))
+	r.Reschedule()
+	w := <-tm.waits
+	if w.d != 85*time.Minute {
+		t.Fatalf("wait after the zone change = %v, want 1h25m (01:30 UTC)", w.d)
+	}
+	slot := time.Date(2026, 11, 30, 1, 30, 0, 0, time.UTC)
+	clk.Set(slot)
+	w.ch <- slot
+	if got := <-wrote; !got.Equal(slot) {
+		t.Fatalf("backup at %v, want %v", got, slot)
+	}
+	cancel()
+	go func() {
+		for range tm.waits {
+		}
+	}()
 	<-runDone
 }

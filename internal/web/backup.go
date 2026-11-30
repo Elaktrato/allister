@@ -255,6 +255,10 @@ func (s *server) postBackupRestore(w http.ResponseWriter, r *http.Request) {
 		opts.ListPaging = s.deps.Settings
 	}
 	rep, err := backup.Restore(r.Context(), f, fi.Size(), opts)
+	if s.deps.Backups != nil {
+		// the restore may have set the time zone the backup schedule is in
+		s.deps.Backups.Reschedule()
+	}
 	var rej *backup.RejectError
 	switch {
 	case errors.As(err, &rej):
@@ -545,6 +549,11 @@ func (s *server) postBackupReplace(w http.ResponseWriter, r *http.Request) {
 		logRestore(rep, err)
 		refuse(http.StatusInternalServerError, "The replace failed and was rolled back (see the log). Nothing was changed. "+safety)
 		return
+	}
+	if s.deps.Backups != nil {
+		// the backup's time zone may have replaced ours: the backup
+		// schedule is a local time in it
+		s.deps.Backups.Reschedule()
 	}
 	log.Printf("backup replace: the library was replaced (safety backup %s)", name)
 	logRestore(rep, nil)
