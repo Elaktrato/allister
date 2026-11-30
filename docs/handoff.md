@@ -42,6 +42,15 @@ State of the project when the work moved from Claude Code to another agent. `mai
 - Series groups (issue #1) are hand-built groups of existing entries in the core (a Series tab in every list, series badges, per-kind hints), not a separate volume model: a part is an ordinary entry with its own progress.
 - Hiding the Progress column also hides the +1 button (documented, noted on the settings page).
 
+## In progress (2026-11-30)
+
+Roadmap agreed with the owner: work through every open GitHub issue, one project at a time (design, plan, subagent-driven build, PR, rebase merge):
+1. #37 "Running it" in four parts: **1a automatic backups** (design `docs/superpowers/specs/2026-11-30-automatic-backups-design.md`, written and builder-checked, **waiting for the owner's approval**; next step: writing-plans), 1b image cleanup, 1c notifications (Gotify, ntfy, webhook), 1d home-screen app (PWA).
+2. #38 sequel alerts (needs 1c).
+3. #36 year in review and goals.
+4. #33 optional login.
+Fold in along the way: the goose bump PR #47 (green, needs an owner merge) and the small follow-ups from the v0.7.0 review (alternative titles grouped in one row, link rows show the host, a thumbnail-only trailer difference, a few test gaps).
+
 ## Known follow-ups (none blocking)
 
 - **Not run in the tracking-depth session (no Docker):** golangci-lint, the Tailwind build with `internal/appearance/css-smoke.sh`, and `scripts/ci.sh all`. Run them before merging; only `go test` and gofmt were run.
