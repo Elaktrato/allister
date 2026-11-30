@@ -32,9 +32,13 @@ type Uploader interface {
 
 // enabler is an Uploader that can say no target is chosen: the backups then
 // stay local and nothing is queued. An Uploader without it always uploads.
+// An error means it cannot tell (the settings could not be read).
 type enabler interface {
-	Enabled(ctx context.Context) bool
+	Enabled(ctx context.Context) (bool, error)
 }
+
+// errHeld: the run lock is held by Hold, not by a backup.
+var errHeld = errors.New("the backups are on hold")
 
 // Deps are the runner's collaborators.
 type Deps struct {
@@ -62,6 +66,7 @@ type Runner struct {
 
 	mu      sync.Mutex
 	running bool            // a local backup is being written (the run lock)
+	held    bool            // Hold holds the run lock (a replace restore)
 	life    context.Context // Run's context, for uploads that outlive a request
 	lastRun time.Time       // the latest start, in case the state could not be stored
 	parts   map[string]int  // .part files WriteLocal is writing now
@@ -123,27 +128,53 @@ func (r *Runner) Run(ctx context.Context) {
 	r.mu.Unlock()
 	defer r.uploads.Wait()
 	r.resumeUpload(ctx)
+	// held: a slot came due while Hold held the run lock; it waits for
+	// Release (a wake) instead of a timer
+	held := false
+	var heldSet, heldAt time.Time
 	for {
-		at, ok, err := r.next(ctx)
+		var at time.Time
+		var err error
 		var timer <-chan time.Time
-		switch {
-		case err != nil:
-			r.d.Logf("backup: %v", err)
-			timer = r.after(retryDelay)
-		case ok:
-			timer = r.after(max(at.Sub(r.now()), 0))
+		set := r.now() // when the wait was computed
+		if held {
+			set, at = heldSet, heldAt
+		} else {
+			var ok bool
+			at, ok, err = r.next(ctx, set)
+			switch {
+			case err != nil:
+				r.d.Logf("backup: %v", err)
+				timer = r.after(retryDelay)
+			case ok:
+				timer = r.after(max(at.Sub(r.now()), 0))
+			}
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-r.wake:
-			continue
+			if !held {
+				continue
+			}
 		case <-timer:
+			if err != nil || r.now().Before(at) {
+				continue // retry the settings, or the timer fired early
+			}
 		}
-		if err != nil || r.now().Before(at) {
-			continue // retry the settings, or the timer fired early
+		held = false
+		// the settings or the time zone may have changed during the wait
+		// without a Reschedule: the slot runs only when the current ones
+		// still give it; otherwise the loop waits for the recomputed time
+		again, ok, err := r.next(ctx, set)
+		if err != nil || !ok || !again.Equal(at) {
+			continue
 		}
-		if err := r.start(); err != nil {
+		switch err := r.start(); {
+		case errors.Is(err, errHeld):
+			held, heldSet, heldAt = true, set, at
+			continue
+		case err != nil:
 			// a manual run is going; it covers this slot
 			r.mu.Lock()
 			r.lastRun = r.now()
@@ -154,8 +185,9 @@ func (r *Runner) Run(ctx context.Context) {
 	}
 }
 
-// next is when the next scheduled run is due (false: none scheduled).
-func (r *Runner) next(ctx context.Context) (time.Time, bool, error) {
+// next is when the next scheduled run is due as seen at now (false: none
+// scheduled).
+func (r *Runner) next(ctx context.Context, now time.Time) (time.Time, bool, error) {
 	cfg, err := r.d.Settings.BackupConfig(ctx)
 	if err != nil {
 		return time.Time{}, false, err
@@ -170,30 +202,55 @@ func (r *Runner) next(ctx context.Context) (time.Time, bool, error) {
 	if st.LastRun.After(last) {
 		last = st.LastRun
 	}
-	at, ok := NextRun(cfg, last, r.now(), r.location(ctx))
+	at, ok := NextRun(cfg, last, now, r.location(ctx))
 	return at, ok, nil
 }
 
 // BackupNow runs a backup at once. It returns ErrRunning while a local
-// backup is being written, and otherwise returns when the local file is
+// backup is being written or Hold holds the run lock, and otherwise returns when the local file is
 // written (or failed); the upload continues in the background, after any
 // upload still running.
 func (r *Runner) BackupNow(ctx context.Context) error {
 	if err := r.start(); err != nil {
-		return err
+		return ErrRunning
 	}
 	return r.run(ctx)
 }
 
-// start takes the run lock.
+// start takes the run lock: ErrRunning while a backup is being written,
+// errHeld while Hold holds it.
 func (r *Runner) start() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.running {
+	switch {
+	case r.running:
 		return ErrRunning
+	case r.held:
+		return errHeld
 	}
 	r.running = true
 	return nil
+}
+
+// Hold takes the run lock for work no backup may overlap (a replace
+// restore): ErrRunning while a backup is being written or the lock is held.
+// Until Release, BackupNow returns ErrRunning and a scheduled slot waits.
+func (r *Runner) Hold() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.running || r.held {
+		return ErrRunning
+	}
+	r.held = true
+	return nil
+}
+
+// Release ends Hold; a slot that came due meanwhile runs at once.
+func (r *Runner) Release() {
+	r.mu.Lock()
+	r.held = false
+	r.mu.Unlock()
+	r.Reschedule()
 }
 
 func (r *Runner) finish() {
@@ -217,6 +274,11 @@ func (r *Runner) run(ctx context.Context) error {
 		r.d.Logf("backup: remove unfinished files: %v", err)
 	}
 	name, size, err := r.WriteLocal(ctx, "")
+	if err != nil && ctx.Err() != nil {
+		// cut off by shutdown: not recorded, so the slot runs at the next start
+		r.d.Logf("backup: interrupted: %v", err)
+		return err
+	}
 	if err != nil {
 		r.d.Logf("backup: %v", err)
 		r.updateState(ctx, func(st *settings.BackupState) {
@@ -235,7 +297,12 @@ func (r *Runner) run(ctx context.Context) error {
 		r.d.Logf("backup: retention: %v", err)
 		lastError = "retention: " + err.Error()
 	}
-	upload := r.uploadEnabled(sctx)
+	upload, err := r.uploadEnabled(sctx)
+	if err != nil {
+		// the upload reads the settings again and records what fails
+		r.d.Logf("backup: %v", err)
+		upload = true
+	}
 	r.updateState(sctx, func(st *settings.BackupState) {
 		st.LastRun, st.LastFile, st.LastSize, st.LastError = start, name, size, lastError
 		if upload {
@@ -248,20 +315,22 @@ func (r *Runner) run(ctx context.Context) error {
 	return nil
 }
 
-// uploadEnabled reports whether new backups are uploaded.
-func (r *Runner) uploadEnabled(ctx context.Context) bool {
+// uploadEnabled reports whether new backups are uploaded; an error means it
+// cannot tell.
+func (r *Runner) uploadEnabled(ctx context.Context) (bool, error) {
 	if r.d.Upload == nil {
-		return false
+		return false, nil
 	}
 	if e, ok := r.d.Upload.(enabler); ok {
 		return e.Enabled(ctx)
 	}
-	return true
+	return true, nil
 }
 
 // resumeUpload queues, once at start, the upload a shutdown or crash left
 // pending, when its local file still exists. Without the file the upload is
-// recorded failed; without a target it is dropped.
+// recorded failed; without a target it is dropped. When the settings cannot
+// be read it stays pending for the next start.
 func (r *Runner) resumeUpload(ctx context.Context) {
 	if r.d.Upload == nil {
 		return
@@ -282,7 +351,12 @@ func (r *Runner) resumeUpload(ctx context.Context) {
 			}
 		})
 	}
-	if !r.uploadEnabled(ctx) {
+	enabled, err := r.uploadEnabled(ctx)
+	if err != nil {
+		r.d.Logf("backup: pending upload %s kept for the next start: %v", name, err)
+		return
+	}
+	if !enabled {
 		drop("", "")
 		return
 	}

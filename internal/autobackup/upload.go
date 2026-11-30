@@ -64,10 +64,14 @@ func (u *TargetUploader) buildTarget(cfg settings.BackupConfig, secret string) T
 }
 
 // Enabled reports whether a target is chosen (complete or not). Without one
-// the backups stay local and nothing is uploaded.
-func (u *TargetUploader) Enabled(ctx context.Context) bool {
+// the backups stay local and nothing is uploaded. A settings read error is
+// returned: the caller cannot tell.
+func (u *TargetUploader) Enabled(ctx context.Context) (bool, error) {
 	cfg, err := u.store.BackupConfig(ctx)
-	return err == nil && cfg.Target != ""
+	if err != nil {
+		return false, err
+	}
+	return cfg.Target != "", nil
 }
 
 // target returns the configured target and the retention count.

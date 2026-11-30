@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/allister/allister/internal/autobackup"
 	"github.com/allister/allister/internal/library"
 )
 
@@ -221,5 +222,47 @@ func TestRestoreReplaceTokenIsChecked(t *testing.T) {
 	}
 	if rec := e.do("POST", "/settings/backup/restore/replace", url.Values{"token": {second}}, false); rec.Code != 200 {
 		t.Fatalf("status %d", rec.Code)
+	}
+}
+
+func TestRestoreReplaceHoldsTheBackups(t *testing.T) {
+	e, data := replaceFixture(t)
+	f := &fakeBackups{set: e.set}
+	e.srv.deps.Backups = f
+	var safety safetyFake
+	safety.install(t, e)
+	heldDuringSafety := false
+	inner := e.srv.deps.SafetyBackup
+	e.srv.deps.SafetyBackup = func(ctx context.Context) (string, error) {
+		heldDuringSafety = f.isHeld()
+		return inner(ctx)
+	}
+	token := confirmToken(t, e.replaceUpload(t, data).Body.String())
+
+	// a backup is being written: refused, the confirmation stays
+	f.holdErr = autobackup.ErrRunning
+	rec := e.do("POST", "/settings/backup/restore/replace", url.Values{"token": {token}}, false)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	mustContain(t, rec.Body.String(), "A backup is being written", "Nothing was changed")
+	if got := confirmToken(t, rec.Body.String()); got != token {
+		t.Fatalf("token %q, want %q", got, token)
+	}
+	if safety.calls != 0 || strings.Join(e.sourceIDs(t), ",") != "2,3" || len(e.tmpFiles(t)) != 1 {
+		t.Fatalf("changed while a backup runs: safety %d, items %v, tmp %v", safety.calls, e.sourceIDs(t), e.tmpFiles(t))
+	}
+
+	// otherwise the replace holds the backups until it is done
+	f.holdErr = nil
+	rec = e.do("POST", "/settings/backup/restore/replace", url.Values{"token": {token}}, false)
+	if rec.Code != 200 {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	if f.holds != 1 || f.releases != 1 || f.isHeld() || !heldDuringSafety {
+		t.Fatalf("holds %d, releases %d, held %v, held during the safety backup %v", f.holds, f.releases, f.isHeld(), heldDuringSafety)
+	}
+	if got := strings.Join(e.sourceIDs(t), ","); got != "1" {
+		t.Fatalf("items = %s", got)
 	}
 }

@@ -30,6 +30,11 @@ type BackupRunner interface {
 	Reschedule()
 	// Running reports whether a backup is being written.
 	Running() bool
+	// Hold takes the run lock for a replace restore (autobackup.ErrRunning
+	// while a backup is being written); until Release no backup starts.
+	Hold() error
+	// Release ends Hold.
+	Release()
 }
 
 const (

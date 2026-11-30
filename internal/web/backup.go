@@ -459,11 +459,12 @@ func (s *server) dropPendingReplaces() {
 const maxConfirmBody = 4 << 10
 
 // postBackupReplace runs the confirmed replace of the pending upload named
-// by the form field "token": it writes the safety backup first (refusing
-// when that fails), then replaces the library with the backup in one
-// transaction (backup.Options.Replace). Once started it runs to its end
-// even when the client goes away. The pending upload is removed on every
-// path.
+// by the form field "token": it holds the automatic backups (refusing while
+// one is being written, the confirmation kept), writes the safety backup
+// first (refusing when that fails), then replaces the library with the
+// backup in one transaction (backup.Options.Replace). Once started it runs to its end
+// even when the client goes away. Once the backups are held, the pending
+// upload is removed on every path.
 func (s *server) postBackupReplace(w http.ResponseWriter, r *http.Request) {
 	if s.deps.DataDir == "" || s.deps.Library == nil {
 		http.NotFound(w, r)
@@ -492,6 +493,17 @@ func (s *server) postBackupReplace(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		refuse(http.StatusUnprocessableEntity, gone)
 		return
+	}
+	// no automatic backup runs during the replace (the safety backup is
+	// written below); a running one keeps the confirmation for a retry
+	if b := s.deps.Backups; b != nil {
+		if err := b.Hold(); err != nil {
+			_ = f.Close()
+			s.renderStatus(w, r, http.StatusConflict, "backup", s.backupPage(r.Context(), backupPage{
+				Error: "A backup is being written. Nothing was changed: wait for it to finish, then confirm again.", Confirm: token}))
+			return
+		}
+		defer b.Release()
 	}
 	defer os.Remove(path)
 	defer f.Close()

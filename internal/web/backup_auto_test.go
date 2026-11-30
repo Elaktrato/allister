@@ -32,6 +32,34 @@ type fakeBackups struct {
 	err      error
 	ctxErr   error // the context's error seen by BackupNow
 	file     string
+	holdErr  error // returned by Hold
+	held     bool  // Hold holds the run lock
+	holds    int   // successful Holds
+	releases int
+}
+
+func (f *fakeBackups) Hold() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.holdErr != nil {
+		return f.holdErr
+	}
+	f.held = true
+	f.holds++
+	return nil
+}
+
+func (f *fakeBackups) Release() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.held = false
+	f.releases++
+}
+
+func (f *fakeBackups) isHeld() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.held
 }
 
 func (f *fakeBackups) BackupNow(ctx context.Context) error {
