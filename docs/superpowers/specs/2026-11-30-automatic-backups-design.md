@@ -1,4 +1,4 @@
-# Automatic backups with off-site copies (design, 2026-11-30)
+# Automatic backups with off-site copies (design, 2026-11-30, approved)
 
 Part 1a of issue #37 ("Running it"). The other parts (image cleanup,
 notifications, home-screen app) follow as their own projects.
