@@ -151,16 +151,21 @@ func run() error {
 	appearanceService := appearance.NewService(settingsStore, appearance.NewFontStore(database, filepath.Join(cfg.DataDir, "fonts")))
 	// Automatic backups run beside the job queue (an upload must not hold up
 	// syncs) and stop with it, after the HTTP drain.
+	uploader := autobackup.NewUploader(settingsStore, cfg.BackupDir, nil)
 	backups := autobackup.New(autobackup.Deps{
 		Dir:      cfg.BackupDir,
 		Settings: settingsStore,
 		Write:    backupWriter(registry, lib, settingsStore, coversDir, appearanceService),
 		// each new backup goes to the target in the settings at upload time
-		Upload: autobackup.NewUploader(settingsStore, cfg.BackupDir, nil),
+		Upload: uploader,
 	})
 	// a replace restore writes this safety backup before it changes anything
 	var safetyBackup func(context.Context) (string, error)
+	// Settings > Backup: schedule, "Back up now" and the target test
+	var backupRunner web.BackupRunner
+	var backupTarget func(context.Context) (autobackup.Target, error)
 	if cfg.BackupDir != "" {
+		backupRunner, backupTarget = backups, uploader.ConfiguredTarget
 		safetyBackup = func(ctx context.Context) (string, error) {
 			name, _, err := backups.WriteLocal(ctx, "-before-replace")
 			return name, err
@@ -198,6 +203,8 @@ func run() error {
 			CoversDir:    coversDir,
 			DataDir:      cfg.DataDir,
 			SafetyBackup: safetyBackup,
+			Backups:      backupRunner,
+			BackupTarget: backupTarget,
 			Imports:      imports,
 			Library:      lib,
 			// the same resolver the plugins use: stored key, else the environment

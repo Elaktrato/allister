@@ -96,6 +96,14 @@ func (u *TargetUploader) target(ctx context.Context) (Target, int, error) {
 	return u.newTarget(cfg, secret), cfg.Keep, nil
 }
 
+// ConfiguredTarget returns the target in the current settings (for the test
+// button). An unchosen or incomplete target is an error whose message says
+// so in plain words.
+func (u *TargetUploader) ConfiguredTarget(ctx context.Context) (Target, error) {
+	t, _, err := u.target(ctx)
+	return t, err
+}
+
 // Upload stores the local backup at localPath on the target under name
 // (name + ".enc" when encrypted) and then deletes the oldest remote backups
 // beyond the retention count. A failed upload leaves the remote files alone;

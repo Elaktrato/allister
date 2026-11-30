@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/allister/allister/internal/autobackup"
 	"github.com/allister/allister/internal/backup"
 )
 
@@ -33,6 +34,10 @@ type backupPage struct {
 	Notice  string
 	Report  *backup.Report
 	Lists   []backupList
+	// Auto is the automatic backup section; overlay (a refused form) shows
+	// the posted values in it.
+	Auto    autoBackupView
+	overlay func(*autoBackupView)
 }
 
 // backupList is one capped row list of a restore report.
@@ -63,7 +68,13 @@ func backupLines(rows []backup.Row) []backupLine {
 	return out
 }
 
-func (s *server) backupPage(p backupPage) backupPage {
+func (s *server) backupPage(ctx context.Context, p backupPage) backupPage {
+	if err := s.fillAuto(ctx, &p); err != nil {
+		log.Printf("backup page: %v", err)
+		if p.Error == "" {
+			p.Error = "The automatic backup settings could not be read (see the log)."
+		}
+	}
 	p.CanRestore = s.deps.DataDir != "" && s.deps.Library != nil
 	p.CanReplace = p.CanRestore && s.deps.SafetyBackup != nil
 	if rep := p.Report; rep != nil {
@@ -84,7 +95,13 @@ func (s *server) backupPage(p backupPage) backupPage {
 }
 
 func (s *server) getBackup(w http.ResponseWriter, r *http.Request) {
-	s.render(w, r, "backup", s.backupPage(backupPage{}))
+	var p backupPage
+	if tok := r.URL.Query().Get("done"); tok != "" {
+		if fl, ok := s.flashes.take(s.now(), tok); ok {
+			p.Notice, p.Error = fl.notice, fl.err
+		}
+	}
+	s.render(w, r, "backup", s.backupPage(r.Context(), p))
 }
 
 // getBackupDownload streams the backup zip. It is read-only.
@@ -157,7 +174,7 @@ func (s *server) postBackupRestore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	refuse := func(status int, msg string) {
-		s.renderStatus(w, r, status, "backup", s.backupPage(backupPage{Error: msg}))
+		s.renderStatus(w, r, status, "backup", s.backupPage(r.Context(), backupPage{Error: msg}))
 	}
 	if !s.restoreMu.TryLock() {
 		refuse(http.StatusConflict, "A restore is already running. Wait for it to finish, then try again.")
@@ -165,17 +182,18 @@ func (s *server) postBackupRestore(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.restoreMu.Unlock()
 	r.Body = http.MaxBytesReader(w, r.Body, s.maxBackupBody)
-	path, mode, err := s.spoolBackup(r)
+	path, fields, err := s.spoolBackup(r)
 	if path != "" {
 		defer os.Remove(path)
 	}
+	mode := fields.mode
 	var tooBig *http.MaxBytesError
 	switch {
 	case errors.As(err, &tooBig):
 		refuse(http.StatusRequestEntityTooLarge, fmt.Sprintf("The file is larger than %d MiB.", s.maxBackupBody>>20))
 		return
 	case errors.Is(err, errNoBackupFile):
-		refuse(http.StatusUnprocessableEntity, "Please choose the backup file (.zip) to restore.")
+		refuse(http.StatusUnprocessableEntity, "Please choose the backup file (.zip or .zip.enc) to restore.")
 		return
 	case err != nil:
 		if r.Context().Err() != nil {
@@ -188,6 +206,25 @@ func (s *server) postBackupRestore(w http.ResponseWriter, r *http.Request) {
 	if s.spoolHook != nil {
 		s.spoolHook(path)
 	}
+	plain, err := s.decryptUpload(path, strings.TrimSpace(fields.password))
+	if plain != "" && plain != path {
+		defer os.Remove(plain)
+	}
+	switch {
+	case errors.Is(err, errNeedPassword):
+		refuse(http.StatusUnprocessableEntity, "This backup is encrypted. Please enter its password.")
+		return
+	case errors.Is(err, autobackup.ErrWrongPassword):
+		refuse(http.StatusUnprocessableEntity, "The password does not match this backup.")
+		return
+	case errors.Is(err, autobackup.ErrDamaged):
+		refuse(http.StatusUnprocessableEntity, "The backup file is damaged.")
+		return
+	case err != nil:
+		s.internalError(w, r, err)
+		return
+	}
+	path = plain
 	switch mode {
 	case "", "merge":
 	case "replace":
@@ -229,7 +266,7 @@ func (s *server) postBackupRestore(w http.ResponseWriter, r *http.Request) {
 		if r.Context().Err() != nil {
 			return // the client is gone
 		}
-		s.renderStatus(w, r, http.StatusInternalServerError, "backup", s.backupPage(backupPage{Report: rep,
+		s.renderStatus(w, r, http.StatusInternalServerError, "backup", s.backupPage(r.Context(), backupPage{Report: rep,
 			Error: "The restore stopped because of an internal error (see the log). The items counted as created were restored."}))
 		return
 	}
@@ -238,7 +275,7 @@ func (s *server) postBackupRestore(w http.ResponseWriter, r *http.Request) {
 	if rep.Aborted != "" {
 		status = http.StatusUnprocessableEntity
 	}
-	s.renderStatus(w, r, status, "backup", s.backupPage(backupPage{Report: rep, Error: rep.Aborted}))
+	s.renderStatus(w, r, status, "backup", s.backupPage(r.Context(), backupPage{Report: rep, Error: rep.Aborted}))
 }
 
 var errNoBackupFile = errors.New("no backup file in the upload")
@@ -246,46 +283,51 @@ var errNoBackupFile = errors.New("no backup file in the upload")
 // maxFormField caps a non-file field of the restore upload.
 const maxFormField = 1 << 10
 
+// spooledFields are the non-file fields of a restore upload.
+type spooledFields struct {
+	mode     string
+	password string // of an encrypted backup
+}
+
 // spoolBackup copies the multipart field "file" to a new temp file (0600) in
-// DATA_DIR/tmp and returns its path and the field "mode" (read before or
-// after the file). On error it returns "" (and removes the partial file)
-// unless the path is set, in which case the caller removes it.
-func (s *server) spoolBackup(r *http.Request) (path, mode string, err error) {
+// DATA_DIR/tmp and returns its path and the fields "mode" and "password"
+// (read before or after the file). On error it returns "" (and removes the
+// partial file) unless the path is set, in which case the caller removes it.
+func (s *server) spoolBackup(r *http.Request) (path string, fields spooledFields, err error) {
 	mr, err := r.MultipartReader()
 	if err != nil {
-		return "", "", errNoBackupFile
+		return "", fields, errNoBackupFile
 	}
 	for {
 		part, err := mr.NextPart()
 		if errors.Is(err, io.EOF) {
 			if path == "" {
-				return "", "", errNoBackupFile
+				return "", fields, errNoBackupFile
 			}
-			return path, mode, nil
+			return path, fields, nil
 		}
 		if err != nil {
-			return path, "", err
+			return path, spooledFields{}, err
 		}
 		if part.FormName() != "file" || part.FileName() == "" || path != "" {
 			var b strings.Builder
 			if _, err := io.Copy(&b, io.LimitReader(part, maxFormField)); err != nil {
-				return path, "", err
+				return path, spooledFields{}, err
 			}
 			if _, err := io.Copy(io.Discard, part); err != nil {
-				return path, "", err
+				return path, spooledFields{}, err
 			}
-			if part.FormName() == "mode" {
-				mode = b.String()
+			switch part.FormName() {
+			case "mode":
+				fields.mode = b.String()
+			case "password":
+				fields.password = b.String()
 			}
 			continue
 		}
-		dir := filepath.Join(s.deps.DataDir, "tmp")
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return "", "", err
-		}
-		f, err := os.CreateTemp(dir, "restore-*.zip")
+		f, err := s.restoreTemp()
 		if err != nil {
-			return "", "", err
+			return "", spooledFields{}, err
 		}
 		_, err = io.Copy(f, part)
 		if cerr := f.Close(); err == nil {
@@ -293,10 +335,68 @@ func (s *server) spoolBackup(r *http.Request) (path, mode string, err error) {
 		}
 		if err != nil {
 			os.Remove(f.Name())
-			return "", "", err
+			return "", spooledFields{}, err
 		}
 		path = f.Name()
 	}
+}
+
+// restoreTemp creates a new temp file (0600) in DATA_DIR/tmp named like the
+// restore uploads the startup clean-up removes.
+func (s *server) restoreTemp() (*os.File, error) {
+	dir := filepath.Join(s.deps.DataDir, "tmp")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	return os.CreateTemp(dir, "restore-*.zip")
+}
+
+// errNeedPassword: the upload is encrypted and no password was given.
+var errNeedPassword = errors.New("encrypted backup without a password")
+
+// decryptUpload returns path when the spooled upload is not encrypted
+// (detected by its content, whatever its name). An encrypted one is
+// decrypted with password into a new temp file in DATA_DIR/tmp, whose path is
+// returned; the encrypted file is removed then. A wrong password
+// (autobackup.ErrWrongPassword) or damaged file (autobackup.ErrDamaged)
+// leaves nothing behind but path.
+func (s *server) decryptUpload(path, password string) (string, error) {
+	in, err := os.Open(path) //nolint:gosec // G304: path is the spool file this handler created in DATA_DIR/tmp
+	if err != nil {
+		return "", err
+	}
+	defer in.Close()
+	head := make([]byte, 64)
+	n, err := io.ReadFull(in, head)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	if !autobackup.IsEncrypted(head[:n]) {
+		return path, nil
+	}
+	if password == "" {
+		return "", errNeedPassword
+	}
+	if _, err := in.Seek(0, io.SeekStart); err != nil {
+		return "", err
+	}
+	out, err := s.restoreTemp()
+	if err != nil {
+		return "", err
+	}
+	err = autobackup.Decrypt(out, in, password)
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(out.Name())
+		return "", err
+	}
+	// the plain copy replaces the encrypted one (disk space)
+	if err := os.Remove(path); err != nil {
+		log.Printf("backup restore: %v", err)
+	}
+	return out.Name(), nil
 }
 
 // pendingPrefix names an uploaded backup waiting for the replace
@@ -318,7 +418,7 @@ const noSafetyBackup = "Replacing the library needs the backup folder (BACKUP_DI
 // replaced and what is kept.
 func (s *server) askReplace(w http.ResponseWriter, r *http.Request, path string) {
 	refuse := func(status int, msg string) {
-		s.renderStatus(w, r, status, "backup", s.backupPage(backupPage{Error: msg}))
+		s.renderStatus(w, r, status, "backup", s.backupPage(r.Context(), backupPage{Error: msg}))
 	}
 	if s.deps.SafetyBackup == nil {
 		refuse(http.StatusUnprocessableEntity, noSafetyBackup)
@@ -335,7 +435,7 @@ func (s *server) askReplace(w http.ResponseWriter, r *http.Request, path string)
 		s.internalError(w, r, err)
 		return
 	}
-	s.render(w, r, "backup", s.backupPage(backupPage{Confirm: token}))
+	s.render(w, r, "backup", s.backupPage(r.Context(), backupPage{Confirm: token}))
 }
 
 // dropPendingReplaces removes every upload waiting for a replace
@@ -370,7 +470,7 @@ func (s *server) postBackupReplace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	refuse := func(status int, msg string) {
-		s.renderStatus(w, r, status, "backup", s.backupPage(backupPage{Error: msg}))
+		s.renderStatus(w, r, status, "backup", s.backupPage(r.Context(), backupPage{Error: msg}))
 	}
 	if !s.restoreMu.TryLock() {
 		refuse(http.StatusConflict, "A restore is already running. Wait for it to finish, then try again.")
@@ -436,7 +536,7 @@ func (s *server) postBackupReplace(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("backup replace: the library was replaced (safety backup %s)", name)
 	logRestore(rep, nil)
-	s.render(w, r, "backup", s.backupPage(backupPage{Report: rep, Notice: "Your library was replaced with the backup. " + safety}))
+	s.render(w, r, "backup", s.backupPage(r.Context(), backupPage{Report: rep, Notice: "Your library was replaced with the backup. " + safety}))
 }
 
 // logRestore writes the restore result to the log (texts from the file are

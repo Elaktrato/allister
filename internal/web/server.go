@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/allister/allister/internal/appearance"
+	"github.com/allister/allister/internal/autobackup"
 	"github.com/allister/allister/internal/backup"
 	"github.com/allister/allister/internal/importer"
 	"github.com/allister/allister/internal/library"
@@ -70,6 +71,14 @@ type Deps struct {
 	// name (cmd/allister: the automatic backups' WriteLocal with the suffix
 	// "-before-replace"). When nil a replace restore is refused.
 	SafetyBackup func(ctx context.Context) (string, error)
+	// Backups runs the automatic backups (Settings > Backup: schedule, "Back
+	// up now"); when nil the page says automatic backups are not available
+	// and their routes answer 404.
+	Backups BackupRunner
+	// BackupTarget builds the remote target from the saved settings for the
+	// test button (autobackup.TargetUploader.ConfiguredTarget); when nil the
+	// test route answers 404.
+	BackupTarget func(ctx context.Context) (autobackup.Target, error)
 	// Imports runs the imports of every plugin's importers (/settings/import);
 	// when nil the import pages answer 404.
 	Imports *importer.Runner
@@ -124,6 +133,8 @@ type server struct {
 	spoolHook     func(path string)
 	// backupWrite produces the download (backup.Write; tests replace it).
 	backupWrite func(ctx context.Context, w io.Writer, lib *library.Library, plugins []backup.PluginVersion, coversDir string, app *appearance.Service, general backup.Settings, now time.Time) error
+	// flashes hold the one-time notices of the automatic backup forms.
+	flashes flashStore
 	// appearance is Deps.Appearance (or the default one).
 	appearance *appearance.Service
 	// rand returns a uniform number in [0, n) for n > 0 (the randomiser's
@@ -223,6 +234,11 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 	mux.HandleFunc("GET /settings/backup/download", s.getBackupDownload)
 	mux.HandleFunc("POST /settings/backup/restore", s.postBackupRestore)
 	mux.HandleFunc("POST /settings/backup/restore/replace", s.postBackupReplace)
+	mux.HandleFunc("POST /settings/backup/schedule", s.postBackupSchedule)
+	mux.HandleFunc("POST /settings/backup/target", s.postBackupTarget)
+	mux.HandleFunc("POST /settings/backup/password", s.postBackupPassword)
+	mux.HandleFunc("POST /settings/backup/now", s.postBackupNow)
+	mux.HandleFunc("POST /settings/backup/test", s.postBackupTest)
 	s.mountLists(mux)
 	s.mountPlugins(mux)
 	s.mountAppearance(mux)

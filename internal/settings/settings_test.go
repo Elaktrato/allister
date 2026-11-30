@@ -643,3 +643,23 @@ func TestBackupStateRoundTrip(t *testing.T) {
 		t.Fatalf("got %+v err %v", got, err)
 	}
 }
+
+func TestValidBackupURL(t *testing.T) {
+	for _, c := range []struct {
+		v     string
+		allow bool
+		want  bool
+	}{
+		{"", false, true},
+		{"https://dav.example.com/x/", false, true},
+		{"http://192.168.1.5/dav/", false, false},
+		{"http://192.168.1.5/dav/", true, true},
+		{"http://example.com/dav/", true, false},
+		{"https://u:p@example.com/", false, false},
+		{"ftp://example.com/", true, false},
+	} {
+		if got := ValidBackupURL(c.v, c.allow); got != c.want {
+			t.Errorf("ValidBackupURL(%q, %v) = %v", c.v, c.allow, got)
+		}
+	}
+}

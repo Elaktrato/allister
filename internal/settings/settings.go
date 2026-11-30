@@ -667,6 +667,12 @@ func backupText(name, v string) error {
 	return nil
 }
 
+// ValidBackupURL reports whether SetBackupConfig accepts v as a WebDAV URL
+// or S3 endpoint with the given AllowHTTP ("" is accepted: not set).
+func ValidBackupURL(v string, allowHTTP bool) bool {
+	return backupURL("url", v, allowHTTP) == nil
+}
+
 func backupURL(name, v string, allowHTTP bool) error {
 	if v == "" {
 		return nil
