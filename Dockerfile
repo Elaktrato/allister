@@ -49,11 +49,12 @@ ARG COMMIT=unknown
 ARG DATE=unknown
 ARG TARGETOS
 ARG TARGETARCH
+# The build also makes an empty /backups for the runtime image (distroless has
+# no shell to mkdir).
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
       -ldflags="-s -w -X github.com/allister/allister/internal/version.Version=${VERSION} -X github.com/allister/allister/internal/version.Commit=${COMMIT} -X github.com/allister/allister/internal/version.Date=${DATE}" \
-      -o /allister ./cmd/allister
-# an empty backup folder for the runtime image (distroless has no shell to mkdir)
-RUN mkdir /backups
+      -o /allister ./cmd/allister \
+ && mkdir /backups
 
 # The bare binary, for release assets: docker buildx build --target binary
 # --output type=local,dest=dist (one directory per platform).
