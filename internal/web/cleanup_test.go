@@ -1,13 +1,18 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/allister/allister/internal/covers"
+	"github.com/allister/allister/internal/settings"
 )
 
 // oldImage writes a store-shaped image file last modified a week before the
@@ -46,7 +51,7 @@ func TestCleanupButtonAndStatus(t *testing.T) {
 		t.Fatalf("file remains: %v", err)
 	}
 	page := e.getLoc(loc).Body.String()
-	mustContain(t, page, "Removed 1 files (2.0 KiB).", "Clean up unused images", "Last cleanup")
+	mustContain(t, page, "Removed 1 file (2.0 KiB).", "Clean up unused images", "Last cleanup")
 	// nothing left: another run says so, and the page shows the last result
 	page = e.getLoc(e.cleanup(t)).Body.String()
 	mustContain(t, page, "No unused images.")
@@ -62,4 +67,64 @@ func TestSweepAndRestoreShareTheLock(t *testing.T) {
 		t.Fatalf("file was removed while the lock was held: %v", err)
 	}
 	mustContain(t, e.getLoc(loc).Body.String(), "A restore is running. Try again when it has finished.")
+}
+
+func TestCleanupSummaryPlural(t *testing.T) {
+	if got := sweepSummary(covers.SweepResult{Removed: 3, Bytes: 10}); got != "Removed 3 files (10 bytes)." {
+		t.Fatal(got)
+	}
+	if got := sweepSummary(covers.SweepResult{Removed: 1, Bytes: 10}); got != "Removed 1 file (10 bytes)." {
+		t.Fatal(got)
+	}
+}
+
+// A restore refused while a sweep holds the lock says so.
+func TestRestoreRefusedDuringCleanup(t *testing.T) {
+	e := backupEnv(t)
+	e.srv.restoreMu.Lock()
+	rec := e.restoreUpload(t, []byte("x"))
+	e.srv.restoreMu.Unlock()
+	mustContain(t, rec.Body.String(), "A restore or an image cleanup is running. Try again when it has finished.")
+}
+
+// A server built with its own Deps.RestoreLock uses exactly that lock.
+func TestCleanupUsesDepsRestoreLock(t *testing.T) {
+	e := newEnv(t)
+	lock := new(sync.Mutex)
+	deps := e.srv.deps
+	deps.RestoreLock = lock
+	_, h := newServer(deps, func() time.Time { return *e.now })
+	e.h = h
+	p := e.oldImage(t, "c", 10)
+	lock.Lock()
+	loc := e.cleanup(t)
+	lock.Unlock()
+	if _, err := os.Stat(p); err != nil {
+		t.Fatalf("removed under the shared lock: %v", err)
+	}
+	mustContain(t, e.getLoc(loc).Body.String(), "A restore is running.")
+	e.getLoc(e.cleanup(t))
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Fatal("not removed once the lock is free")
+	}
+}
+
+// A sweep cut short by shutdown keeps the previous stored result.
+func TestSweepCancelKeepsPreviousResult(t *testing.T) {
+	e := backupEnv(t)
+	e.oldImage(t, "d", 10)
+	want := settings.CoverSweepState{At: e.now.Add(-time.Hour), Removed: 7, Bytes: 9}
+	if err := e.set.SetCoverSweep(context.Background(), want); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := SweepImages(ctx, new(sync.Mutex), e.lib, e.set, e.covers, *e.now)
+	if err == nil {
+		t.Fatal("no error")
+	}
+	got, _ := e.set.CoverSweep(context.Background())
+	if got.Removed != 7 || got.Error != "" || !got.At.Equal(want.At) {
+		t.Fatalf("overwritten: %+v", got)
+	}
 }

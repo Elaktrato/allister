@@ -350,7 +350,7 @@ func TestBackupRestoreOneAtATime(t *testing.T) {
 	e.srv.restoreMu.Lock()
 	rec := e.restoreUpload(t, []byte("x"))
 	e.srv.restoreMu.Unlock()
-	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "already running") {
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "restore or an image cleanup is running") {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
 	}
 	// concurrent uploads: exactly the ones that find the lock free run

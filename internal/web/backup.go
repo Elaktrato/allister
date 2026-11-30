@@ -181,7 +181,7 @@ func (s *server) postBackupRestore(w http.ResponseWriter, r *http.Request) {
 		s.renderStatus(w, r, status, "backup", s.backupPage(r.Context(), backupPage{Error: msg}))
 	}
 	if !s.restoreMu.TryLock() {
-		refuse(http.StatusConflict, "A restore is already running. Wait for it to finish, then try again.")
+		refuse(http.StatusConflict, "A restore or an image cleanup is running. Try again when it has finished.")
 		return
 	}
 	defer s.restoreMu.Unlock()
@@ -482,7 +482,7 @@ func (s *server) postBackupReplace(w http.ResponseWriter, r *http.Request) {
 		s.renderStatus(w, r, status, "backup", s.backupPage(r.Context(), backupPage{Error: msg}))
 	}
 	if !s.restoreMu.TryLock() {
-		refuse(http.StatusConflict, "A restore is already running. Wait for it to finish, then try again.")
+		refuse(http.StatusConflict, "A restore or an image cleanup is running. Try again when it has finished.")
 		return
 	}
 	defer s.restoreMu.Unlock()

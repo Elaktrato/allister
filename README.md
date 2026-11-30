@@ -119,7 +119,6 @@ Covers and person images are stored locally in `covers/` inside the data volume.
 ## Known limitations
 
 - Only the anime, manga, books, TV, movies and games plugins exist; plugins are compiled in (no marketplace or runtime installation).
-- Files of removed or re-matched entries are not deleted from `covers/`.
 - More in [docs/usage.md](docs/usage.md#known-limitations).
 
 ## Security

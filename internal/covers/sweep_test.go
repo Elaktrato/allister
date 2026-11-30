@@ -124,3 +124,19 @@ func TestSweepMissingDir(t *testing.T) {
 		t.Fatalf("%+v %v", res, err)
 	}
 }
+
+// A file whose mtime is refreshed between the listing and the removal (a
+// download writing the same name) is kept.
+func TestSweepKeepsFileTouchedDuringSweep(t *testing.T) {
+	dir := t.TempDir()
+	a := sweepName("a")
+	sweepFile(t, dir, a, 10, 48*time.Hour)
+	ref := func(context.Context, string) (bool, error) {
+		at := sweepNow.Add(-time.Minute)
+		return false, os.Chtimes(filepath.Join(dir, a), at, at)
+	}
+	res, err := Sweep(context.Background(), dir, ref, SweepMinAge, sweepNow)
+	if err != nil || res.Removed != 0 || !exists(dir, a) {
+		t.Fatalf("%+v %v", res, err)
+	}
+}

@@ -57,6 +57,12 @@ func Sweep(ctx context.Context, dir string, referenced func(ctx context.Context,
 		if used {
 			continue
 		}
+		// Look again right before removing: a download that writes the same
+		// name refreshes the file. A tiny window remains between this check
+		// and the removal; the grace period covers the rest.
+		if cur, err := os.Lstat(filepath.Join(dir, e.Name())); err != nil || !cur.Mode().IsRegular() || now.Sub(cur.ModTime()) < minAge {
+			continue
+		}
 		if err := os.Remove(filepath.Join(dir, e.Name())); err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				continue

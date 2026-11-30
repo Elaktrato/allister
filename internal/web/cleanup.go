@@ -27,6 +27,10 @@ func SweepImages(ctx context.Context, lock *sync.Mutex, lib *library.Library, st
 	}
 	defer lock.Unlock()
 	res, err := covers.Sweep(ctx, coversDir, lib.ImageReferenced, covers.SweepMinAge, now)
+	if ctx.Err() != nil {
+		// shutdown cut the sweep short: keep the previous result
+		return res, err
+	}
 	state := settings.CoverSweepState{At: now, Removed: res.Removed, Bytes: res.Bytes}
 	if err != nil {
 		state.Error = err.Error()
@@ -71,7 +75,11 @@ func sweepSummary(res covers.SweepResult) string {
 	if res.Removed == 0 {
 		return "No unused images."
 	}
-	return "Removed " + strconv.Itoa(res.Removed) + " files (" + humanSize(res.Bytes) + ")."
+	noun := " files ("
+	if res.Removed == 1 {
+		noun = " file ("
+	}
+	return "Removed " + strconv.Itoa(res.Removed) + noun + humanSize(res.Bytes) + ")."
 }
 
 // postBackupCleanup removes the unused images at once (POST
