@@ -8,6 +8,9 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 
 ### Added
 
+- **Automatic backups.** Settings > Backup can write the universal backup on a schedule (daily or weekly, at a time of day in your time zone) to the backup folder (`BACKUP_DIR`, default `/backups`, a volume in the Compose file) and keeps the newest N (default 7). "Back up now" and a status with the last run, file, upload result, error and next run are on the same page. Retention only deletes files Allister named, after a new backup succeeded.
+- **Upload to WebDAV or S3.** Each automatic backup can also be uploaded to a WebDAV folder (Nextcloud, ownCloud, Seafile, Synology, Storage Box) or an S3-compatible bucket (Backblaze B2, Wasabi, MinIO, AWS), with the same retention count on the target and a "Test the saved target" button. Targets must use https (plain http only to an address on your own network, when allowed). Secrets are stored like source credentials and never shown.
+- **Encrypted uploads.** With a backup password, uploaded copies are encrypted (`.zip.enc`: PBKDF2-HMAC-SHA256 and AES-256-GCM in chunks); the file layout is documented in `docs/usage.md`. The restore form accepts an encrypted file and the password.
 - **Replace restore.** Settings > Backup can replace the whole library with a backup instead of adding to it: after a confirmation that names what goes and what stays, Allister writes a safety backup (`allister-backup-YYYYMMDD-HHMMSS-before-replace.zip`) to the backup folder, then deletes and restores the library in one transaction, so a backup that cannot be restored completely changes nothing. Credentials, plugin settings and appearance are kept; the backup's time zone and list paging are applied.
 
 ## v0.7.0 - 2026-11-27

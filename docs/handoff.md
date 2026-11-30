@@ -45,7 +45,7 @@ State of the project when the work moved from Claude Code to another agent. `mai
 ## In progress (2026-11-30)
 
 Roadmap agreed with the owner: work through every open GitHub issue, one project at a time (design, plan, subagent-driven build, PR, rebase merge):
-1. #37 "Running it" in four parts: **1a automatic backups** (design `docs/superpowers/specs/2026-11-30-automatic-backups-design.md`, written and builder-checked, **waiting for the owner's approval**; next step: writing-plans), 1b image cleanup, 1c notifications (Gotify, ntfy, webhook), 1d home-screen app (PWA).
+1. #37 "Running it" in four parts: **1a automatic backups, done** (design `docs/superpowers/specs/2026-11-30-automatic-backups-design.md`; package `internal/autobackup`, `internal/web/backup_auto.go`, replace-mode restore, docs in `docs/usage.md`; waiting for the owner's PR review and merge). **Next: 1b image cleanup**, then 1c notifications (Gotify, ntfy, webhook), 1d home-screen app (PWA).
 2. #38 sequel alerts (needs 1c).
 3. #36 year in review and goals.
 4. #33 optional login.

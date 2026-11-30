@@ -64,6 +64,37 @@ Two more top-level members follow `lists`: `aliases` (the source identities a me
 
 Format 5 adds each item's `banner` (a local file name archived under `covers/` like a cover, or its https URL), its `trailer` (`url` and `thumbnail`, the thumbnail archived the same way) and its `links` (`label` and `url`); Allister v0.6.0 and older refuse a format 5 backup instead of silently dropping them. A restore also reads format versions 1 to 4 (older Allister versions): formats 2 to 4 restore as they are, a text value that an older backup holds in a field that is now a list (the anime studio) restores as a one-element list, and in format 1 each entry becomes run 1 with the backup's status, rating, dates, progress and change log, and its `comment` becomes the entry's notes. Older Allister versions cannot read format 5.
 
+<a id="automatic-backups"></a>**Automatic backups** (Settings > Backup, section "Automatic backups"). Allister writes the same universal backup on a schedule to its backup folder (`BACKUP_DIR`, default `/backups`; the image ships an empty one and Compose mounts the volume `allister-backups` there; use a bind mount to another disk or a synced folder for off-site safety) and can upload each file to a WebDAV folder or an S3 bucket. Without a backup folder the section says so and is not offered. Everything is off by default.
+
+- **Schedule.** "Back up automatically", daily or weekly on a weekday, at HH:MM in the configured time zone, and "Keep the newest" (default 7, 1 to 365). A slot that passed while Allister was down is run at once on start. The status shows the last run, its file and size, the upload result, the last error and the next run. **Back up now** runs one backup immediately (only one runs at a time).
+- **Local files.** `allister-backup-YYYYMMDD-HHMMSS.zip` (UTC), written to a `.part` file and renamed when complete. Retention runs after a new backup succeeded and deletes only the older files whose names match `allister-backup-YYYYMMDD-HHMMSS.zip` (or `.zip.enc`): never a `.part`, a `-before-replace` safety backup or anything else you put there. The local files are always plain zips.
+- **Upload target.** "Nowhere (backup folder only)", **WebDAV** (Nextcloud, ownCloud, Seafile, Synology, Storage Box: folder URL, user name, password) or **S3-compatible** (Backblaze B2, Wasabi, MinIO, AWS: endpoint, region, bucket, optional prefix, access key ID, secret key, "path-style addresses" for MinIO and most self-hosted servers). Targets must be https; an `http://` address to a private or loopback address is accepted only with "Allow plain http on my network" ticked. The upload uses the same name as the local file (plus `.enc` when encrypted); after a successful upload, retention keeps the newest N matching files on the target the same way, and a failed upload leaves the remote files alone. A retention failure is shown, the upload still counts as done. **Test the saved target** writes a small file, lists the folder and deletes it again, and reports a plain-language error without secrets.
+- **Secrets.** The WebDAV password, the S3 secret key and the backup password are stored like source credentials, shown only as "set" (with Clear or Replace), never in a page, log, error or backup. The target settings (URL, user, bucket, prefix and so on) and the schedule are not part of the universal backup either.
+- **Backup password.** When set, uploaded copies are encrypted and named `.zip.enc`; copies in the backup folder stay plain. Without the password an encrypted copy cannot be restored: there is no recovery. "Remove the password" uploads plain copies again.
+- **Restoring an encrypted file.** Upload the `.zip.enc` in the Restore form and type the backup password in its password field (merge and replace both work); a wrong password or a damaged file is refused and nothing is changed.
+
+Encrypted file layout (all integers big-endian), so a copy can be decrypted without Allister:
+
+```text
+magic       13 bytes  "ALLISTER-ENC\x00"
+version      1 byte   1
+iterations   4 bytes  uint32, PBKDF2 iteration count (600000 when written;
+                      readers accept 100000..10000000)
+salt        16 bytes  random
+nonce pfx    4 bytes  random
+chunks...             until end of file, at least one
+```
+
+Key: PBKDF2-HMAC-SHA256(password as UTF-8, salt, iterations) gives 32 bytes, used with AES-256-GCM (12-byte nonce, 16-byte tag). Each chunk is a uint32 length of the ciphertext followed by the ciphertext (GCM output including the tag) of up to 65536 plaintext bytes. Only the last chunk may hold fewer than 65536 plaintext bytes; an empty input still produces one final, empty chunk (a 16-byte ciphertext).
+
+```text
+nonce           = nonce prefix (4 bytes) || uint64 chunk index (0-based)
+additional data = uint64 chunk index || one byte final flag
+                  (1 on the last chunk, otherwise 0)
+```
+
+The index and the final flag in the nonce and additional data detect reordered, dropped, duplicated and appended chunks. The concatenated plaintext is the original backup zip.
+
 <a id="replace-restore"></a>**Replace restore.** Settings > Backup offers "Add to my library (default)", the merge restore above, and "Replace my library with this backup". Replace uploads the file, then asks for a confirmation that names what goes and what stays (`POST /settings/backup/restore` with `mode=replace` shows it; the confirmation posts its `token` to `POST /settings/backup/restore/replace`; the upload waits in `DATA_DIR/tmp` until then, and a newer upload or a restart drops it). On confirm Allister first writes a safety backup of the current library to the backup folder (`allister-backup-YYYYMMDD-HHMMSS-before-replace.zip`; it is not uploaded, retention never deletes it, and when it cannot be written nothing is changed). Then, in one database transaction, it deletes every item with its entries (runs, notes, own tags, change history), series, custom lists, aliases, dismissed duplicates and the progress-upgrade record, and restores the backup into the empty library. The transaction is committed only when the whole backup restores: an archive that is refused, damaged or cut off, an item that is not valid or belongs to a plugin that is not installed, or any error rolls everything back and the page says that nothing was changed. The time zone and list paging the backup carries replace yours; source credentials, plugin settings, appearance and fonts, and the backup settings and secrets are kept. Image files stay on disk. While the replace runs, pages show the old library and other changes wait for it (one that waits longer than 5 seconds fails and must be repeated); the replace finishes even when the tab is closed. Without a backup folder the replace is not offered.
 
 **JSON export.** The per-plugin JSON export (`"version": 2`) lists each entry with `kind`, `titles`, `external_ids`, the shown run's `status`, `rating`, `progress`, `started_on` and `finished_on`, then `notes`, `runs` (each with `number`, `status`, `rating`, `review`, `progress`, `started_on`, `finished_on`), `user_tags` and `lists` (the names of the custom lists it is in). Version 1 had `comment` instead of `notes` and none of the last three.
@@ -213,6 +244,11 @@ The universal backup includes these settings and the uploaded fonts. A restore s
 | `/list/{id}/runs/{run}/notes/{key}/{unit}` | The note on one unit (1-based) of a count or pages track of a run (at most 2,000 characters; saving it empty deletes it). Opened from the run's timeline and after a +1 ("Note on <unit>"). Notes, reviews and unit notes take `**bold**`, `*italic*`, `- ` and `1. ` lists, `[text](https://...)` links and `\|\|spoiler\|\|` spans |
 | `/people/{id}` | Person page |
 | `/settings`, `/settings/appearance`, `/settings/plugins`, `/settings/import`, `/settings/tags`, `/settings/backup` | Settings sections: General (time zone, links to each plugin's settings), Appearance (see [Appearance](#appearance)), Plugins (API keys, switching plugins on and off), Import, Tags, Backup and restore |
+| `GET /settings/backup/download`, `POST /settings/backup/restore`, `POST /settings/backup/restore/replace` | Download a backup; restore one (`file`, optional `password` for a `.zip.enc`, `mode=merge` or `replace`); confirm a replace (see [Replace restore](#replace-restore)) |
+| `POST /settings/backup/schedule` | Save the schedule (`enabled`, `frequency` daily or weekly, `weekday`, `time`, `keep` 1 to 365) |
+| `POST /settings/backup/target` | Save the upload target (`target` none, webdav or s3, the WebDAV and S3 fields, `allow_http`); a secret left empty is kept, `clear=webdav_password` or `clear=s3_secret_key` removes one |
+| `POST /settings/backup/password` | Set the backup password (`password`, `password_confirm`) or remove it (`action=clear`) |
+| `POST /settings/backup/now`, `POST /settings/backup/test` | Run a backup now; test the saved target |
 | `POST /settings/tags/{id}`, `POST /settings/tags/{id}/delete` | Rename an own tag (`name`; a name that differs from another tag's only by case merges the two: the entries of both keep one tag, the existing one) or delete it from every entry. Tag names are one line of 1 to 40 characters, unique regardless of case, and keep the spelling first typed |
 | `/settings/plugins/{id}` | A plugin's settings: title language, home view and status, table columns and, for Games, the inactivity cutoff (see [Plugin settings](#plugin-settings)) |
 | `/appearance.css?v=...` | The generated stylesheet of the appearance settings (linked by every page) |
