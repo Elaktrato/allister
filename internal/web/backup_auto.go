@@ -405,8 +405,9 @@ func (s *server) readBackupSecret(ctx context.Context, field string) (string, er
 }
 
 // postBackupTarget saves the upload target (POST /settings/backup/target).
-// A secret field left empty keeps the stored secret; clear=<field> removes
-// one secret and changes nothing else. Secrets are never shown again.
+// A secret field left empty keeps the stored secret while the target type
+// and its server (scheme, host, port) stay the same, and is refused for
+// another server; clear=<field> removes one secret and changes nothing else. Secrets are never shown again.
 func (s *server) postBackupTarget(w http.ResponseWriter, r *http.Request) {
 	if !s.autoAvailable() {
 		http.NotFound(w, r)

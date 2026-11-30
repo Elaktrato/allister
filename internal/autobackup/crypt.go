@@ -1,4 +1,4 @@
-// Package autobackup: crypt.go encrypts the copies uploaded to remote targets.
+// crypt.go encrypts the copies uploaded to remote targets.
 //
 // File layout (all integers big-endian), so a copy can be decrypted without
 // Allister:
@@ -25,6 +25,7 @@
 //
 // Binding the index and the final flag detects reordered, dropped, duplicated
 // and appended chunks. The result is the original backup zip once decrypted.
+
 package autobackup
 
 import (
