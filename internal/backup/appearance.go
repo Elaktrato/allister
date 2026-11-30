@@ -129,6 +129,10 @@ func (rs *restorer) restoreAppearance(ctx context.Context, raw json.RawMessage) 
 	}
 	rs.looked = true
 	app := rs.opts.Appearance
+	if rs.opts.Replace {
+		rs.note("Appearance settings and fonts kept: a replace does not change them.")
+		return nil
+	}
 	if app == nil {
 		rs.note("The appearance settings and fonts in the backup were not restored (not available here).")
 		return nil
@@ -269,6 +273,10 @@ func (rs *restorer) restoreListPaging(ctx context.Context, raw json.RawMessage) 
 		rs.note("The Lists setting of the backup was not restored: it is not a list paging.")
 		return nil
 	}
+	if rs.opts.Replace {
+		rs.general.ListPaging = v // applied after the commit
+		return nil
+	}
 	cur, err := st.StoredListPaging(ctx)
 	if err != nil {
 		return err
@@ -301,6 +309,10 @@ func (rs *restorer) restoreTimeZone(ctx context.Context, raw json.RawMessage) er
 		return nil
 	}
 	rs.zoned = true
+	if rs.opts.Replace {
+		rs.general.TimeZone = name // applied after the commit
+		return nil
+	}
 	cur, err := st.StoredTimeZone(ctx)
 	if err != nil {
 		return err

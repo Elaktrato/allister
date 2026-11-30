@@ -80,7 +80,8 @@
 //
 // A restore MERGES (see library.RestoreItem): existing items are skipped
 // (their cover, banner, trailer and links included), nothing is overwritten
-// or deleted. Only backup.json and covers/<name>
+// or deleted. Options.Replace replaces the library instead, all or nothing
+// (see replace.go). Only backup.json and covers/<name>
 // entries are read; names must satisfy library.ValidFileName. Nothing is
 // ever extracted by its archive name: cover bytes go through covers.Save,
 // which sniffs the type and stores them under their content hash (cover,
@@ -416,6 +417,9 @@ type Options struct {
 	TimeZone TimeZoneStore
 	// ListPaging restores the list paging setting; when nil it is skipped.
 	ListPaging ListPagingStore
+	// Replace replaces the library with the backup instead of merging it
+	// (see replace.go): nothing changes unless the whole backup restores.
+	Replace bool
 }
 
 // Settings are the General settings a backup carries ("" for one not set).
@@ -547,6 +551,10 @@ type restorer struct {
 	limiter *itemLimiter
 	// upgrades are the progress upgrades the backup lists as applied
 	upgrades []library.BackupProgressUpgrade
+	// general holds the General settings of the backup and queued the
+	// created items to sync: a replace applies both after its commit
+	general Settings
+	queued  []queuedSync
 }
 
 // itemLimiter bounds the bytes the decoder may read while one item is being
@@ -576,7 +584,8 @@ func (l *itemLimiter) Read(p []byte) (int, error) {
 
 type coverResult struct{ stored, note string }
 
-// Restore merges the backup archive in ra (size bytes) into the library.
+// Restore merges the backup archive in ra (size bytes) into the library
+// (or replaces the library with it: Options.Replace, see replace.go).
 // It returns a *RejectError when the archive is refused before anything was
 // restored (not a zip, too many entries, no backup.json, wrong format or
 // format version). A damaged or oversized backup.json found part way stops
@@ -586,40 +595,62 @@ type coverResult struct{ stored, note string }
 func Restore(ctx context.Context, ra io.ReaderAt, size int64, opts Options) (*Report, error) {
 	rs := &restorer{opts: opts, lim: opts.Limits.withDefaults(), done: map[string]coverResult{}, rep: &Report{}}
 	rs.budget = &budget{left: rs.lim.MaxTotalBytes}
-	walked, declared, err := scanDirectory(ra, size, rs.lim.MaxEntries)
-	switch {
-	case errors.Is(err, errNotZip):
-		return rs.rep, reject("%s (it is not a zip archive).", notBackup)
-	case errors.Is(err, errPrefix):
-		return rs.rep, reject("This file is not an Allister backup archive (unexpected data before the zip directory). Only archives written by Allister are accepted.")
-	case err != nil:
-		return rs.rep, err
-	case walked > uint64(rs.lim.MaxEntries): //nolint:gosec // G115: MaxEntries is a positive limit
-		return rs.rep, reject("The archive holds more than %d files: it is not an Allister backup.", rs.lim.MaxEntries)
-	case walked != declared:
-		return rs.rep, reject("The archive's file directory does not match its end record (%d entries, %d declared): it is not an Allister backup.", walked, declared)
-	}
-	zr, err := zip.NewReader(ra, size)
-	if err != nil && !(errors.Is(err, zip.ErrInsecurePath) && zr != nil) {
-		return rs.rep, reject("%s (it is not a zip archive).", notBackup)
-	}
-	if len(zr.File) > rs.lim.MaxEntries {
-		return rs.rep, reject("The archive holds more than %d files: it is not an Allister backup.", rs.lim.MaxEntries)
-	}
-	jsonFile := rs.index(zr)
-	if jsonFile == nil {
-		return rs.rep, reject("%s: the archive has no backup.json.", notBackup)
-	}
-	rc, err := jsonFile.Open()
+	jsonFile, err := rs.open(ra, size)
 	if err != nil {
-		return rs.rep, reject("%s: backup.json cannot be read.", notBackup)
+		var rej *RejectError
+		if opts.Replace && errors.As(err, &rej) {
+			err = replaceRefused(rej)
+		}
+		return rs.rep, err
 	}
-	defer rc.Close()
-	rs.limiter = &itemLimiter{r: &capReader{r: budgetReader{r: rc, b: rs.budget}, left: rs.lim.MaxJSONBytes}, limit: -1}
-	if err := rs.decode(ctx, json.NewDecoder(rs.limiter)); err != nil && !errors.Is(err, errStopped) {
+	if opts.Replace {
+		return rs.replace(ctx, jsonFile)
+	}
+	if err := rs.run(ctx, jsonFile); err != nil && !errors.Is(err, errStopped) {
 		return rs.rep, err
 	}
 	return rs.rep, nil
+}
+
+// open checks the archive's directory and returns its backup.json (a
+// *RejectError when the archive is refused).
+func (rs *restorer) open(ra io.ReaderAt, size int64) (*zip.File, error) {
+	walked, declared, err := scanDirectory(ra, size, rs.lim.MaxEntries)
+	switch {
+	case errors.Is(err, errNotZip):
+		return nil, reject("%s (it is not a zip archive).", notBackup)
+	case errors.Is(err, errPrefix):
+		return nil, reject("This file is not an Allister backup archive (unexpected data before the zip directory). Only archives written by Allister are accepted.")
+	case err != nil:
+		return nil, err
+	case walked > uint64(rs.lim.MaxEntries): //nolint:gosec // G115: MaxEntries is a positive limit
+		return nil, reject("The archive holds more than %d files: it is not an Allister backup.", rs.lim.MaxEntries)
+	case walked != declared:
+		return nil, reject("The archive's file directory does not match its end record (%d entries, %d declared): it is not an Allister backup.", walked, declared)
+	}
+	zr, err := zip.NewReader(ra, size)
+	if err != nil && !(errors.Is(err, zip.ErrInsecurePath) && zr != nil) {
+		return nil, reject("%s (it is not a zip archive).", notBackup)
+	}
+	if len(zr.File) > rs.lim.MaxEntries {
+		return nil, reject("The archive holds more than %d files: it is not an Allister backup.", rs.lim.MaxEntries)
+	}
+	jsonFile := rs.index(zr)
+	if jsonFile == nil {
+		return nil, reject("%s: the archive has no backup.json.", notBackup)
+	}
+	return jsonFile, nil
+}
+
+// run decodes backup.json and restores what it holds.
+func (rs *restorer) run(ctx context.Context, jsonFile *zip.File) error {
+	rc, err := jsonFile.Open()
+	if err != nil {
+		return reject("%s: backup.json cannot be read.", notBackup)
+	}
+	defer rc.Close()
+	rs.limiter = &itemLimiter{r: &capReader{r: budgetReader{r: rc, b: rs.budget}, left: rs.lim.MaxJSONBytes}, limit: -1}
+	return rs.decode(ctx, json.NewDecoder(rs.limiter))
 }
 
 // index maps the readable entries: the first regular backup.json, the
@@ -1216,7 +1247,11 @@ func (rs *restorer) item(ctx context.Context, index int, raw json.RawMessage) er
 			addRow(&rs.rep.Notes, &rs.rep.MoreNotes, r)
 		}
 		if res.SyncPending && rs.opts.Enqueue != nil {
-			rs.opts.Enqueue(ctx, res.ItemID, res.PluginID)
+			if rs.opts.Replace {
+				rs.queued = append(rs.queued, queuedSync{res.ItemID, res.PluginID})
+			} else {
+				rs.opts.Enqueue(ctx, res.ItemID, res.PluginID)
+			}
 		}
 	case library.RestoreSkipped:
 		rs.rep.Skipped++
@@ -1291,7 +1326,9 @@ func (rs *restorer) resolver() func(ctx context.Context, name string) (string, s
 // content under the same content-hash name and reference it; that file
 // would then be removed. For a single-user app this window is accepted.
 func (rs *restorer) release(_ context.Context, stored string) {
-	if rs.opts.CoversDir == "" || !library.ValidFileName(stored) {
+	// a replace keeps every file: the transaction may roll back to a library
+	// that uses it
+	if rs.opts.Replace || rs.opts.CoversDir == "" || !library.ValidFileName(stored) {
 		return
 	}
 	if err := os.Remove(filepath.Join(rs.opts.CoversDir, stored)); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -1364,6 +1401,10 @@ func (rs *restorer) syntax(err error) error {
 
 // abort records why the restore stopped and what was done before.
 func (rs *restorer) abort(msg string) error {
+	if rs.opts.Replace {
+		rs.rep.Aborted = msg
+		return errStopped
+	}
 	n := rs.rep.Created + rs.rep.Skipped + rs.rep.Failed + rs.rep.UnknownPlugin
 	rs.rep.Aborted = fmt.Sprintf("The restore stopped: %s. It stopped after %d item(s); every item before that point was handled on its own (created ones stay), nothing after it was read.", msg, n)
 	return errStopped

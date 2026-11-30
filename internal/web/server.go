@@ -65,6 +65,11 @@ type Deps struct {
 	// DataDir is DATA_DIR: a backup restore spools its upload to
 	// DATA_DIR/tmp. When empty the restore form is not offered.
 	DataDir string
+	// SafetyBackup writes a backup of the current library to the backup
+	// folder before a replace restore changes anything and returns its file
+	// name (cmd/allister: the automatic backups' WriteLocal with the suffix
+	// "-before-replace"). When nil a replace restore is refused.
+	SafetyBackup func(ctx context.Context) (string, error)
 	// Imports runs the imports of every plugin's importers (/settings/import);
 	// when nil the import pages answer 404.
 	Imports *importer.Runner
@@ -217,6 +222,7 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 	mux.HandleFunc("GET /settings/backup", s.getBackup)
 	mux.HandleFunc("GET /settings/backup/download", s.getBackupDownload)
 	mux.HandleFunc("POST /settings/backup/restore", s.postBackupRestore)
+	mux.HandleFunc("POST /settings/backup/restore/replace", s.postBackupReplace)
 	s.mountLists(mux)
 	s.mountPlugins(mux)
 	s.mountAppearance(mux)

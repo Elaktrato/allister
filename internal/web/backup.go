@@ -2,6 +2,8 @@ package web
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +11,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 
 	"github.com/allister/allister/internal/backup"
 )
@@ -21,8 +25,14 @@ const maxBackupBody = 512 << 20
 type backupPage struct {
 	Error      string
 	CanRestore bool
-	Report     *backup.Report
-	Lists      []backupList
+	// CanReplace offers the replace restore (a safety backup can be written).
+	CanReplace bool
+	// Confirm is the token of an uploaded backup waiting for the replace
+	// confirmation; Notice is shown above a restore summary.
+	Confirm string
+	Notice  string
+	Report  *backup.Report
+	Lists   []backupList
 }
 
 // backupList is one capped row list of a restore report.
@@ -55,6 +65,7 @@ func backupLines(rows []backup.Row) []backupLine {
 
 func (s *server) backupPage(p backupPage) backupPage {
 	p.CanRestore = s.deps.DataDir != "" && s.deps.Library != nil
+	p.CanReplace = p.CanRestore && s.deps.SafetyBackup != nil
 	if rep := p.Report; rep != nil {
 		add := func(l backupList) {
 			if len(l.Rows) > 0 {
@@ -154,7 +165,7 @@ func (s *server) postBackupRestore(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.restoreMu.Unlock()
 	r.Body = http.MaxBytesReader(w, r.Body, s.maxBackupBody)
-	path, err := s.spoolBackup(r)
+	path, mode, err := s.spoolBackup(r)
 	if path != "" {
 		defer os.Remove(path)
 	}
@@ -176,6 +187,15 @@ func (s *server) postBackupRestore(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.spoolHook != nil {
 		s.spoolHook(path)
+	}
+	switch mode {
+	case "", "merge":
+	case "replace":
+		s.askReplace(w, r, path)
+		return
+	default:
+		refuse(http.StatusUnprocessableEntity, "Please choose how to restore: add to your library or replace it.")
+		return
 	}
 	f, err := os.Open(path) //nolint:gosec // G304: path is the spool file this handler created in DATA_DIR/tmp
 	if err != nil {
@@ -223,35 +243,49 @@ func (s *server) postBackupRestore(w http.ResponseWriter, r *http.Request) {
 
 var errNoBackupFile = errors.New("no backup file in the upload")
 
+// maxFormField caps a non-file field of the restore upload.
+const maxFormField = 1 << 10
+
 // spoolBackup copies the multipart field "file" to a new temp file (0600) in
-// DATA_DIR/tmp and returns its path. On error it returns "" (and removes the
-// partial file) unless the path is set, in which case the caller removes it.
-func (s *server) spoolBackup(r *http.Request) (string, error) {
+// DATA_DIR/tmp and returns its path and the field "mode" (read before or
+// after the file). On error it returns "" (and removes the partial file)
+// unless the path is set, in which case the caller removes it.
+func (s *server) spoolBackup(r *http.Request) (path, mode string, err error) {
 	mr, err := r.MultipartReader()
 	if err != nil {
-		return "", errNoBackupFile
+		return "", "", errNoBackupFile
 	}
 	for {
 		part, err := mr.NextPart()
 		if errors.Is(err, io.EOF) {
-			return "", errNoBackupFile
+			if path == "" {
+				return "", "", errNoBackupFile
+			}
+			return path, mode, nil
 		}
 		if err != nil {
-			return "", err
+			return path, "", err
 		}
-		if part.FormName() != "file" || part.FileName() == "" {
+		if part.FormName() != "file" || part.FileName() == "" || path != "" {
+			var b strings.Builder
+			if _, err := io.Copy(&b, io.LimitReader(part, maxFormField)); err != nil {
+				return path, "", err
+			}
 			if _, err := io.Copy(io.Discard, part); err != nil {
-				return "", err
+				return path, "", err
+			}
+			if part.FormName() == "mode" {
+				mode = b.String()
 			}
 			continue
 		}
 		dir := filepath.Join(s.deps.DataDir, "tmp")
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return "", err
+			return "", "", err
 		}
 		f, err := os.CreateTemp(dir, "restore-*.zip")
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		_, err = io.Copy(f, part)
 		if cerr := f.Close(); err == nil {
@@ -259,10 +293,150 @@ func (s *server) spoolBackup(r *http.Request) (string, error) {
 		}
 		if err != nil {
 			os.Remove(f.Name())
-			return "", err
+			return "", "", err
 		}
-		return f.Name(), nil
+		path = f.Name()
 	}
+}
+
+// pendingPrefix names an uploaded backup waiting for the replace
+// confirmation (DATA_DIR/tmp/restore-replace-<token>.zip; the startup
+// clean-up of restore-*.zip removes one left behind).
+const pendingPrefix = "restore-replace-"
+
+var replaceToken = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+func (s *server) pendingReplace(token string) string {
+	return filepath.Join(s.deps.DataDir, "tmp", pendingPrefix+token+".zip")
+}
+
+// noSafetyBackup refuses a replace when no safety backup can be written.
+const noSafetyBackup = "Replacing the library needs the backup folder (BACKUP_DIR): a safety backup of your library is written there first. Nothing was changed."
+
+// askReplace keeps the spooled upload as the one pending replace (an older
+// pending one is dropped) and shows the confirmation naming what is
+// replaced and what is kept.
+func (s *server) askReplace(w http.ResponseWriter, r *http.Request, path string) {
+	refuse := func(status int, msg string) {
+		s.renderStatus(w, r, status, "backup", s.backupPage(backupPage{Error: msg}))
+	}
+	if s.deps.SafetyBackup == nil {
+		refuse(http.StatusUnprocessableEntity, noSafetyBackup)
+		return
+	}
+	s.dropPendingReplaces()
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	token := hex.EncodeToString(b[:])
+	if err := os.Rename(path, s.pendingReplace(token)); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	s.render(w, r, "backup", s.backupPage(backupPage{Confirm: token}))
+}
+
+// dropPendingReplaces removes every upload waiting for a replace
+// confirmation.
+func (s *server) dropPendingReplaces() {
+	dir := filepath.Join(s.deps.DataDir, "tmp")
+	ents, err := os.ReadDir(dir) // not Glob: DATA_DIR may contain pattern characters
+	if err != nil {
+		return
+	}
+	for _, e := range ents {
+		if n := e.Name(); e.Type().IsRegular() && strings.HasPrefix(n, pendingPrefix) && strings.HasSuffix(n, ".zip") {
+			if err := os.Remove(filepath.Join(dir, n)); err != nil {
+				log.Printf("backup replace: %v", err)
+			}
+		}
+	}
+}
+
+// maxConfirmBody caps the replace confirmation form.
+const maxConfirmBody = 4 << 10
+
+// postBackupReplace runs the confirmed replace of the pending upload named
+// by the form field "token": it writes the safety backup first (refusing
+// when that fails), then replaces the library with the backup in one
+// transaction (backup.Options.Replace). Once started it runs to its end
+// even when the client goes away. The pending upload is removed on every
+// path.
+func (s *server) postBackupReplace(w http.ResponseWriter, r *http.Request) {
+	if s.deps.DataDir == "" || s.deps.Library == nil {
+		http.NotFound(w, r)
+		return
+	}
+	refuse := func(status int, msg string) {
+		s.renderStatus(w, r, status, "backup", s.backupPage(backupPage{Error: msg}))
+	}
+	if !s.restoreMu.TryLock() {
+		refuse(http.StatusConflict, "A restore is already running. Wait for it to finish, then try again.")
+		return
+	}
+	defer s.restoreMu.Unlock()
+	r.Body = http.MaxBytesReader(w, r.Body, maxConfirmBody)
+	token := ""
+	if err := r.ParseForm(); err == nil {
+		token = r.PostForm.Get("token")
+	}
+	gone := "This replace is no longer waiting for its confirmation (it ran already, a newer upload took its place, or Allister restarted). Nothing was changed: upload the backup again."
+	if !replaceToken.MatchString(token) {
+		refuse(http.StatusUnprocessableEntity, gone)
+		return
+	}
+	path := s.pendingReplace(token)
+	f, err := os.Open(path) //nolint:gosec // G304: the name is built from a checked hex token in DATA_DIR/tmp
+	if err != nil {
+		refuse(http.StatusUnprocessableEntity, gone)
+		return
+	}
+	defer os.Remove(path)
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if s.deps.SafetyBackup == nil {
+		refuse(http.StatusUnprocessableEntity, noSafetyBackup)
+		return
+	}
+	// a closed tab must not stop the replace half way
+	ctx := context.WithoutCancel(r.Context())
+	name, err := s.deps.SafetyBackup(ctx)
+	if err != nil {
+		log.Printf("backup replace: safety backup: %v", err)
+		refuse(http.StatusInternalServerError, "The safety backup could not be written (see the log), so the library was not replaced. Nothing was changed.")
+		return
+	}
+	safety := "The safety backup of your library as it was is in the backup folder: " + name + "."
+	opts := backup.Options{
+		Library: s.deps.Library, CoversDir: s.deps.CoversDir, Replace: true,
+		// disabled plugins' jobs wait at the queue's gate
+		Enqueue: func(ctx context.Context, itemID int64, pluginID string) { s.enqueueSync(ctx, pluginID, itemID) },
+	}
+	if s.deps.Settings != nil {
+		opts.TimeZone = s.deps.Settings
+		opts.ListPaging = s.deps.Settings
+	}
+	rep, err := backup.Restore(ctx, f, fi.Size(), opts)
+	var rej *backup.RejectError
+	switch {
+	case errors.As(err, &rej):
+		log.Printf("backup replace: refused: %s", rej.Msg)
+		refuse(http.StatusUnprocessableEntity, rej.Msg+" "+safety)
+		return
+	case err != nil:
+		logRestore(rep, err)
+		refuse(http.StatusInternalServerError, "The replace failed and was rolled back (see the log). Nothing was changed. "+safety)
+		return
+	}
+	log.Printf("backup replace: the library was replaced (safety backup %s)", name)
+	logRestore(rep, nil)
+	s.render(w, r, "backup", s.backupPage(backupPage{Report: rep, Notice: "Your library was replaced with the backup. " + safety}))
 }
 
 // logRestore writes the restore result to the log (texts from the file are

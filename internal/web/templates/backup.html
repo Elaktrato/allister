@@ -27,6 +27,36 @@
       <p>{{.Error}}</p>
     </div>
     {{end}}
+    {{if .Notice}}
+    <div class="mb-4 max-w-2xl rounded border border-emerald-500 bg-slate-900 p-3 text-slate-200" role="status" data-notice>
+      <p>{{.Notice}}</p>
+    </div>
+    {{end}}
+    {{if .Confirm}}
+    <section class="mb-8 max-w-2xl rounded border border-rose-500 bg-slate-900 p-4" data-replace-confirm>
+      <h2 class="mb-3 text-lg font-semibold">Replace your library?</h2>
+      <p class="mb-3 text-sm text-slate-300">Your library is deleted and the backup takes its place.</p>
+      <h3 class="mb-1 text-sm font-medium">Replaced</h3>
+      <ul class="mb-3 list-disc space-y-1 pl-5 text-sm text-slate-300">
+        <li>every item with your list entries: runs, ratings, notes, own tags and the change history</li>
+        <li>series, custom lists, merged identities and dismissed duplicates</li>
+        <li>the time zone and the list paging, when the backup has them</li>
+      </ul>
+      <h3 class="mb-1 text-sm font-medium">Kept</h3>
+      <ul class="mb-3 list-disc space-y-1 pl-5 text-sm text-slate-300">
+        <li>source credentials (API keys) and plugin settings</li>
+        <li>the appearance settings and uploaded fonts</li>
+        <li>the automatic backup settings and passwords</li>
+        <li>image files on disk</li>
+      </ul>
+      <p class="mb-4 text-sm text-slate-300">Before anything changes, a safety backup of your library as it is now is written to the backup folder (allister-backup-YYYYMMDD-HHMMSS-before-replace.zip). It is not uploaded and not deleted automatically. If the backup cannot be read completely, nothing is changed.</p>
+      <form method="post" action="/settings/backup/restore/replace" class="flex flex-wrap items-center gap-3">
+        <input type="hidden" name="token" value="{{.Confirm}}">
+        <button type="submit" class="rounded border border-rose-500 px-4 py-2 font-medium text-red-300 hover:bg-slate-800">Replace my library</button>
+        <a href="/settings/backup" class="text-sm text-slate-400 hover:underline">Cancel</a>
+      </form>
+    </section>
+    {{end}}
     <div class="max-w-2xl space-y-3 text-sm text-slate-300">
       <p>The backup is one .zip file with every item of every plugin (also of disabled plugins): titles, fields, genres and tags, external ids, relations, credits, your list entries with ratings, comments, dates and progress, and the local cover images.</p>
       <p>Your appearance settings and uploaded fonts are included too. Other settings, plugin choices, background jobs and import history are not included. Person photos are not included either: they are downloaded again after a restore.</p>
@@ -35,10 +65,17 @@
 
     {{if .CanRestore}}
     <h2 class="mb-2 mt-10 text-lg font-semibold">Restore</h2>
-    <p class="mb-3 max-w-2xl text-sm text-slate-300">Restoring adds the items of a backup that are not in your library yet. Items you already have are skipped and never overwritten, and nothing is deleted. Restored items are synced again in the background. Uploaded fonts are added; the appearance settings are restored only when this installation has none of its own.</p>
+    <p class="mb-3 max-w-2xl text-sm text-slate-300">By default, restoring adds the items of a backup that are not in your library yet. Items you already have are skipped and never overwritten, and nothing is deleted. Restored items are synced again in the background. Uploaded fonts are added; the appearance settings are restored only when this installation has none of its own.</p>
     <form method="post" action="/settings/backup/restore" enctype="multipart/form-data" class="flex max-w-md flex-col gap-3">
       <label for="backup-file" class="text-sm font-medium text-slate-300">Backup file (.zip)</label>
       <input id="backup-file" type="file" name="file" accept=".zip,application/zip" required class="text-sm">
+      {{if .CanReplace}}
+      <fieldset class="flex flex-col gap-2 text-sm text-slate-300">
+        <legend class="mb-1 font-medium">How to restore</legend>
+        <label class="flex items-start gap-2"><input type="radio" name="mode" value="merge" checked class="mt-1"><span>Add to my library (default)</span></label>
+        <label class="flex items-start gap-2"><input type="radio" name="mode" value="replace" class="mt-1"><span>Replace my library with this backup: everything in your library is deleted first (you confirm on the next page, and a safety backup is written before anything changes)</span></label>
+      </fieldset>
+      {{end}}
       <button type="submit" class="self-start rounded bg-indigo-600 px-4 py-2 font-medium hover:bg-indigo-500">Restore backup</button>
     </form>
     {{end}}

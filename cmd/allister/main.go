@@ -156,6 +156,14 @@ func run() error {
 		Settings: settingsStore,
 		Write:    backupWriter(registry, lib, settingsStore, coversDir, appearanceService),
 	})
+	// a replace restore writes this safety backup before it changes anything
+	var safetyBackup func(context.Context) (string, error)
+	if cfg.BackupDir != "" {
+		safetyBackup = func(ctx context.Context) (string, error) {
+			name, _, err := backups.WriteLocal(ctx, "-before-replace")
+			return name, err
+		}
+	}
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
@@ -185,10 +193,11 @@ func run() error {
 			ScheduleImport: func(pluginID, importerID string) (string, any) {
 				return jobs.KindScheduledImport, jobs.ScheduledImportPayload{PluginID: pluginID, ImporterID: importerID}
 			},
-			CoversDir: coversDir,
-			DataDir:   cfg.DataDir,
-			Imports:   imports,
-			Library:   lib,
+			CoversDir:    coversDir,
+			DataDir:      cfg.DataDir,
+			SafetyBackup: safetyBackup,
+			Imports:      imports,
+			Library:      lib,
 			// the same resolver the plugins use: stored key, else the environment
 			SourceKey: sourceKey,
 			// named credential fields (IGDB's Client ID/Secret) resolve the same way

@@ -6,6 +6,10 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 
 ## Unreleased
 
+### Added
+
+- **Replace restore.** Settings > Backup can replace the whole library with a backup instead of adding to it: after a confirmation that names what goes and what stays, Allister writes a safety backup (`allister-backup-YYYYMMDD-HHMMSS-before-replace.zip`) to the backup folder, then deletes and restores the library in one transaction, so a backup that cannot be restored completely changes nothing. Credentials, plugin settings and appearance are kept; the backup's time zone and list paging are applied.
+
 ## v0.7.0 - 2026-11-27
 
 ### Added
