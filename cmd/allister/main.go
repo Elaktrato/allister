@@ -155,6 +155,8 @@ func run() error {
 		Dir:      cfg.BackupDir,
 		Settings: settingsStore,
 		Write:    backupWriter(registry, lib, settingsStore, coversDir, appearanceService),
+		// each new backup goes to the target in the settings at upload time
+		Upload: autobackup.NewUploader(settingsStore, cfg.BackupDir, nil),
 	})
 	// a replace restore writes this safety backup before it changes anything
 	var safetyBackup func(context.Context) (string, error)

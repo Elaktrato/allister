@@ -10,7 +10,9 @@ import (
 	"errors"
 	"io"
 	"log"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +28,12 @@ const retryDelay = time.Minute
 // Uploader copies a finished local backup to the remote target under name.
 type Uploader interface {
 	Upload(ctx context.Context, localPath, name string) error
+}
+
+// enabler is an Uploader that can say no target is chosen: the backups then
+// stay local and nothing is queued. An Uploader without it always uploads.
+type enabler interface {
+	Enabled(ctx context.Context) bool
 }
 
 // Deps are the runner's collaborators.
@@ -114,6 +122,7 @@ func (r *Runner) Run(ctx context.Context) {
 	r.life = ctx
 	r.mu.Unlock()
 	defer r.uploads.Wait()
+	r.resumeUpload(ctx)
 	for {
 		at, ok, err := r.next(ctx)
 		var timer <-chan time.Time
@@ -226,7 +235,7 @@ func (r *Runner) run(ctx context.Context) error {
 		r.d.Logf("backup: retention: %v", err)
 		lastError = "retention: " + err.Error()
 	}
-	upload := r.d.Upload != nil
+	upload := r.uploadEnabled(sctx)
 	r.updateState(sctx, func(st *settings.BackupState) {
 		st.LastRun, st.LastFile, st.LastSize, st.LastError = start, name, size, lastError
 		if upload {
@@ -237,6 +246,57 @@ func (r *Runner) run(ctx context.Context) error {
 		r.queueUpload(r.uploadContext(ctx), name)
 	}
 	return nil
+}
+
+// uploadEnabled reports whether new backups are uploaded.
+func (r *Runner) uploadEnabled(ctx context.Context) bool {
+	if r.d.Upload == nil {
+		return false
+	}
+	if e, ok := r.d.Upload.(enabler); ok {
+		return e.Enabled(ctx)
+	}
+	return true
+}
+
+// resumeUpload queues, once at start, the upload a shutdown or crash left
+// pending, when its local file still exists. Without the file the upload is
+// recorded failed; without a target it is dropped.
+func (r *Runner) resumeUpload(ctx context.Context) {
+	if r.d.Upload == nil {
+		return
+	}
+	st, err := r.d.Settings.BackupState(ctx)
+	if err != nil {
+		r.d.Logf("backup: %v", err)
+		return
+	}
+	name := st.PendingUpload
+	if name == "" {
+		return
+	}
+	drop := func(upload, msg string) {
+		r.updateState(ctx, func(st *settings.BackupState) {
+			if st.PendingUpload == name {
+				st.PendingUpload, st.Upload, st.UploadError = "", upload, msg
+			}
+		})
+	}
+	if !r.uploadEnabled(ctx) {
+		drop("", "")
+		return
+	}
+	// the name comes from the stored state: only a backup in the folder
+	if !retained.MatchString(name) || strings.HasSuffix(name, encSuffix) {
+		drop(settings.BackupUploadFailed, msgFileGone)
+		return
+	}
+	if info, err := os.Lstat(filepath.Join(r.d.Dir, name)); err != nil || !info.Mode().IsRegular() {
+		r.d.Logf("backup: the pending upload %s no longer exists", name)
+		drop(settings.BackupUploadFailed, msgFileGone)
+		return
+	}
+	r.queueUpload(ctx, name)
 }
 
 // uploadContext is Run's context, so an upload outlives the request that
@@ -288,7 +348,10 @@ func (r *Runner) uploadLoop(ctx context.Context, name string) {
 // a newer backup is pending by now. An upload stopped by shutdown stays
 // pending.
 func (r *Runner) upload(ctx context.Context, name string) {
+	// an encrypted upload's temporary file is not a stale one
+	r.track(name+encSuffix+partSuffix, 1)
 	err := r.d.Upload.Upload(ctx, filepath.Join(r.d.Dir, name), name)
+	r.track(name+encSuffix+partSuffix, -1)
 	if err != nil && ctx.Err() != nil {
 		r.d.Logf("backup: upload of %s interrupted", name)
 		return
@@ -301,9 +364,13 @@ func (r *Runner) upload(ctx context.Context, name string) {
 			return // a newer backup waits; its upload decides the result
 		}
 		st.PendingUpload = ""
-		if err != nil {
+		var re *RetentionError
+		switch {
+		case errors.As(err, &re):
+			st.Upload, st.UploadError = settings.BackupUploadOK, err.Error()
+		case err != nil:
 			st.Upload, st.UploadError = settings.BackupUploadFailed, err.Error()
-		} else {
+		default:
 			st.Upload, st.UploadError = settings.BackupUploadOK, ""
 		}
 	})
