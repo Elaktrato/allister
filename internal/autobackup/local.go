@@ -47,6 +47,8 @@ func (r *Runner) WriteLocal(ctx context.Context, suffix string) (name string, si
 		return "", 0, fmt.Errorf("backup folder: %w", err)
 	}
 	part := final + partSuffix
+	r.track(name+partSuffix, 1)
+	defer r.track(name+partSuffix, -1)
 	f, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // G304: the path is the configured backup folder and a name built here
 	if err != nil {
 		return "", 0, fmt.Errorf("backup folder: %w", err)
@@ -79,6 +81,23 @@ func (r *Runner) WriteLocal(ctx context.Context, suffix string) (name string, si
 	return name, st.Size(), nil
 }
 
+// track counts a .part file WriteLocal is writing (delta 1) or has finished
+// with (delta -1), so a run's cleanup leaves it alone.
+func (r *Runner) track(part string, delta int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.parts[part] += delta; r.parts[part] <= 0 {
+		delete(r.parts, part)
+	}
+}
+
+// writing reports whether WriteLocal is writing the .part file named part.
+func (r *Runner) writing(part string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.parts[part] > 0
+}
+
 // syncDir makes a rename in dir durable where the platform allows it.
 func syncDir(dir string) {
 	d, err := os.Open(dir) //nolint:gosec // G304: the configured backup folder
@@ -90,9 +109,9 @@ func syncDir(dir string) {
 }
 
 // removeStaleParts deletes the .part files of backups that a crash or a
-// failed run left behind: those Allister named and last changed before
-// start, so a backup being written right now is not touched.
-func removeStaleParts(dir string, start time.Time) error {
+// failed run left behind: those Allister named, last changed before start
+// and not being written right now (busy reports those, by name).
+func removeStaleParts(dir string, start time.Time, busy func(string) bool) error {
 	ents, err := os.ReadDir(dir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -107,7 +126,7 @@ func removeStaleParts(dir string, start time.Time) error {
 			continue
 		}
 		info, err := e.Info()
-		if err != nil || !info.ModTime().Before(start) {
+		if err != nil || !info.ModTime().Before(start) || busy(n) {
 			continue
 		}
 		if err := os.Remove(filepath.Join(dir, n)); err != nil && !errors.Is(err, fs.ErrNotExist) {

@@ -17,7 +17,7 @@ import (
 	"github.com/allister/allister/internal/settings"
 )
 
-// ErrRunning is returned by BackupNow while a backup (or its upload) runs.
+// ErrRunning is returned by BackupNow while a local backup is being written.
 var ErrRunning = errors.New("a backup is already running")
 
 // retryDelay is how long the loop waits after it could not read the settings.
@@ -53,10 +53,14 @@ type Runner struct {
 	after func(time.Duration) <-chan time.Time
 
 	mu      sync.Mutex
-	running bool
+	running bool            // a local backup is being written (the run lock)
 	life    context.Context // Run's context, for uploads that outlive a request
 	lastRun time.Time       // the latest start, in case the state could not be stored
+	parts   map[string]int  // .part files WriteLocal is writing now
+	upBusy  bool            // an upload runs
+	upNext  string          // the newest backup waiting for the upload
 
+	stateMu sync.Mutex // serialises read-modify-write of the stored state
 	uploads sync.WaitGroup
 }
 
@@ -68,7 +72,7 @@ func New(d Deps) *Runner {
 	if d.Logf == nil {
 		d.Logf = log.Printf
 	}
-	return &Runner{d: d, wake: make(chan struct{}, 1), after: time.After}
+	return &Runner{d: d, wake: make(chan struct{}, 1), after: time.After, parts: map[string]int{}}
 }
 
 func (r *Runner) now() time.Time { return r.d.Now() }
@@ -93,7 +97,8 @@ func (r *Runner) Reschedule() {
 	}
 }
 
-// Running reports whether a backup or its upload is in progress.
+// Running reports whether a local backup is being written (uploads run
+// behind it and do not count).
 func (r *Runner) Running() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -101,8 +106,9 @@ func (r *Runner) Running() bool {
 }
 
 // Run waits for each scheduled backup and runs it, until ctx is done. A run
-// missed while the app was down runs once at the start. It returns after a
-// running upload has stopped.
+// missed while the app was down runs once at the start; a slot always makes
+// its local backup, even while an upload runs. It returns after a running
+// upload has stopped.
 func (r *Runner) Run(ctx context.Context) {
 	r.mu.Lock()
 	r.life = ctx
@@ -159,9 +165,10 @@ func (r *Runner) next(ctx context.Context) (time.Time, bool, error) {
 	return at, ok, nil
 }
 
-// BackupNow runs a backup at once. It returns ErrRunning while one runs, and
-// otherwise returns when the local file is written (or failed); the upload
-// continues in the background.
+// BackupNow runs a backup at once. It returns ErrRunning while a local
+// backup is being written, and otherwise returns when the local file is
+// written (or failed); the upload continues in the background, after any
+// upload still running.
 func (r *Runner) BackupNow(ctx context.Context) error {
 	if err := r.start(); err != nil {
 		return err
@@ -186,52 +193,48 @@ func (r *Runner) finish() {
 	r.running = false
 }
 
-// run does one backup under the run lock taken by start and releases it when
-// the run, including its upload, is over.
+// run does one backup under the run lock taken by start and releases the
+// lock once the local file is written (or failed). The upload is queued
+// behind any running one. Once the file exists, the state, retention and the
+// upload no longer depend on ctx: a caller that goes away must not leave a
+// written backup unrecorded.
 func (r *Runner) run(ctx context.Context) error {
+	defer r.finish()
 	start := r.now()
 	r.mu.Lock()
 	r.lastRun = start
 	r.mu.Unlock()
-	uploading := false
-	defer func() {
-		if !uploading {
-			r.finish()
-		}
-	}()
-	if err := removeStaleParts(r.d.Dir, start); err != nil {
+	if err := removeStaleParts(r.d.Dir, start, r.writing); err != nil {
 		r.d.Logf("backup: remove unfinished files: %v", err)
 	}
-	st, err := r.d.Settings.BackupState(ctx)
-	if err != nil {
-		r.d.Logf("backup: %v", err)
-	}
-	st.LastRun = start
 	name, size, err := r.WriteLocal(ctx, "")
 	if err != nil {
 		r.d.Logf("backup: %v", err)
-		st.LastFile, st.LastSize, st.LastError = "", 0, err.Error()
-		r.saveState(ctx, st)
+		r.updateState(ctx, func(st *settings.BackupState) {
+			st.LastRun, st.LastFile, st.LastSize, st.LastError = start, "", 0, err.Error()
+		})
 		return err
 	}
-	st.LastFile, st.LastSize, st.LastError = name, size, ""
+	sctx := context.WithoutCancel(ctx)
+	lastError := ""
 	// retention only after the new backup is safely on disk
-	cfg, err := r.d.Settings.BackupConfig(ctx)
+	cfg, err := r.d.Settings.BackupConfig(sctx)
 	if err == nil {
 		err = pruneLocal(r.d.Dir, cfg.Keep)
 	}
 	if err != nil {
 		r.d.Logf("backup: retention: %v", err)
-		st.LastError = "retention: " + err.Error()
+		lastError = "retention: " + err.Error()
 	}
-	if r.d.Upload != nil {
-		st.Upload, st.UploadError, st.PendingUpload = settings.BackupUploadPending, "", name
-	}
-	r.saveState(ctx, st)
-	if r.d.Upload != nil {
-		uploading = true
-		r.uploads.Add(1)
-		go r.upload(r.uploadContext(ctx), name)
+	upload := r.d.Upload != nil
+	r.updateState(sctx, func(st *settings.BackupState) {
+		st.LastRun, st.LastFile, st.LastSize, st.LastError = start, name, size, lastError
+		if upload {
+			st.Upload, st.UploadError, st.PendingUpload = settings.BackupUploadPending, "", name
+		}
+	})
+	if upload {
+		r.queueUpload(r.uploadContext(ctx), name)
 	}
 	return nil
 }
@@ -247,33 +250,76 @@ func (r *Runner) uploadContext(ctx context.Context) context.Context {
 	return context.WithoutCancel(ctx)
 }
 
-// upload hands the local file to the uploader and records the result. An
-// upload stopped by shutdown stays pending.
-func (r *Runner) upload(ctx context.Context, name string) {
+// queueUpload uploads name, one upload at a time: while one runs, name waits
+// and replaces an older backup that is still waiting (only the newest
+// matters).
+func (r *Runner) queueUpload(ctx context.Context, name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.upBusy {
+		r.upNext = name
+		return
+	}
+	r.upBusy = true
+	r.uploads.Add(1)
+	go r.uploadLoop(ctx, name)
+}
+
+// uploadLoop uploads name and then each newest waiting backup. At shutdown
+// a waiting backup is left; the state still names it as pending.
+func (r *Runner) uploadLoop(ctx context.Context, name string) {
 	defer r.uploads.Done()
-	defer r.finish()
+	for {
+		r.upload(ctx, name)
+		r.mu.Lock()
+		next := r.upNext
+		r.upNext = ""
+		if next == "" || ctx.Err() != nil {
+			r.upBusy = false
+			r.mu.Unlock()
+			return
+		}
+		r.mu.Unlock()
+		name = next
+	}
+}
+
+// upload hands the local file to the uploader and records the result unless
+// a newer backup is pending by now. An upload stopped by shutdown stays
+// pending.
+func (r *Runner) upload(ctx context.Context, name string) {
 	err := r.d.Upload.Upload(ctx, filepath.Join(r.d.Dir, name), name)
 	if err != nil && ctx.Err() != nil {
 		r.d.Logf("backup: upload of %s interrupted", name)
 		return
 	}
-	// a fresh context: the state must be written even as ctx ends
-	sctx := context.WithoutCancel(ctx)
-	st, serr := r.d.Settings.BackupState(sctx)
-	if serr != nil {
-		r.d.Logf("backup: %v", serr)
-	}
-	st.PendingUpload = ""
 	if err != nil {
-		r.d.Logf("backup: upload: %v", err)
-		st.Upload, st.UploadError = settings.BackupUploadFailed, err.Error()
-	} else {
-		st.Upload, st.UploadError = settings.BackupUploadOK, ""
+		r.d.Logf("backup: upload of %s: %v", name, err)
 	}
-	r.saveState(sctx, st)
+	r.updateState(ctx, func(st *settings.BackupState) {
+		if st.PendingUpload != name {
+			return // a newer backup waits; its upload decides the result
+		}
+		st.PendingUpload = ""
+		if err != nil {
+			st.Upload, st.UploadError = settings.BackupUploadFailed, err.Error()
+		} else {
+			st.Upload, st.UploadError = settings.BackupUploadOK, ""
+		}
+	})
 }
 
-func (r *Runner) saveState(ctx context.Context, st settings.BackupState) {
+// updateState changes the stored state with f. Runs and uploads change it
+// one at a time, and the write does not depend on ctx being alive.
+func (r *Runner) updateState(ctx context.Context, f func(*settings.BackupState)) {
+	ctx = context.WithoutCancel(ctx)
+	r.stateMu.Lock()
+	defer r.stateMu.Unlock()
+	st, err := r.d.Settings.BackupState(ctx)
+	if err != nil {
+		r.d.Logf("backup: %v", err)
+	}
+	f(&st)
 	if err := r.d.Settings.SetBackupState(ctx, st); err != nil {
 		r.d.Logf("backup: store state: %v", err)
 	}

@@ -217,14 +217,12 @@ func TestBackupNowReturnsBeforeTheUpload(t *testing.T) {
 	if st.Upload != settings.BackupUploadPending || st.PendingUpload != "allister-backup-20261130-033000.zip" {
 		t.Fatalf("state during upload = %+v", st)
 	}
-	if !r.Running() {
-		t.Fatal("Running() = false during the upload")
-	}
-	if err := r.BackupNow(ctx); !errors.Is(err, ErrRunning) {
-		t.Fatalf("BackupNow during the upload = %v, want ErrRunning", err)
+	// the run lock covers the local write only
+	if r.Running() {
+		t.Fatal("Running() = true during the upload")
 	}
 	close(up.release)
-	waitFor(t, func() bool { return !r.Running() })
+	waitFor(t, func() bool { st, _ := store.BackupState(ctx); return st.Upload == settings.BackupUploadOK })
 	st, _ = store.BackupState(ctx)
 	if st.Upload != settings.BackupUploadOK || st.PendingUpload != "" || st.UploadError != "" {
 		t.Fatalf("state after upload = %+v", st)
@@ -376,5 +374,210 @@ func TestScheduledSlotDuringAManualRunIsCovered(t *testing.T) {
 	<-runDone
 	if calls != 1 {
 		t.Fatalf("%d backups written, want 1", calls)
+	}
+}
+
+// okUploader records every upload and succeeds.
+type okUploader struct {
+	mu  sync.Mutex
+	got []string
+}
+
+func (u *okUploader) Upload(_ context.Context, _, name string) error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.got = append(u.got, name)
+	return nil
+}
+
+func TestRunStoresStateWhenTheCallerCancelsAfterTheWrite(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	store := newStore(t)
+	if err := store.SetBackupConfig(context.Background(), settings.BackupConfig{Keep: 1}); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	old := "allister-backup-20261101-033000.zip"
+	touch(t, filepath.Join(dir, old), time.Now())
+	write := func(ctx context.Context, w io.Writer, now time.Time) error {
+		err := writeBytes(ctx, w, now)
+		cancel() // the client goes away once the file is written
+		return err
+	}
+	up := &okUploader{}
+	now := time.Date(2026, 11, 30, 3, 30, 0, 0, time.UTC)
+	r := New(Deps{Dir: dir, Settings: store, Write: write, Upload: up,
+		Now: func() time.Time { return now }, Logf: t.Logf})
+	if err := r.BackupNow(ctx); err != nil {
+		t.Fatal(err)
+	}
+	name := "allister-backup-20261130-033000.zip"
+	if got := names(t, dir); !slices.Equal(got, []string{name}) {
+		t.Fatalf("files = %v, want retention applied", got)
+	}
+	bg := context.Background()
+	waitFor(t, func() bool { st, _ := store.BackupState(bg); return st.Upload == settings.BackupUploadOK })
+	st, err := store.BackupState(bg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.LastFile != name || st.LastSize == 0 || st.LastError != "" || st.PendingUpload != "" {
+		t.Fatalf("state = %+v", st)
+	}
+}
+
+// gateUploader blocks every upload until release is closed and records the
+// order and the most uploads running at once.
+type gateUploader struct {
+	release chan struct{}
+	mu      sync.Mutex
+	started []string
+	done    []string
+	active  int
+	most    int
+}
+
+func (u *gateUploader) Upload(ctx context.Context, _, name string) error {
+	u.mu.Lock()
+	u.started = append(u.started, name)
+	u.active++
+	u.most = max(u.most, u.active)
+	u.mu.Unlock()
+	defer func() {
+		u.mu.Lock()
+		u.active--
+		u.done = append(u.done, name)
+		u.mu.Unlock()
+	}()
+	select {
+	case <-u.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (u *gateUploader) snapshot() (started, done []string, most int) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return slices.Clone(u.started), slices.Clone(u.done), u.most
+}
+
+func TestScheduledSlotDuringABlockedUploadWritesItsBackup(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	store := newStore(t)
+	if err := store.SetBackupConfig(ctx, settings.BackupConfig{Enabled: true, Hour: 3, Minute: 30, Keep: 7}); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	clk := &clock{t: time.Date(2026, 11, 30, 3, 0, 0, 0, time.UTC)}
+	up := &gateUploader{release: make(chan struct{})}
+	wrote := make(chan time.Time, 4)
+	write := func(ctx context.Context, w io.Writer, now time.Time) error {
+		wrote <- now
+		return writeBytes(ctx, w, now)
+	}
+	waits := make(chan time.Duration, 16)
+	fire := make(chan time.Time)
+	r := New(Deps{Dir: dir, Settings: store, Write: write, Upload: up, Now: clk.Now,
+		Location: func(context.Context) *time.Location { return time.UTC }, Logf: t.Logf})
+	r.after = func(d time.Duration) <-chan time.Time {
+		waits <- d
+		return fire
+	}
+	runDone := make(chan struct{})
+	go func() { r.Run(ctx); close(runDone) }()
+	<-waits
+
+	// a manual backup whose upload hangs
+	if err := r.BackupNow(ctx); err != nil {
+		t.Fatal(err)
+	}
+	<-wrote
+	first := "allister-backup-20261130-030000.zip"
+	waitFor(t, func() bool { s, _, _ := up.snapshot(); return len(s) == 1 })
+	if r.Running() {
+		t.Fatal("Running() = true while only the upload runs")
+	}
+
+	// the scheduled slot still makes its local backup
+	slot := time.Date(2026, 11, 30, 3, 30, 0, 0, time.UTC)
+	clk.Set(slot)
+	fire <- slot
+	if got := <-wrote; !got.Equal(slot) {
+		t.Fatalf("scheduled backup at %v", got)
+	}
+	second := "allister-backup-20261130-033000.zip"
+	waitFor(t, func() bool { _, err := os.Stat(filepath.Join(dir, second)); return err == nil && !r.Running() })
+
+	// a third backup supersedes the second, which has not started uploading
+	clk.Set(slot.Add(time.Hour))
+	if err := r.BackupNow(ctx); err != nil {
+		t.Fatal(err)
+	}
+	<-wrote
+	third := "allister-backup-20261130-043000.zip"
+	if s, _, _ := up.snapshot(); !slices.Equal(s, []string{first}) {
+		t.Fatalf("uploads started while the first hangs: %v", s)
+	}
+	close(up.release)
+	waitFor(t, func() bool { _, d, _ := up.snapshot(); return len(d) == 2 })
+	started, _, most := up.snapshot()
+	if !slices.Equal(started, []string{first, third}) || most != 1 {
+		t.Fatalf("uploads %v, most at once %d; want [%s %s] one at a time", started, most, first, third)
+	}
+	waitFor(t, func() bool { st, _ := store.BackupState(ctx); return st.Upload == settings.BackupUploadOK })
+	if st, _ := store.BackupState(ctx); st.PendingUpload != "" || st.LastFile != third {
+		t.Fatalf("state = %+v", st)
+	}
+	cancel()
+	<-runDone
+}
+
+func TestRunKeepsPartFilesBeingWritten(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	store := newStore(t)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	write := func(ctx context.Context, w io.Writer, now time.Time) error {
+		if now.Hour() == 1 { // the safety backup blocks
+			close(entered)
+			<-release
+		}
+		return writeBytes(ctx, w, now)
+	}
+	// a clock far ahead of the files' real modification times
+	clk := &clock{t: time.Date(2030, 1, 1, 1, 0, 0, 0, time.UTC)}
+	r := New(Deps{Dir: dir, Settings: store, Write: write, Now: clk.Now, Logf: t.Logf})
+	type result struct {
+		name string
+		err  error
+	}
+	safety := make(chan result, 1)
+	go func() {
+		n, _, err := r.WriteLocal(ctx, "-before-replace")
+		safety <- result{n, err}
+	}()
+	<-entered
+	part := filepath.Join(dir, "allister-backup-20300101-010000-before-replace.zip.part")
+	stale := filepath.Join(dir, "allister-backup-20200101-000000.zip.part")
+	touch(t, stale, time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC))
+	clk.Set(time.Date(2030, 1, 1, 2, 0, 0, 0, time.UTC))
+	if err := r.BackupNow(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(part); err != nil {
+		t.Fatalf("the .part being written was removed: %v", err)
+	}
+	if _, err := os.Stat(stale); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale .part kept: %v", err)
+	}
+	close(release)
+	res := <-safety
+	if res.err != nil || res.name != "allister-backup-20300101-010000-before-replace.zip" {
+		t.Fatalf("WriteLocal = %q, %v", res.name, res.err)
 	}
 }
