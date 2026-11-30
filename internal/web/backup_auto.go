@@ -535,7 +535,7 @@ func (s *server) postBackupTarget(w http.ResponseWriter, r *http.Request) {
 	// one transaction: a failed write never leaves a new server with the old
 	// secret
 	if err := s.deps.Settings.SetBackupTarget(ctx, cfg, entered); err != nil {
-		log.Printf("backup settings: %v", err)
+		log.Printf("backup settings: %s", logSafe(err))
 		refuse("These settings could not be saved (see the log).")
 		return
 	}
