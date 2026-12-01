@@ -81,6 +81,33 @@ large library.
   unrated"): no per-problem fix controls, so it would not let the owner
   fix rows in place.
 
+## Builder-check answers (Claude's calls)
+
+- **Dismissal key** is the problem type: `rating`, `progress`, `length`
+  (checks 3 and 4 merged), `cover`, `year`. A dismissal stays until "Show
+  again"; it does not reset when the data changes.
+- **Which run:** rating and progress checks and their fixes use the entry's
+  display run (rating lives on runs; Save writes the display run's rating;
+  "Not completed" corrects the display run's status). Cover and year are
+  item data.
+- **Kinds:** each row follows its own kind. A kind without a stats time or
+  units definition is never flagged for length, a kind without a year
+  field never for year; a kind with units but no time (or the reverse)
+  is flagged only for the part it can compute.
+- **Backup:** dismissals go into the backup and the format becomes 7
+  (older Allister refuses; 1–6 restore), the same rule used for dismissed
+  duplicates in format 3.
+- **Fill from source** uses `FillFromSource` (fields incl. year, cover,
+  lists; fill-only). It runs within the request with a 30 s timeout; a
+  remote cover it stores counts as a cover (the image downloads in the
+  background through the existing sync). `ErrRateLimited`/`ErrUnavailable`
+  → note "The source is busy, try again later"; `ErrNotConfigured` → note
+  with a link to the plugin's API keys; nothing new → note "The source
+  has nothing to add".
+- **Header count:** computed with the same pass on each list render (one
+  query over the plugin's rows plus the dismissals); fine for a few
+  thousand entries.
+
 ## Left to the builder
 
 - Exact grouping order, wording, layout; how counts reach the list header
