@@ -100,6 +100,18 @@ func TestValidateRejects(t *testing.T) {
 		{"reserved id lists", tv, func(m *plugin.Manifest) {
 			m.ID = "lists"
 		}, `id: "lists" is reserved`},
+		{"reserved id review", tv, func(m *plugin.Manifest) {
+			m.ID = "review"
+		}, `id: "review" is reserved`},
+		{"reserved id stats", tv, func(m *plugin.Manifest) {
+			m.ID = "stats"
+		}, `id: "stats" is reserved`},
+		{"reserved id calendar", tv, func(m *plugin.Manifest) {
+			m.ID = "calendar"
+		}, `id: "calendar" is reserved`},
+		{"reserved id fonts", tv, func(m *plugin.Manifest) {
+			m.ID = "fonts"
+		}, `id: "fonts" is reserved`},
 		{"bad id slug uppercase", tv, func(m *plugin.Manifest) { m.ID = "Anime" }, `id: "Anime" is not a valid slug`},
 		{"bad id slug leading digit", tv, func(m *plugin.Manifest) { m.ID = "1tv" }, `is not a valid slug`},
 		{"bad id slug underscore", tv, func(m *plugin.Manifest) { m.ID = "my_tv" }, `is not a valid slug`},

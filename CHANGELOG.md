@@ -21,6 +21,7 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 ### Changed
 
 - **Backups are format 6** (yearly goals, including those of disabled or removed plugins). Older Allister versions refuse such a backup instead of silently dropping the goals; formats 1 to 6 still restore, a merge skips a goal that exists already, and a replace restore replaces the goals too. (Breaking for downgrades.)
+- **More reserved plugin ids.** `goals`, `review`, `stats`, `calendar` and `fonts` are core pages, so a plugin with one of these ids is refused (its pages would collide with them).
 
 ### Upgrading
 
