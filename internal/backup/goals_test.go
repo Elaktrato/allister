@@ -32,7 +32,7 @@ func TestBackupRoundTripKeepsGoalsIncludingHiddenOnes(t *testing.T) {
 	data := a.archive()
 	_, files := open(t, data)
 	body := string(files["backup.json"])
-	if !strings.Contains(body, `"format_version":6`) || strings.Index(body, `"goals":[`) < strings.Index(body, `"dismissed_duplicates":[`) {
+	if !strings.Contains(body, `"format_version":7`) || strings.Index(body, `"goals":[`) < strings.Index(body, `"dismissed_duplicates":[`) {
 		t.Fatalf("goals missing or out of order: %s", body)
 	}
 

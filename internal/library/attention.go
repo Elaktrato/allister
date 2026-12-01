@@ -8,6 +8,7 @@ package library
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"slices"
 
 	"github.com/allister/allister/internal/plugin"
@@ -203,9 +204,9 @@ func (l *Library) attentionRows(ctx context.Context, pluginID, lang string, visi
 }
 
 // Attention returns the problems of the plugin's list entries, items in id
-// order. Items without an entry are ignored.
+// order, without the dismissed ones. Items without an entry are ignored.
 func (l *Library) Attention(ctx context.Context, pluginID string) ([]Problem, error) {
-	rows, err := l.attentionRows(ctx, pluginID, "", nil)
+	rows, err := l.AttentionRows(ctx, pluginID, "")
 	if err != nil {
 		return nil, err
 	}
@@ -219,7 +220,76 @@ func (l *Library) Attention(ctx context.Context, pluginID string) ([]Problem, er
 // AttentionRows is Attention with each entry's list row (titles resolved
 // for lang), the page's data.
 func (l *Library) AttentionRows(ctx context.Context, pluginID, lang string) ([]AttentionRow, error) {
-	return l.attentionRows(ctx, pluginID, lang, nil)
+	dismissed, err := l.dismissedAttention(ctx, pluginID)
+	if err != nil {
+		return nil, err
+	}
+	return l.attentionRows(ctx, pluginID, lang, func(p Problem) bool { return !dismissed[dismissKey{p.ItemID, p.Type}] })
+}
+
+// AttentionHidden is the other side of AttentionRows: the rows with the
+// problems that are dismissed and still there ("Show hidden"). A dismissal
+// whose problem is gone is not listed.
+func (l *Library) AttentionHidden(ctx context.Context, pluginID, lang string) ([]AttentionRow, error) {
+	dismissed, err := l.dismissedAttention(ctx, pluginID)
+	if err != nil || len(dismissed) == 0 {
+		return nil, err
+	}
+	return l.attentionRows(ctx, pluginID, lang, func(p Problem) bool { return dismissed[dismissKey{p.ItemID, p.Type}] })
+}
+
+// dismissKey is one dismissal.
+type dismissKey struct {
+	item int64
+	typ  string
+}
+
+// dismissedAttention is the plugin's dismissals.
+func (l *Library) dismissedAttention(ctx context.Context, pluginID string) (map[dismissKey]bool, error) {
+	out := map[dismissKey]bool{}
+	err := l.scanRows(ctx, `SELECT d.item_id, d.problem FROM dismissed_attention d JOIN items i ON i.id = d.item_id WHERE i.plugin_id = ?`, []any{pluginID},
+		func(r *sql.Rows) error {
+			var k dismissKey
+			if err := r.Scan(&k.item, &k.typ); err != nil {
+				return err
+			}
+			out[k] = true
+			return nil
+		})
+	return out, err
+}
+
+// DismissAttention hides one problem type of one item from the page, the
+// header count and Attention for good (until UndismissAttention). A second
+// dismissal is a no-op; an unknown problem type or item is ErrInvalid.
+func (l *Library) DismissAttention(ctx context.Context, itemID int64, problem string) error {
+	if !validProblem(problem) {
+		return invalid("unknown problem %q", problem)
+	}
+	var n int
+	if err := l.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM items WHERE id = ?`, itemID).Scan(&n); err != nil {
+		return err
+	}
+	if n != 1 {
+		return invalid("unknown item")
+	}
+	_, err := l.db.ExecContext(ctx, `INSERT OR IGNORE INTO dismissed_attention(item_id, problem, dismissed_at)
+VALUES (?, ?, `+nowSQL+`)`, itemID, problem)
+	return err
+}
+
+// UndismissAttention shows a dismissed problem again; one that is not
+// dismissed is a no-op.
+func (l *Library) UndismissAttention(ctx context.Context, itemID int64, problem string) error {
+	if !validProblem(problem) {
+		return invalid("unknown problem %q", problem)
+	}
+	_, err := l.db.ExecContext(ctx, `DELETE FROM dismissed_attention WHERE item_id = ? AND problem = ?`, itemID, problem)
+	return err
+}
+
+func validProblem(typ string) bool {
+	return slices.Contains([]string{ProblemRating, ProblemProgress, ProblemLength, ProblemCover, ProblemYear}, typ)
 }
 
 // AttentionOf re-checks one item: its list row and its problems. An item

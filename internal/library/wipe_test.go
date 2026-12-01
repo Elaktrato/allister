@@ -10,7 +10,7 @@ import (
 
 // replaceTables are the library tables a replace empties.
 var replaceTables = []string{"items", "entries", "entry_runs", "run_progress", "unit_notes", "entry_events", "entry_user_tags",
-	"user_tags", "lists", "list_items", "series", "series_parts", "series_fields", "item_aliases", "dismissed_duplicates",
+	"user_tags", "lists", "list_items", "series", "series_parts", "series_fields", "item_aliases", "dismissed_duplicates", "dismissed_attention",
 	"progress_upgrades", "credits", "people", "item_titles", "item_fields", "item_terms", "external_ids", "goals"}
 
 // fillLibrary stores items with entries, notes, own tags, a list, a series,
@@ -71,6 +71,9 @@ func fillLibrary(t *testing.T, e *env) (a, b int64) {
 		t.Fatal(err)
 	}
 	if err := e.lib.DismissDuplicate(ctx, a, d); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.lib.DismissAttention(ctx, a, "year"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.db.Exec(`INSERT INTO goals(year, plugin_id, metric, target, label, created_at) VALUES (2026, 'gone', 'finished', 5, '', 't')`); err != nil {

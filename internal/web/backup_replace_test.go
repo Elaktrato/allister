@@ -150,14 +150,14 @@ func TestRestoreReplaceBadArchiveChangesNothing(t *testing.T) {
 	var b bytes.Buffer
 	zw := zip.NewWriter(&b)
 	w, _ := zw.Create("backup.json")
-	w.Write([]byte(`{"format":"allister.backup","format_version":7,"items":[]}`))
+	w.Write([]byte(`{"format":"allister.backup","format_version":8,"items":[]}`))
 	zw.Close()
 	token := confirmToken(t, e.replaceUpload(t, b.Bytes()).Body.String())
 	rec := e.do("POST", "/settings/backup/restore/replace", url.Values{"token": {token}}, false)
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("status %d", rec.Code)
 	}
-	mustContain(t, rec.Body.String(), "format version 7", "Nothing was changed", safetyName)
+	mustContain(t, rec.Body.String(), "format version 8", "Nothing was changed", safetyName)
 	if got := strings.Join(e.sourceIDs(t), ","); got != "2,3" {
 		t.Fatalf("items = %s", got)
 	}

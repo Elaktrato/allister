@@ -4,9 +4,9 @@
 // for every local item cover, banner and trailer thumbnail and every local
 // series cover.
 //
-// Archive format (format "allister.backup", format_version 6):
+// Archive format (format "allister.backup", format_version 7):
 //
-//	backup.json  {"format": "allister.backup", "format_version": 6,
+//	backup.json  {"format": "allister.backup", "format_version": 7,
 //	              "created_at": "<RFC 3339 UTC>",
 //	              "plugins": [{"id": ..., "version": ...}],   (informational)
 //	              "appearance": {...},                        (optional)
@@ -20,7 +20,9 @@
 //	              "aliases": [library.BackupAlias, ...],      (optional, after items)
 //	              "dismissed_duplicates": [library.BackupDismissedPair, ...],
 //	                                                          (optional, after items)
-//	              "goals": [library.BackupGoal, ...]}         (optional, after items)
+//	              "goals": [library.BackupGoal, ...],         (optional, after items)
+//	              "dismissed_attention": [library.BackupAttentionDismissal, ...]}
+//	                                                          (optional, after items)
 //	covers/<name>  every local image file: item covers, banners and trailer
 //	               thumbnails, and series covers (each file once)
 //	fonts/<name>   the file of every uploaded font
@@ -76,9 +78,17 @@
 // the goals of plugins that are not installed (they stay hidden). A replace
 // restore replaces the goals too.
 //
+// Format 7 carries the dismissed needs-attention problems
+// ("dismissed_attention": the item by identity, the problem type and when).
+// An older Allister would silently drop them (the problems would show
+// again), so it refuses the format. A restore reads formats 1 to 7; it
+// skips a pair of item and problem that exists already and leaves out one
+// whose item is not in the library. A replace restore replaces them too.
+//
 // In backup.json "format" and "format_version" must come before "items",
-// "series", "lists", "aliases", "dismissed_duplicates" and "goals" after it,
-// and each of these eight members (and "progress_upgrades") appears once; a restore
+// "series", "lists", "aliases", "dismissed_duplicates", "goals" and
+// "dismissed_attention" after it, and each of these nine members (and
+// "progress_upgrades") appears once; a restore
 // refuses anything else (before restoring an item where it can be detected
 // that early). One item's JSON is limited to Limits.MaxItemBytes.
 //
@@ -126,7 +136,7 @@ const (
 	Format = "allister.backup"
 	// FormatVersion is the backup format version this code writes. A
 	// restore reads it and every older version (MinFormatVersion on).
-	FormatVersion = 6
+	FormatVersion = 7
 	// MinFormatVersion is the oldest format version a restore reads.
 	MinFormatVersion = 1
 	// MaxListed caps every row list of a Report.
@@ -362,6 +372,23 @@ func Write(ctx context.Context, w io.Writer, lib *library.Library, plugins []Plu
 	if err != nil {
 		return fmt.Errorf("backup: %w", err)
 	}
+	_, _ = bw.WriteString(`],"dismissed_attention":[`)
+	first = true
+	err = lib.BackupAttentionDismissals(ctx, func(bd library.BackupAttentionDismissal) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !first {
+			if _, err := bw.WriteString(","); err != nil {
+				return err
+			}
+		}
+		first = false
+		return enc.Encode(bd)
+	})
+	if err != nil {
+		return fmt.Errorf("backup: %w", err)
+	}
 	_, _ = bw.WriteString("]}\n") // sticky, reported by Flush
 	if err := bw.Flush(); err != nil {
 		return fmt.Errorf("backup: %w", err)
@@ -505,6 +532,10 @@ type Report struct {
 	// DismissedSkipped those present already, DismissedLeftOut those whose
 	// items are not both in the library (or are one item).
 	Dismissed, DismissedSkipped, DismissedLeftOut int
+	// DismissedAttention counts the dismissed needs-attention problems that
+	// were added; DismissedAttentionSkipped those present already,
+	// DismissedAttentionLeftOut those whose item is not in the library.
+	DismissedAttention, DismissedAttentionSkipped, DismissedAttentionLeftOut int
 	// Goals counts the yearly goals of the backup that were added;
 	// GoalsSkipped those present already.
 	Goals, GoalsSkipped int
@@ -711,7 +742,7 @@ func (rs *restorer) index(zr *zip.Reader) *zip.File {
 // decode reads backup.json token by token: "format" and "format_version"
 // must come before "items", "series", "lists", "aliases" and
 // "dismissed_duplicates" after it (as Write puts them), and each of the
-// seven (and "progress_upgrades") may appear once; items are decoded one by
+// nine (and "progress_upgrades") may appear once; items are decoded one by
 // one.
 func (rs *restorer) decode(ctx context.Context, dec *json.Decoder) error {
 	dec.UseNumber()
@@ -773,7 +804,7 @@ func (rs *restorer) decode(ctx context.Context, dec *json.Decoder) error {
 		}
 		key, _ := tok.(string)
 		switch key {
-		case "format", "format_version", "items", "series", "lists", "aliases", "dismissed_duplicates", "goals", "progress_upgrades":
+		case "format", "format_version", "items", "series", "lists", "aliases", "dismissed_duplicates", "goals", "dismissed_attention", "progress_upgrades":
 			if seen[key] {
 				msg := fmt.Sprintf("backup.json has more than one %q member", key)
 				if !seen["items"] {
@@ -831,7 +862,7 @@ func (rs *restorer) decode(ctx context.Context, dec *json.Decoder) error {
 			if err := rs.lists(ctx, dec); err != nil {
 				return err
 			}
-		case "aliases", "dismissed_duplicates":
+		case "aliases", "dismissed_duplicates", "dismissed_attention":
 			// they refer to restored items by identity: they come after "items"
 			if !seen["items"] {
 				return reject(`%s: %q must come after "items".`, notBackup, key)
@@ -1148,7 +1179,7 @@ func (rs *restorer) lists(ctx context.Context, dec *json.Decoder) error {
 	return nil
 }
 
-// merges restores the aliases or dismissed_duplicates array (after all
+// merges restores the aliases, dismissed_duplicates or dismissed_attention array (after all
 // items); the decoder stands before '['. One row is one transaction.
 func (rs *restorer) merges(ctx context.Context, dec *json.Decoder, key string) error {
 	tok, err := dec.Token()
@@ -1159,8 +1190,11 @@ func (rs *restorer) merges(ctx context.Context, dec *json.Decoder, key string) e
 		return rs.abort(fmt.Sprintf("backup.json is damaged: %q is not a list", key))
 	}
 	what, added, skipped, leftOut := "alias", &rs.rep.Aliases, &rs.rep.AliasesSkipped, &rs.rep.AliasesLeftOut
-	if key == "dismissed_duplicates" {
+	switch key {
+	case "dismissed_duplicates":
 		what, added, skipped, leftOut = "dismissed duplicate pair", &rs.rep.Dismissed, &rs.rep.DismissedSkipped, &rs.rep.DismissedLeftOut
+	case "dismissed_attention":
+		what, added, skipped, leftOut = "dismissed problem", &rs.rep.DismissedAttention, &rs.rep.DismissedAttentionSkipped, &rs.rep.DismissedAttentionLeftOut
 	}
 	n := 0
 	for dec.More() {
@@ -1178,13 +1212,20 @@ func (rs *restorer) merges(ctx context.Context, dec *json.Decoder, key string) e
 		var outcome library.RestoreMerge
 		var row Row
 		var readErr error
-		if key == "aliases" {
+		switch key {
+		case "aliases":
 			var ba library.BackupAlias
 			if readErr = json.Unmarshal(raw, &ba); readErr == nil {
 				row = refRow(n, ba.Alias)
 				outcome, err = rs.opts.Library.RestoreAlias(ctx, ba)
 			}
-		} else {
+		case "dismissed_attention":
+			var bd library.BackupAttentionDismissal
+			if readErr = json.Unmarshal(raw, &bd); readErr == nil {
+				row = refRow(n, bd.Item)
+				outcome, err = rs.opts.Library.RestoreAttentionDismissal(ctx, bd)
+			}
+		default:
 			var bp library.BackupDismissedPair
 			if readErr = json.Unmarshal(raw, &bp); readErr == nil {
 				row = refRow(n, bp.A)

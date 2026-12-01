@@ -373,3 +373,103 @@ func TestAttentionDoesNotFlagActiveEntriesWithoutATotal(t *testing.T) {
 	fe.addFixture(t, "book", "book", d, library.Entry{Status: library.Active})
 	mustContain(t, fe.get("/book/attention").Body.String(), "Nothing needs attention")
 }
+
+// dismissFixture has one completed, unrated book with a cover and everything
+// else filled in (a single problem: rating) and one with two problems.
+func dismissFixture(t *testing.T) (fe *fixtureEnv, one, two int64) {
+	t.Helper()
+	fe = attentionEnv(t)
+	one = fe.addFixture(t, "book", "book", fullBook("d1", "Unrated One"), library.Entry{Status: library.Completed, Progress: map[string]float64{"pages": 300}})
+	d := fullBook("d2", "Two Problems")
+	d.CoverURL = ""
+	two = fe.addFixture(t, "book", "book", d, library.Entry{Status: library.Completed, Progress: map[string]float64{"pages": 300}})
+	return fe, one, two
+}
+
+func TestAttentionItsFineHidesTheRowAndUpdatesTheCounts(t *testing.T) {
+	fe, one, two := dismissFixture(t)
+	body := fe.get("/book/attention").Body.String()
+	mustContain(t, body, "It's fine", `value="dismiss"`, "Show hidden", `href="/book/attention?hidden=1"`,
+		`id="attn-`+idStr(one)+`-rating"`, `id="attn-`+idStr(two)+`-rating"`, `id="attn-`+idStr(two)+`-cover"`)
+
+	code, out := attentionPost(fe, one, "rating", url.Values{"action": {"dismiss"}}, true)
+	if code != http.StatusOK {
+		t.Fatalf("htmx dismiss: %d", code)
+	}
+	mustNotContain(t, out, `id="attn-`+idStr(one)+`-rating"`)
+	mustContain(t, out, `<span id="attn-total" hx-swap-oob="true">2</span>`, `id="attn-count-rating" hx-swap-oob="true">1<`)
+
+	body = fe.get("/book/attention").Body.String()
+	mustNotContain(t, body, `id="attn-`+idStr(one)+`-rating"`, "Unrated One")
+	mustContain(t, body, `id="attn-`+idStr(two)+`-rating"`, `id="attn-`+idStr(two)+`-cover"`)
+	// the header count leaves it out
+	mustContain(t, fe.get("/book").Body.String(), "Needs attention (2)")
+
+	// dismissing one type keeps the other types of the same item
+	if code, _ = attentionPost(fe, two, "cover", url.Values{"action": {"dismiss"}}, true); code != http.StatusOK {
+		t.Fatalf("dismiss cover: %d", code)
+	}
+	body = fe.get("/book/attention").Body.String()
+	mustContain(t, body, `id="attn-`+idStr(two)+`-rating"`)
+	mustNotContain(t, body, `id="attn-`+idStr(two)+`-cover"`)
+	mustContain(t, fe.get("/book").Body.String(), "Needs attention (1)")
+
+	// without htmx: redirect back to the page
+	rec := fe.do("POST", "/book/attention/"+idStr(two), url.Values{"type": {"rating"}, "action": {"dismiss"}}, false)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/book/attention" {
+		t.Fatalf("plain dismiss: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	mustContain(t, fe.get("/book/attention").Body.String(), "Nothing needs attention")
+	mustNotContain(t, fe.get("/book").Body.String(), "Needs attention")
+}
+
+func TestAttentionShowHiddenAndShowAgain(t *testing.T) {
+	fe, one, _ := dismissFixture(t)
+	if code, _ := attentionPost(fe, one, "rating", url.Values{"action": {"dismiss"}}, true); code != http.StatusOK {
+		t.Fatalf("dismiss: %d", code)
+	}
+	rec := fe.get("/book/attention?hidden=1")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("hidden page: %d", rec.Code)
+	}
+	body := rec.Body.String()
+	mustContain(t, body, "Unrated One", `id="attn-`+idStr(one)+`-rating"`, "Show again", `value="undismiss"`, `href="/book/attention"`)
+	mustNotContain(t, body, "Two Problems", "It's fine", "Fill from source")
+
+	// Show again from the hidden page: the row goes, no visible-page counts are swapped in
+	code, out := attentionPost(fe, one, "rating", url.Values{"action": {"undismiss"}, "hidden": {"1"}}, true)
+	if code != http.StatusOK {
+		t.Fatalf("undismiss: %d", code)
+	}
+	mustNotContain(t, out, `id="attn-`+idStr(one)+`-rating"`, "hx-swap-oob")
+	body = fe.get("/book/attention").Body.String()
+	mustContain(t, body, "Unrated One", `id="attn-`+idStr(one)+`-rating"`)
+	mustContain(t, fe.get("/book").Body.String(), "Needs attention (3)")
+	mustContain(t, fe.get("/book/attention?hidden=1").Body.String(), "Nothing is hidden")
+
+	// without htmx the redirect keeps the view
+	attentionPost(fe, one, "rating", url.Values{"action": {"dismiss"}}, true)
+	rec = fe.do("POST", "/book/attention/"+idStr(one), url.Values{"type": {"rating"}, "action": {"undismiss"}, "hidden": {"1"}}, false)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/book/attention?hidden=1" {
+		t.Fatalf("plain undismiss: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+func TestAttentionDismissIsPluginScopedAndValidated(t *testing.T) {
+	fe, one, _ := dismissFixture(t)
+	tvID := fe.addFixture(t, "tv", "show", tvShow("t1", "A Show"), library.Entry{Status: library.Completed})
+	rec := fe.do("POST", "/book/attention/"+idStr(tvID), url.Values{"type": {"rating"}, "action": {"dismiss"}}, true)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("foreign item: %d", rec.Code)
+	}
+	if code, _ := attentionPost(fe, one, "colour", url.Values{"action": {"dismiss"}}, true); code != http.StatusNotFound {
+		t.Fatalf("unknown type: %d", code)
+	}
+	// a dismissal of a problem that is not there writes nothing
+	if code, _ := attentionPost(fe, one, "cover", url.Values{"action": {"dismiss"}}, true); code != http.StatusOK {
+		t.Fatalf("stale dismiss: %d", code)
+	}
+	if hidden, err := fe.lib.AttentionHidden(context.Background(), "book", "en"); err != nil || len(hidden) != 0 {
+		t.Fatalf("stale dismissal stored: %+v, %v", hidden, err)
+	}
+}

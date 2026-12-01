@@ -13,7 +13,7 @@ import (
 // A replace restore (Options.Replace) makes the library the backup's:
 // inside one database transaction (library.InTransaction) it deletes the
 // library (library.WipeForReplace: items with entries, runs, notes, own
-// tags and events, series, custom lists, aliases, dismissed duplicates, the
+// tags and events, series, custom lists, aliases, dismissed duplicates and problems, the
 // progress-upgrade record), restores the backup as a merge restore would
 // into an empty library, and records every installed progress upgrade as
 // applied. The transaction is committed only when the whole backup.json was

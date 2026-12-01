@@ -40,15 +40,17 @@ const (
 	actNotCompleted    = "not_completed"
 	actFields          = "fields"
 	actFill            = "fill"
+	actDismiss         = "dismiss"   // "It's fine": hide the problem
+	actUndismiss       = "undismiss" // "Show again"
 )
 
 // attentionActions are the actions each problem type accepts.
 var attentionActions = map[string][]string{
-	library.ProblemRating:   {actRate},
-	library.ProblemProgress: {actProgressToTotal, actTotalToProgress, actNotCompleted},
-	library.ProblemLength:   {actFields, actFill},
-	library.ProblemCover:    {actFill},
-	library.ProblemYear:     {actFields, actFill},
+	library.ProblemRating:   {actRate, actDismiss, actUndismiss},
+	library.ProblemProgress: {actProgressToTotal, actTotalToProgress, actNotCompleted, actDismiss, actUndismiss},
+	library.ProblemLength:   {actFields, actFill, actDismiss, actUndismiss},
+	library.ProblemCover:    {actFill, actDismiss, actUndismiss},
+	library.ProblemYear:     {actFields, actFill, actDismiss, actUndismiss},
 }
 
 // attentionGroupTitles are the group headings (generic: the rows carry the
@@ -77,6 +79,7 @@ type attentionRowView struct {
 	NotDone                string
 	Form                   itemForm // length, year: the empty fields
 	HasInputs              bool
+	Hidden                 bool // a dismissed problem under "Show hidden"
 	CanFill                bool
 	UploadURL, EditURL     string
 	rowID                  int64
@@ -113,6 +116,8 @@ func (c attentionCounts) Count(typ string) int { return c.ByTyp[typ] }
 // attentionView is the page's data.
 type attentionView struct {
 	Heading, ListURL string
+	Hidden           bool   // "Show hidden": the dismissed problems
+	ToggleURL        string // the other view
 	Counts           attentionCounts
 	Groups           []attentionGroup
 }
@@ -158,12 +163,20 @@ func (s *server) getAttention(w http.ResponseWriter, r *http.Request, pluginID s
 
 // showAttention renders the whole page; notes are keyed by row DOM id.
 func (s *server) showAttention(w http.ResponseWriter, r *http.Request, m plugin.Manifest, status int, notes map[string]*attentionNote) {
-	rows, err := s.deps.Library.AttentionRows(r.Context(), m.ID, s.titleLang(r.Context(), m))
+	hidden := r.URL.Query().Get("hidden") == "1"
+	load := s.deps.Library.AttentionRows
+	if hidden {
+		load = s.deps.Library.AttentionHidden
+	}
+	rows, err := load(r.Context(), m.ID, s.titleLang(r.Context(), m))
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
-	v := attentionView{Heading: "Needs attention", ListURL: "/" + url.PathEscape(m.ID)}
+	v := attentionView{Heading: "Needs attention", ListURL: "/" + url.PathEscape(m.ID), Hidden: hidden, ToggleURL: attentionURL(m.ID) + "?hidden=1"}
+	if hidden {
+		v.Heading, v.ToggleURL = "Hidden problems", attentionURL(m.ID)
+	}
 	var all []library.Problem
 	byType := map[string][]attentionRowView{}
 	kindInputs := map[string][]fieldInput{}
@@ -180,6 +193,7 @@ func (s *server) showAttention(w http.ResponseWriter, r *http.Request, m plugin.
 		for _, p := range ar.Problems {
 			all = append(all, p)
 			rv := s.attentionRow(r, m, k, inputs, ar.Row, p)
+			rv.Hidden = hidden
 			rv.Note = notes[rv.DomID]
 			byType[p.Type] = append(byType[p.Type], rv)
 		}
@@ -310,6 +324,10 @@ func (s *server) postAttention(w http.ResponseWriter, r *http.Request, pluginID 
 		s.errorPage(w, r, http.StatusBadRequest, "Needs attention", "That fix does not belong to this problem.", attentionURL(pluginID))
 		return
 	}
+	if action == actDismiss || action == actUndismiss {
+		s.postAttentionDismissal(w, r, m, id, typ, action)
+		return
+	}
 	ctx := r.Context()
 	lang := s.titleLang(ctx, m)
 	ps, row, err := s.deps.Library.AttentionOf(ctx, id, lang)
@@ -343,7 +361,7 @@ func (s *server) postAttention(w http.ResponseWriter, r *http.Request, pluginID 
 	}
 	p, still := findProblem(ps, typ)
 	if row == nil || !still {
-		s.attentionResolved(w, r, m)
+		s.attentionResolved(w, r, m, false)
 		return
 	}
 	if note == nil {
@@ -356,6 +374,35 @@ func (s *server) postAttention(w http.ResponseWriter, r *http.Request, pluginID 
 		return
 	}
 	s.renderPartialStatus(w, http.StatusOK, "attention", "attention_answer", attentionAnswer{Row: &rv, Counts: s.currentAttentionCounts(r, m.ID)})
+}
+
+// postAttentionDismissal hides ("It's fine") or shows again one problem. The
+// row goes away either way; counts are swapped out of band only on the page
+// they belong to (not on "Show hidden", which has none).
+func (s *server) postAttentionDismissal(w http.ResponseWriter, r *http.Request, m plugin.Manifest, id int64, typ, action string) {
+	ctx := r.Context()
+	var err error
+	if action == actDismiss {
+		var ps []library.Problem
+		var row *library.Row
+		if ps, row, err = s.deps.Library.AttentionOf(ctx, id, ""); err == nil {
+			if row == nil {
+				s.entryNotFound(w, r)
+				return
+			}
+			// a problem that is gone already is not stored
+			if _, still := findProblem(ps, typ); still {
+				err = s.deps.Library.DismissAttention(ctx, id, typ)
+			}
+		}
+	} else {
+		err = s.deps.Library.UndismissAttention(ctx, id, typ)
+	}
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	s.attentionResolved(w, r, m, action == actUndismiss && r.PostFormValue("hidden") == "1")
 }
 
 func attentionStillText(typ string) string {
@@ -381,8 +428,9 @@ func findProblem(ps []library.Problem, typ string) (library.Problem, bool) {
 // attentionAnswer is the htmx answer to a fix: the row (nil when resolved,
 // which removes it) and the counts as out-of-band swaps.
 type attentionAnswer struct {
-	Row    *attentionRowView
-	Counts attentionCounts
+	Row      *attentionRowView
+	Counts   attentionCounts
+	NoCounts bool // the page shows none ("Show hidden")
 }
 
 // currentAttentionCounts reads the plugin's current counts as out-of-band spans.
@@ -397,9 +445,17 @@ func (s *server) currentAttentionCounts(r *http.Request, pluginID string) attent
 // attentionResolved answers a fix that resolved its problem: the row goes
 // away (an empty htmx answer) and the counts update; without htmx the page
 // is shown again.
-func (s *server) attentionResolved(w http.ResponseWriter, r *http.Request, m plugin.Manifest) {
+func (s *server) attentionResolved(w http.ResponseWriter, r *http.Request, m plugin.Manifest, hiddenView bool) {
 	if !isPartialRequest(r) {
-		http.Redirect(w, r, attentionURL(m.ID), http.StatusSeeOther)
+		to := attentionURL(m.ID)
+		if hiddenView {
+			to += "?hidden=1"
+		}
+		http.Redirect(w, r, to, http.StatusSeeOther)
+		return
+	}
+	if hiddenView {
+		s.renderPartial(w, "attention", "attention_answer", attentionAnswer{NoCounts: true})
 		return
 	}
 	s.renderPartial(w, "attention", "attention_answer", attentionAnswer{Counts: s.currentAttentionCounts(r, m.ID)})

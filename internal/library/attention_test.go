@@ -1,6 +1,7 @@
 package library
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 
@@ -300,5 +301,110 @@ func TestStatsTrackValueBranches(t *testing.T) {
 				t.Fatalf("= %v, %v; want %v, %v", v, known, tc.v, tc.known)
 			}
 		})
+	}
+}
+
+func TestAttentionDismissal(t *testing.T) {
+	e := newEnv(t)
+	// completed, unrated, no cover: two problems
+	id, err := e.lib.AddToList(bg, "book", "book", bookWith("1", fp(100)), Entry{Status: Completed, Progress: map[string]float64{"pages": 100}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.Exec(`UPDATE items SET cover_path = '' WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	probs := func() []string {
+		ps, err := e.lib.Attention(bg, "book")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return types(ps)
+	}
+	all := probs()
+	if !reflect.DeepEqual(all, []string{"rating", "cover"}) {
+		t.Fatalf("fixture problems = %v", all)
+	}
+	if err := e.lib.DismissAttention(bg, id, "rating"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.lib.DismissAttention(bg, id, "rating"); err != nil { // a second one is a no-op
+		t.Fatal(err)
+	}
+	got := probs()
+	if !reflect.DeepEqual(got, all[1:]) {
+		t.Fatalf("after dismissing rating: %v, want %v (the other types of the item stay)", got, all[1:])
+	}
+	rows, err := e.lib.AttentionRows(bg, "book", "en")
+	if err != nil || len(rows) != 1 || !reflect.DeepEqual(types(rows[0].Problems), all[1:]) {
+		t.Fatalf("page rows = %+v, %v", rows, err)
+	}
+	hidden, err := e.lib.AttentionHidden(bg, "book", "en")
+	if err != nil || len(hidden) != 1 || hidden[0].Row.Item.ID != id || !reflect.DeepEqual(types(hidden[0].Problems), []string{"rating"}) {
+		t.Fatalf("hidden = %+v, %v", hidden, err)
+	}
+	// a dismissal does not reset when the data changes
+	if err := e.lib.UpdateEntry(bg, Entry{ItemID: id, Status: Active}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.lib.UpdateEntry(bg, Entry{ItemID: id, Status: Completed, Progress: map[string]float64{"pages": 100}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := probs(); !reflect.DeepEqual(got, all[1:]) {
+		t.Fatalf("after the entry changed: %v", got)
+	}
+	// the re-check of one item stays unfiltered (it reports what is true)
+	if ps, _, err := e.lib.AttentionOf(bg, id, "en"); err != nil || !reflect.DeepEqual(types(ps), all) {
+		t.Fatalf("AttentionOf = %v, %v", types(ps), err)
+	}
+	// Show again
+	if err := e.lib.UndismissAttention(bg, id, "rating"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.lib.UndismissAttention(bg, id, "rating"); err != nil { // already shown: a no-op
+		t.Fatal(err)
+	}
+	if got := probs(); !reflect.DeepEqual(got, all) {
+		t.Fatalf("after Show again: %v, want %v", got, all)
+	}
+	if hidden, err := e.lib.AttentionHidden(bg, "book", "en"); err != nil || len(hidden) != 0 {
+		t.Fatalf("hidden after Show again = %+v, %v", hidden, err)
+	}
+	// refusals
+	for _, c := range []struct {
+		id  int64
+		typ string
+	}{{id, "colour"}, {id, ""}, {9999, "rating"}} {
+		if err := e.lib.DismissAttention(bg, c.id, c.typ); !errors.Is(err, ErrInvalid) {
+			t.Errorf("Dismiss(%d, %q) = %v, want ErrInvalid", c.id, c.typ, err)
+		}
+	}
+	// another plugin's page does not see it
+	if hidden, err := e.lib.AttentionHidden(bg, "tv", "en"); err != nil || len(hidden) != 0 {
+		t.Fatalf("other plugin: %+v, %v", hidden, err)
+	}
+}
+
+// A dismissal whose problem is gone is not listed under Show hidden.
+func TestAttentionHiddenListsOnlyCurrentProblems(t *testing.T) {
+	e := newEnv(t)
+	id, err := e.lib.AddToList(bg, "book", "book", bookWith("1", fp(100)), Entry{Status: Completed, Progress: map[string]float64{"pages": 100}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.lib.DismissAttention(bg, id, "rating"); err != nil {
+		t.Fatal(err)
+	}
+	r := 8
+	run := e.db.QueryRow(`SELECT id FROM entry_runs WHERE item_id = ?`, id)
+	var runID int64
+	if err := run.Scan(&runID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.lib.UpdateRun(bg, runID, RunUpdate{Status: Completed, Rating: &r}); err != nil {
+		t.Fatal(err)
+	}
+	if hidden, err := e.lib.AttentionHidden(bg, "book", "en"); err != nil || len(hidden) != 0 {
+		t.Fatalf("hidden = %+v, %v", hidden, err)
 	}
 }

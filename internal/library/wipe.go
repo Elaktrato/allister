@@ -22,7 +22,7 @@ func (l *Library) InTransaction(ctx context.Context, fn func(tx *Library) error)
 // wipeSQL empties the library for a replace, children first (deleting
 // items cascades to their fields, titles, terms, credits, entries, runs,
 // progress, notes, events, list rows, series parts, aliases, dismissed
-// pairs and goals; the statements name them anyway so nothing depends on the order of
+// pairs, dismissed problems and goals; the statements name them anyway so nothing depends on the order of
 // cascades). Settings, fonts, jobs, imports and refresh runs stay.
 var wipeSQL = []string{
 	`DELETE FROM list_items`,
@@ -34,6 +34,7 @@ var wipeSQL = []string{
 	`DELETE FROM user_tags`,
 	`DELETE FROM item_aliases`,
 	`DELETE FROM dismissed_duplicates`,
+	`DELETE FROM dismissed_attention`,
 	`DELETE FROM items`,
 	`DELETE FROM people`,
 	`DELETE FROM progress_upgrades`,
@@ -42,7 +43,7 @@ var wipeSQL = []string{
 
 // WipeForReplace deletes the whole library in one transaction: items with
 // everything stored for them (entries, runs, notes, own tags, events,
-// credits), series, custom lists, aliases, dismissed duplicate pairs, people
+// credits), series, custom lists, aliases, dismissed duplicate pairs, dismissed problems, people
 // and the progress-upgrade record. No setting changes and no file is
 // deleted. It is the first step of a replace restore, run inside
 // InTransaction so that a failing restore leaves the library as it was.
