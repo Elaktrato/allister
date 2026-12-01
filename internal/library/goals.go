@@ -234,3 +234,89 @@ func (l *Library) DeleteGoal(ctx context.Context, id int64) error {
 	}
 	return nil
 }
+
+// BackupGoal is one yearly goal of a backup (format 6). PluginID is empty
+// for everything.
+type BackupGoal struct {
+	Year     int    `json:"year"`
+	PluginID string `json:"plugin_id"`
+	Metric   string `json:"metric"`
+	Target   int    `json:"target"`
+	Label    string `json:"label"`
+}
+
+// BackupGoals calls fn for every stored goal, oldest first, including those
+// of plugins that are disabled or not installed (Goals hides them).
+func (l *Library) BackupGoals(ctx context.Context, fn func(BackupGoal) error) error {
+	rows, err := l.db.QueryContext(ctx, `SELECT year, plugin_id, metric, target, label FROM goals ORDER BY id`)
+	if err != nil {
+		return fmt.Errorf("backup goals: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var bg BackupGoal
+		var p sql.NullString
+		if err := rows.Scan(&bg.Year, &p, &bg.Metric, &bg.Target, &bg.Label); err != nil {
+			return fmt.Errorf("backup goals: %w", err)
+		}
+		bg.PluginID = p.String
+		if err := fn(bg); err != nil {
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("backup goals: %w", err)
+	}
+	return nil
+}
+
+// RestoreGoal merges one goal of a backup: MergeSkipped when a goal with the
+// same year, scope, metric, target and label exists already (hidden ones
+// count), MergeAdded otherwise. The goal of a plugin that is not installed
+// is stored too (it stays hidden). The values are checked like SaveGoal's,
+// except that the plugin and the metric's availability are not (ErrInvalid
+// for a bad row).
+func (l *Library) RestoreGoal(ctx context.Context, bg BackupGoal) (RestoreMerge, error) {
+	g := Goal{Year: bg.Year, PluginID: bg.PluginID, Metric: bg.Metric, Target: bg.Target, Label: strings.TrimSpace(bg.Label)}
+	if g.Year < 1 || g.Year > 9999 {
+		return 0, invalid("goal year %d must be between 1 and 9999", g.Year)
+	}
+	if g.Target < 1 || g.Target > MaxGoalTarget {
+		return 0, invalid("goal target %d must be a whole number from 1 to %d", g.Target, MaxGoalTarget)
+	}
+	if !slices.Contains([]string{GoalFinished, GoalHours, GoalUnits, GoalBacklog}, g.Metric) {
+		return 0, invalid("goal metric %q must be one of finished, hours, units, backlog", g.Metric)
+	}
+	if err := cleanText("goal label", g.Label, singleLine); err != nil {
+		return 0, err
+	}
+	if utf8.RuneCountInString(g.Label) > MaxGoalLabelRunes {
+		return 0, invalid("goal label is longer than %d characters", MaxGoalLabelRunes)
+	}
+	if g.PluginID != "" {
+		if err := cleanText("goal plugin", g.PluginID, singleLine); err != nil {
+			return 0, err
+		}
+	}
+	tx, err := l.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("restore goal: %w", err)
+	}
+	defer tx.Rollback()
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM goals WHERE year = ? AND plugin_id IS ? AND metric = ? AND target = ? AND label = ?`,
+		g.Year, nullPlugin(g.PluginID), g.Metric, g.Target, g.Label).Scan(&n); err != nil {
+		return 0, fmt.Errorf("restore goal: %w", err)
+	}
+	if n > 0 {
+		return MergeSkipped, nil
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO goals(year, plugin_id, metric, target, label, created_at) VALUES (?, ?, ?, ?, ?, `+nowSQL+`)`,
+		g.Year, nullPlugin(g.PluginID), g.Metric, g.Target, g.Label); err != nil {
+		return 0, fmt.Errorf("restore goal: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("restore goal: %w", err)
+	}
+	return MergeAdded, nil
+}

@@ -4,9 +4,9 @@
 // for every local item cover, banner and trailer thumbnail and every local
 // series cover.
 //
-// Archive format (format "allister.backup", format_version 5):
+// Archive format (format "allister.backup", format_version 6):
 //
-//	backup.json  {"format": "allister.backup", "format_version": 5,
+//	backup.json  {"format": "allister.backup", "format_version": 6,
 //	              "created_at": "<RFC 3339 UTC>",
 //	              "plugins": [{"id": ..., "version": ...}],   (informational)
 //	              "appearance": {...},                        (optional)
@@ -18,8 +18,9 @@
 //	              "series": [library.BackupSeries, ...],      (optional, after items)
 //	              "lists": [library.BackupList, ...],         (optional, after items)
 //	              "aliases": [library.BackupAlias, ...],      (optional, after items)
-//	              "dismissed_duplicates": [library.BackupDismissedPair, ...]}
+//	              "dismissed_duplicates": [library.BackupDismissedPair, ...],
 //	                                                          (optional, after items)
+//	              "goals": [library.BackupGoal, ...]}         (optional, after items)
 //	covers/<name>  every local image file: item covers, banners and trailer
 //	               thumbnails, and series covers (each file once)
 //	fonts/<name>   the file of every uploaded font
@@ -67,9 +68,17 @@
 // to 5; a text value of a field that the kind now declares as a list (an
 // older backup) restores as a one-element list.
 //
+// Format 6 carries the yearly goals ("goals": year, plugin_id ("" for
+// everything), metric, target and label), also those of plugins that are
+// disabled or not installed. An older Allister would silently drop them, so
+// it refuses the format. A restore reads formats 1 to 6; it skips a goal
+// whose year, plugin, metric, target and label exist already, and restores
+// the goals of plugins that are not installed (they stay hidden). A replace
+// restore replaces the goals too.
+//
 // In backup.json "format" and "format_version" must come before "items",
-// "series", "lists", "aliases" and "dismissed_duplicates" after it, and each
-// of these seven members (and "progress_upgrades") appears once; a restore
+// "series", "lists", "aliases", "dismissed_duplicates" and "goals" after it,
+// and each of these eight members (and "progress_upgrades") appears once; a restore
 // refuses anything else (before restoring an item where it can be detected
 // that early). One item's JSON is limited to Limits.MaxItemBytes.
 //
@@ -117,7 +126,7 @@ const (
 	Format = "allister.backup"
 	// FormatVersion is the backup format version this code writes. A
 	// restore reads it and every older version (MinFormatVersion on).
-	FormatVersion = 5
+	FormatVersion = 6
 	// MinFormatVersion is the oldest format version a restore reads.
 	MinFormatVersion = 1
 	// MaxListed caps every row list of a Report.
@@ -336,6 +345,23 @@ func Write(ctx context.Context, w io.Writer, lib *library.Library, plugins []Plu
 	if err != nil {
 		return fmt.Errorf("backup: %w", err)
 	}
+	_, _ = bw.WriteString(`],"goals":[`)
+	first = true
+	err = lib.BackupGoals(ctx, func(bg library.BackupGoal) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !first {
+			if _, err := bw.WriteString(","); err != nil {
+				return err
+			}
+		}
+		first = false
+		return enc.Encode(bg)
+	})
+	if err != nil {
+		return fmt.Errorf("backup: %w", err)
+	}
 	_, _ = bw.WriteString("]}\n") // sticky, reported by Flush
 	if err := bw.Flush(); err != nil {
 		return fmt.Errorf("backup: %w", err)
@@ -479,8 +505,11 @@ type Report struct {
 	// DismissedSkipped those present already, DismissedLeftOut those whose
 	// items are not both in the library (or are one item).
 	Dismissed, DismissedSkipped, DismissedLeftOut int
-	Ignored                                       int
-	Aborted                                       string
+	// Goals counts the yearly goals of the backup that were added;
+	// GoalsSkipped those present already.
+	Goals, GoalsSkipped int
+	Ignored             int
+	Aborted             string
 	// Appearance notes what the appearance member restored or skipped
 	// (cleaned like the rows).
 	Appearance []string
@@ -744,7 +773,7 @@ func (rs *restorer) decode(ctx context.Context, dec *json.Decoder) error {
 		}
 		key, _ := tok.(string)
 		switch key {
-		case "format", "format_version", "items", "series", "lists", "aliases", "dismissed_duplicates", "progress_upgrades":
+		case "format", "format_version", "items", "series", "lists", "aliases", "dismissed_duplicates", "goals", "progress_upgrades":
 			if seen[key] {
 				msg := fmt.Sprintf("backup.json has more than one %q member", key)
 				if !seen["items"] {
@@ -808,6 +837,13 @@ func (rs *restorer) decode(ctx context.Context, dec *json.Decoder) error {
 				return reject(`%s: %q must come after "items".`, notBackup, key)
 			}
 			if err := rs.merges(ctx, dec, key); err != nil {
+				return err
+			}
+		case "goals":
+			if !seen["items"] {
+				return reject(`%s: "goals" must come after "items".`, notBackup)
+			}
+			if err := rs.goals(ctx, dec); err != nil {
 				return err
 			}
 		case "progress_upgrades":
@@ -1169,6 +1205,58 @@ func (rs *restorer) merges(ctx context.Context, dec *json.Decoder, key string) e
 			*skipped++
 		default:
 			*leftOut++
+		}
+	}
+	if _, err := dec.Token(); err != nil {
+		return rs.syntax(err)
+	}
+	return nil
+}
+
+// goals restores the goals array (after all items); the decoder stands
+// before '['. One row is one transaction.
+func (rs *restorer) goals(ctx context.Context, dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return rs.syntax(err)
+	}
+	if tok != json.Delim('[') {
+		return rs.abort(`backup.json is damaged: "goals" is not a list`)
+	}
+	n := 0
+	for dec.More() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var raw json.RawMessage
+		if err := rs.decodeCapped(dec, &raw, rs.lim.MaxItemBytes, errItemTooLarge); err != nil {
+			return rs.syntax(err)
+		}
+		if int64(len(raw)) > rs.lim.MaxItemBytes {
+			return rs.abort(rs.limitMessage(errItemTooLarge))
+		}
+		n++
+		var bg library.BackupGoal
+		var outcome library.RestoreMerge
+		readErr := json.Unmarshal(raw, &bg)
+		if readErr == nil {
+			outcome, err = rs.opts.Library.RestoreGoal(ctx, bg)
+		}
+		row := Row{Index: n, PluginID: clip(bg.PluginID, 60)}
+		switch {
+		case readErr != nil:
+			row.PluginID = ""
+			row.Reason = clip("the goal cannot be read: "+readErr.Error(), 300)
+			addRow(&rs.rep.Notes, &rs.rep.MoreNotes, row)
+		case errors.Is(err, library.ErrInvalid):
+			row.Reason = clip("the goal is not valid: "+err.Error(), 300)
+			addRow(&rs.rep.Notes, &rs.rep.MoreNotes, row)
+		case err != nil:
+			return err
+		case outcome == library.MergeAdded:
+			rs.rep.Goals++
+		default:
+			rs.rep.GoalsSkipped++
 		}
 	}
 	if _, err := dec.Token(); err != nil {
