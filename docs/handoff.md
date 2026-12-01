@@ -53,6 +53,9 @@ Fold in along the way: the goose bump PR #47 (green, needs an owner merge) and t
 
 ## Known follow-ups (none blocking)
 
+Notifications (1c), deferred from review: `TestNotifySchemeChangeNeedsSecretAgain` should use an explicit identical port (e.g. `:8080`) so it isolates the scheme rule; the error-scrub helpers are copied in `internal/autobackup` and `internal/notify` (move to a shared package before they drift); the release checker copies four small helpers from `internal/web`; `settingsConfig.Enabled` drops an event silently when settings cannot be read; the main.go wiring of the job hook has no test of its own.
+
+
 Automatic backups (1a), deferred from review: the replace transaction should drop its connection when ROLLBACK fails (`internal/db/bound.go`); `canonicalQuery` should sort by name then value; secrets shorter than 4 characters are not scrubbed from server text; non-EOF read errors during decryption are reported as damage; a WebDAV `.part` left by a crash between PUT and MOVE stays on the server; concurrent saves of the schedule and target forms can overwrite each other; test gaps (chunk-0 retry, DST gap slot, a rich-fixture replace round trip, temp-file removal on failed uploads).
 
 
