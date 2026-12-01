@@ -208,6 +208,7 @@
       </div>
     </li>
     {{end}}
+    {{with .Share}}{{template "review_share" .}}{{end}}
   </ol>
 </section>
 {{end}}
@@ -302,6 +303,31 @@
       </div>
     </li>
     {{end}}
+    {{with .Share}}{{template "review_share" .}}{{end}}
   </ol>
 </section>
+{{end}}
+
+
+{{/* a share card's role (a palette token) as its theme class */}}
+{{define "share_role"}}{{if eq . "text-strong"}}text-white{{else if eq . "text"}}text-slate-100{{else if eq . "text-secondary"}}text-slate-300{{else if eq . "text-muted"}}text-slate-400{{else if eq . "text-faint"}}text-slate-500{{else if eq . "link"}}text-indigo-300{{else if eq . "accent-icon"}}text-indigo-400{{else if eq . "success"}}text-emerald-400{{else if eq . "info"}}text-sky-300{{else if eq . "warning"}}text-amber-300{{end}}{{end}}
+
+{{/* the share card (a shareCard) as the last card of a row: the same
+     drawing as the downloadable file, in the page's fonts and theme; the
+     button saves it as PNG (app.js), or as SVG without scripts */}}
+{{define "review_share"}}{{$card := .}}
+<li data-card="share" data-share-card="{{.Name}}" class="w-[85%] max-w-xs shrink-0 snap-start sm:w-72">
+  <div class="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900">
+    <svg viewBox="0 0 1080 1350" role="img" aria-label="{{.Label}} share card" class="block h-auto w-full">
+      {{range $i, $e := .Els}}
+      {{if eq .Kind "glow"}}<rect width="1080" height="1350" fill="url(#review-glow-{{.Hue}})"/>
+      {{else if eq .Kind "rect"}}<rect x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}" rx="{{.R}}" fill="currentColor"{{with .Opacity}} fill-opacity="{{.}}"{{end}} class="{{template "share_role" .Role}}"/>
+      {{else if eq .Kind "text"}}<text x="{{.X}}" y="{{.Y}}" font-size="{{.Size}}" font-weight="{{if .Bold}}700{{else}}400{{end}}"{{with .Anchor}} text-anchor="{{.}}"{{end}}{{with .Spacing}} letter-spacing="{{.}}"{{end}} fill="currentColor" class="{{template "share_role" .Role}}">{{.Text}}</text>
+      {{else if eq .Kind "image"}}<clipPath id="share-{{$card.Name}}-{{$i}}"><rect x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}" rx="{{.R}}"/></clipPath><image x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}" preserveAspectRatio="xMidYMid slice" clip-path="url(#share-{{$card.Name}}-{{$i}})" href="{{.Src}}"/>
+      {{end}}
+      {{end}}
+    </svg>
+  </div>
+  <a href="{{.URL}}" download="{{.SVGFile}}" data-share-download data-share-file="{{.File}}" class="mt-3 inline-flex items-center gap-1.5 rounded bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-500"><span class="icon text-[1.1rem]" aria-hidden="true">download</span>Download as image</a>
+</li>
 {{end}}

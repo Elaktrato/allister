@@ -226,6 +226,7 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 	mux.HandleFunc("GET /calendar", s.getCalendarPage)
 	mux.HandleFunc("GET /stats", s.getStats)
 	mux.HandleFunc("GET /review/{year}", s.getReview)
+	mux.HandleFunc("GET /review/{year}/share/{name}", s.getReviewShare)
 	mux.HandleFunc("GET /version", getVersion)
 	mux.Handle("GET /static/", staticHandler())
 	if deps.CoversDir != "" {

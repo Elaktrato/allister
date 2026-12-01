@@ -49,6 +49,8 @@ type reviewRow struct {
 	Rewatch         *reviewRewatch
 	// Goals are the plugin's goals of the year (on its first row only).
 	Goals reviewGoals
+	// Share is the row's share card.
+	Share *shareCard
 }
 
 // reviewGoals is a goals card's list; Scoped names each goal's scope (the
@@ -121,6 +123,8 @@ type reviewCompare struct {
 	GoalsReached, GoalsTotal int
 	GoalsPct                 int
 	Goals                    reviewGoals
+	// Share is the everything share card.
+	Share *shareCard
 }
 
 func reviewURL(year int) string { return "/review/" + strconv.Itoa(year) }
@@ -225,9 +229,11 @@ func (s *server) fillReview(ctx context.Context, v *reviewPage) error {
 				}
 			}
 		}
+		row.Share = buildRowShare(row, v.Year, shareNameOf(ky.PluginID, ky.Kind, len(m.Kinds)))
 		v.Rows = append(v.Rows, row)
 	}
 	v.Compare = reviewCompareOf(rv, manifests, views, shown)
+	v.Compare.Share = buildCompareShare(v.Compare, v.Year)
 	return nil
 }
 

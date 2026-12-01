@@ -109,7 +109,7 @@ func TestReviewPageCards(t *testing.T) {
 	mustNotContain(t, b, `data-review="tv/show"`, `href="/review/2027"`)
 
 	book := reviewSection(t, b, `data-review="book/book"`)
-	if got, want := strings.Join(reviewCards(book), ","), "total,genres,when,top,ratings,rewatches,goals"; got != want {
+	if got, want := strings.Join(reviewCards(book), ","), "total,genres,when,top,ratings,rewatches,goals,share"; got != want {
 		t.Fatalf("book cards %s, want %s", got, want)
 	}
 	mustContain(t, book, ">Books</h2>")
@@ -152,7 +152,7 @@ func TestReviewPageCards(t *testing.T) {
 	mustNotContain(t, goals, "Ten things")
 
 	anime := reviewSection(t, b, `data-review="anime/anime"`)
-	if got, want := strings.Join(reviewCards(anime), ","), "total,when,top,ratings"; got != want {
+	if got, want := strings.Join(reviewCards(anime), ","), "total,when,top,ratings,share"; got != want {
 		t.Fatalf("anime cards %s, want %s", got, want)
 	}
 	ast := e.get("/stats?media=anime/anime&period=custom&from=2026-01-01&to=2026-12-31").Body.String()
