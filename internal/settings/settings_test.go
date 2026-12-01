@@ -876,3 +876,29 @@ func TestValidNtfyTopic(t *testing.T) {
 		}
 	}
 }
+
+// TestReleaseWatermark: the release check's watermark has its own key, so
+// saving the notification form never moves it.
+func TestReleaseWatermark(t *testing.T) {
+	s, _ := newStore(t)
+	ctx := context.Background()
+	if w, ok, err := s.ReleaseWatermark(ctx); ok || err != nil || !w.IsZero() {
+		t.Fatalf("unset = %v %v %v", w, ok, err)
+	}
+	at := time.Date(2026, 12, 1, 10, 15, 30, 0, time.FixedZone("x", 3600))
+	if err := s.SetReleaseWatermark(ctx, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetNotifyConfig(ctx, DefaultNotifyConfig()); err != nil {
+		t.Fatal(err)
+	}
+	if w, ok, err := s.ReleaseWatermark(ctx); !ok || err != nil || !w.Equal(at) {
+		t.Fatalf("got %v %v %v", w, ok, err)
+	}
+	if err := s.Set(ctx, "notify.release_watermark", "yesterday"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.ReleaseWatermark(ctx); err == nil {
+		t.Fatal("broken watermark read without an error")
+	}
+}

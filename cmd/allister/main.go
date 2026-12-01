@@ -176,11 +176,20 @@ func run() error {
 	// so a slow target never holds up imports, jobs or backups; the target
 	// and the switches are read from the settings at each delivery.
 	notifier := notify.New(notify.FromSettings(settingsStore, nil), log.Printf, time.Now)
+	// Releases of active entries are checked every 15 minutes (the first a
+	// minute after start) and handed to the notifier.
+	releases := notify.NewReleaseChecker(notify.ReleaseDeps{
+		Library: lib, Settings: settingsStore, Plugins: registry, Out: notifier, Logf: log.Printf,
+	})
 	var wg sync.WaitGroup
-	wg.Add(4)
+	wg.Add(5)
 	go func() {
 		defer wg.Done()
 		notifier.Run(workerCtx)
+	}()
+	go func() {
+		defer wg.Done()
+		releases.Run(workerCtx)
 	}()
 	go func() {
 		defer wg.Done()

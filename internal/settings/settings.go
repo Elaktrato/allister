@@ -979,6 +979,29 @@ func ValidNtfyTopic(v string) bool {
 	return true
 }
 
+// keyReleaseWatermark holds the time of the last release check. It is kept
+// apart from notify.config, which the settings forms rewrite as a whole.
+const keyReleaseWatermark = "notify.release_watermark"
+
+// ReleaseWatermark returns the time of the last release check; ok is false
+// before the first check. An unreadable stored value is an error.
+func (s *Store) ReleaseWatermark(ctx context.Context) (t time.Time, ok bool, err error) {
+	v, ok, err := s.Get(ctx, keyReleaseWatermark)
+	if err != nil || !ok {
+		return time.Time{}, false, err
+	}
+	t, err = time.Parse(time.RFC3339Nano, v)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("settings: read release watermark: %w", err)
+	}
+	return t, true, nil
+}
+
+// SetReleaseWatermark stores the time of the last release check.
+func (s *Store) SetReleaseWatermark(ctx context.Context, t time.Time) error {
+	return s.Set(ctx, keyReleaseWatermark, t.UTC().Format(time.RFC3339Nano))
+}
+
 // notifySecretKey is the settings key of a notification secret; field must
 // be "gotify_token", "ntfy_token" or "webhook_secret".
 func notifySecretKey(field string) (string, error) {
