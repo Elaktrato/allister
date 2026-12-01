@@ -18,6 +18,7 @@ It is a single Go binary with a SQLite database, server-rendered pages, htmx and
 - Yamtrack, Yamtrack novel, Yamtrack manga, Goodreads, IMDb CSV (movies and TV), Letterboxd export (movies) and TV imports, the Steam account import, AniList light-novel import, JSON export, and a universal backup with restore.
 - Plugins you can switch off and on in Settings without losing data; per-plugin title language and list columns; covers and photos stored locally.
 - Appearance: colour presets (light, dark, high contrast or following your system) or every colour by hand, system, bundled or your own fonts, and a text size.
+- Notifications (Settings > Notifications): new releases, finished imports, failed syncs and failed backups pushed to Gotify, ntfy or a webhook.
 
 ## Quick start
 

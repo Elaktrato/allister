@@ -125,6 +125,47 @@ Backup, restore and export are described under "Series in backups and exports" b
 
 **Time zone** (stored as the setting `time_zone`, an IANA name such as `Europe/Berlin`). The home page's Coming up and the calendar page group their days and show their times in this zone, on the server, so a heading and its times always agree (a 23:30 UTC release is under Tuesday at 00:30 for Europe/Berlin). Empty means the default: the `TZ` environment variable when it names a valid zone, else UTC. An unknown name is refused with a message. "Use this browser's zone" fills the field with the browser's zone (it still needs Save). The `/calendar.ics` feed always uses UTC; calendar apps convert. The zone database is built into the binary. The universal backup carries the setting; a restore applies it only when this installation has none of its own.
 
+## Settings > Notifications
+
+Allister can push a short message to one place when something happens in the background: a new release of an entry you follow, an import that ended, a sync that gave up or a backup that failed. Settings > Notifications (`/settings/notify`) picks the place and what to send. Nothing is sent until a target is saved.
+
+**Target.** One of: nowhere (off, the default), Gotify, ntfy or a webhook. Each type keeps its own fields and its own secret, so switching the type back and forth loses nothing.
+
+| Type | Fields | What Allister sends |
+|---|---|---|
+| Gotify | server URL, application token (required), priority 0 to 10 (empty: the application's default) | `POST <URL>/message` with the token in `X-Gotify-Key` and JSON `title`, `message`, `priority` |
+| ntfy | server URL, topic (letters, digits, `-` and `_`, at most 64), access token (optional), priority 1 to 5 (empty: the server's default) | `POST <URL>/<topic>` with the message as the body, a `Title` header, `Priority` and `Authorization: Bearer <token>` when set |
+| Webhook | URL, secret (optional) | `POST <URL>`, see "Webhook contract" below |
+
+URLs must be https. Plain http works only with "Allow plain http on my network" ticked and only for a private or loopback address (the same rule as the backup upload targets). Redirects are never followed, so a secret never travels to another host.
+
+**Secrets** (token, secret) are stored like API keys: the page shows only the word "set", never the value; they are not written to the log, the pages, error messages or backups. Leave the field empty to keep the stored one; type a new one to replace it; "Clear" removes it. A secret belongs to the server it was entered for: changing the scheme, host or port of that type's URL needs the secret entered again (or cleared first when it is optional). A webhook error or a refused test shows a cleaned server message at most, never a URL with credentials or a secret.
+
+**What to send.** Four switches, all on by default (they apply once a target is saved): new releases, an import finished or failed, a background sync gave up, a backup failed. Saving them never sends anything by itself.
+
+**Test.** "Send test notification" sends one message to the saved target at once, whatever the switches say, and shows the result on the page. **Last delivery** under Status shows when the last real delivery ended and whether it worked, or "failed: <reason>" (kept in memory: it is empty after a restart; tests do not count).
+
+### What is sent, and when
+
+- **Release** (`release`). Every 15 minutes (the first check one minute after start) Allister looks for episodes, chapters or other units of the entries you follow (active entries whose source reports a schedule) that came out since the last check, and sends them as one message: "New release" for one, "N new releases" with one line per release (at most 20, then "and N more") for several. Titles use your title language; hidden adult entries are left out. Each release is sent once, never again, even if its delivery failed. Switching releases on (or saving the first target) starts the count at that moment: nothing that came out before is sent, and nothing is replayed for the time the switch was off. Releases that came out while Allister was down are sent once, on the first check after it starts.
+- **Import** (`import`). "Import finished" with the counts (imported, updated, skipped, failed) when an import ends, and "Import failed" with the reason when one fails, including a scheduled account import that could not start and an import whose job failed for good. Quiet cases: an import that changed nothing (every row skipped) and a scheduled round with nothing to import or skipped because another import runs say nothing.
+- **Sync** (`sync`). When the background sync of an entry gives up after its retries, the entry is collected; the first one starts an hour, and when it ends one digest "Background sync failed" lists them (at most 20, then "and N more"). So there is at most one sync message an hour. Only jobs that were retried count, not permanent failures (the Jobs page shows all). A digest still waiting at shutdown is dropped.
+- **Backup** (`backup`). "Backup failed" with the stored error, each time an automatic backup or its upload fails (not once an hour: each failure).
+
+### Delivery
+
+Events go into a queue (at most 100; when it is full the oldest is dropped, with a log line) and one worker delivers them, so a slow target never holds up an import or a job. Which switches are on and which target is set is read at delivery time, so a change applies at once. A failed delivery is tried up to three times over about ten minutes (now, after 2 minutes, after 10 minutes), then dropped with a log line and the "failed" note under Last delivery. A configuration problem (no token, a URL no longer allowed) is not retried. Messages still queued at shutdown are lost.
+
+### Webhook contract
+
+`POST <URL>` with `Content-Type: application/json` and this body (one line in practice):
+
+```json
+{"event": "release", "title": "New release", "message": "Some Title: episode 5 is out", "time": "2026-12-01T18:30:00Z"}
+```
+
+`event` is `release`, `import`, `sync`, `backup` or `test`; `title` and `message` are plain text (the message may have several lines); `time` is when the event happened, in RFC 3339. When a secret is set it is sent as the header `X-Allister-Secret: <secret>`; check it on your side. Any 2xx answer counts as delivered; anything else is retried as above.
+
 ## Plugin settings
 
 Every installed plugin (enabled or not) has a settings page at `/settings/plugins/{id}`, linked from Settings > Plugins and Settings > General. Both forms are plain forms (no JavaScript needed) and, like every change, refuse requests from other sites.
@@ -250,6 +291,11 @@ The universal backup includes these settings and the uploaded fonts. A restore s
 | `POST /settings/backup/password` | Set the backup password (`password`, `password_confirm`) or remove it (`action=clear`) |
 | `POST /settings/backup/now`, `POST /settings/backup/test` | Run a backup now; test the saved target |
 | `POST /settings/backup/cleanup` | Delete the unused images in `covers/` now (refused while a restore runs) |
+| `GET /settings/notify` | Settings > Notifications (a one-time notice or error after a save, via `?done=<token>`) |
+| `POST /settings/notify/target` | Save the target (`target` none, gotify, ntfy or webhook, each type's URL and priority fields, `ntfy_topic`, `allow_http`, and the secrets `gotify_token`, `ntfy_token`, `webhook_secret`: empty keeps the stored one, refused for a new server) |
+| `POST /settings/notify/types` | Save the four switches (`release`, `import`, `sync`, `backup`, each `1` when on) |
+| `POST /settings/notify/clear` | Remove one stored secret (`field` = `gotify_token`, `ntfy_token` or `webhook_secret`) |
+| `POST /settings/notify/test` | Send one test notification to the saved target now |
 | `POST /settings/tags/{id}`, `POST /settings/tags/{id}/delete` | Rename an own tag (`name`; a name that differs from another tag's only by case merges the two: the entries of both keep one tag, the existing one) or delete it from every entry. Tag names are one line of 1 to 40 characters, unique regardless of case, and keep the spelling first typed |
 | `/settings/plugins/{id}` | A plugin's settings: title language, home view and status, table columns and, for Games, the inactivity cutoff (see [Plugin settings](#plugin-settings)) |
 | `/appearance.css?v=...` | The generated stylesheet of the appearance settings (linked by every page) |
