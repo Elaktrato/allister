@@ -116,6 +116,42 @@ rewatches); a plugin with no activity in the year gets no row.
   dependency).
 - **C. SVG download only.** Many apps reject SVG.
 
+## Builder-check answers (Claude's calls)
+
+- **Backlog without history reconstruction.** "Finished from the backlog"
+  counts entries finished in the year whose entry was added before
+  1 January of that year and whose run that finished was not started
+  before 1 January (no `entry_events` replay: history before migration
+  00017, imports and restores have none). Days are calendar days in the
+  configured time zone, as everywhere.
+- **Missing data per kind.** Genres come from the kind's genre terms (the
+  stats page's Genres dimension); a kind without genres has no genre card.
+  "Time" uses the kind's stats time measure; a kind without one has no
+  time on its cards, the review counts finished entries instead, and the
+  goal form does not offer "hours" for it (refused if posted).
+- **Ratings.** Ratings are compared within a plugin only (each kind's own
+  scale as stored). Unrated entries are left out of top entries and the
+  distribution; an explicit 0 is a real rating and counts. The everything
+  share card shows each plugin's favourite only on the plugin cards, not
+  a cross-plugin favourite.
+- **Goals.** Several goals with the same year, scope and metric are
+  allowed. Target is a whole number ≥ 1; reached means progress ≥ target.
+  For the "everything" scope the metrics are finished entries, hours
+  (summed over kinds that measure time) and backlog; units only for a
+  single plugin. A goal of a disabled or removed plugin is kept but hidden
+  from every view (it shows again when the plugin is back); no foreign key.
+- **Which rows and years.** Only enabled plugins get a row. The Statistics
+  page links the years that have finished entries; `/review/{year}` for a
+  past or current year without data shows "Nothing finished in {year}"
+  (200); a future year is 404. The home page uses the current year in the
+  configured time zone.
+- **Restore.** Goals restore by merge, skipping one whose year, scope,
+  metric, target and label already exist; goals of plugins that are not
+  installed are restored (hidden until the plugin exists).
+- **Fonts in the PNG.** The downloadable SVG embeds the bundled Inter font
+  (regular and bold) as data URIs so the PNG matches the page; the SVG
+  shown on the page uses the page's fonts.
+
 ## Left to the builder
 
 - Exact card layout, wording, colour token choices within the theme.
