@@ -58,15 +58,17 @@ func TestYearReviewMatchesStats(t *testing.T) {
 			got[k.PluginID+"/"+k.Kind] = k
 		}
 		for i, kr := range rep.Kinds {
+			// the inclusion rule: a finished entry, time or a finished repeat
 			k, ok := got[kr.PluginID+"/"+kr.Kind]
-			if kr.Entries == 0 && kr.TimeSeconds == 0 {
-				if ok {
-					t.Fatalf("%d: kind %s without activity has a review", year, kr.Kind)
+			active := kr.Completed > 0 || kr.TimeSeconds > 0
+			if !ok {
+				if active {
+					t.Fatalf("%d: kind %s with a finished entry or time has no review", year, kr.Kind)
 				}
 				continue
 			}
-			if !ok {
-				t.Fatalf("%d: kind %s with activity has no review", year, kr.Kind)
+			if !active && k.Rewatches == 0 {
+				t.Fatalf("%d: kind %s without activity has a review", year, kr.Kind)
 			}
 			if !reflect.DeepEqual(k.Totals, kr.Totals) {
 				t.Fatalf("%d: %s totals\n got %+v\nwant %+v", year, kr.Kind, k.Totals, kr.Totals)
@@ -342,5 +344,79 @@ func TestYearReviewAll(t *testing.T) {
 	empty := stats.YearReview([]stats.Input{idle}, nil, 2025, time.UTC)
 	if len(empty.Kinds) != 0 || empty.All.MostFinishedPlugin != "" || empty.All.TopGenre != "" || len(empty.All.TimeByPlugin) != 0 {
 		t.Fatalf("empty review = %+v", empty)
+	}
+}
+
+func TestYearReviewGenresCountFinishedOnly(t *testing.T) {
+	book := func(id int64, status library.Status, year int, genres ...string) library.Row {
+		return withGenres(mkRow(id, status, day(year, 4, 4)), genres...)
+	}
+	cur := []stats.Input{{PluginID: "p", Kind: bookKind(), Rows: []library.Row{
+		book(1, library.Completed, 2025, "Fantasy"), book(2, library.Completed, 2025, "Fantasy"),
+		book(3, library.Completed, 2025, "Drama"),
+		// dropped with a finish day: no finished entry, so no genre count
+		book(4, library.Dropped, 2025, "Drama"), book(5, library.Dropped, 2025, "Drama"),
+	}}}
+	// the previous year: only a dropped Drama would put Drama first
+	prev := []stats.Input{{PluginID: "p", Kind: bookKind(), Rows: []library.Row{
+		book(11, library.Completed, 2024, "Fantasy"),
+		book(12, library.Dropped, 2024, "Drama"), book(13, library.Dropped, 2024, "Drama"),
+	}}}
+	k := firstKind(t, stats.YearReview(cur, prev, 2025, time.UTC))
+	if len(k.TopGenres) != 2 || k.TopGenres[0].Name != "Fantasy" || k.TopGenres[0].Count != 2 || k.TopGenres[1].Name != "Drama" || k.TopGenres[1].Count != 1 {
+		t.Fatalf("top genres = %+v, want Fantasy 2, Drama 1 (finished only)", k.TopGenres)
+	}
+	approx(t, "share", k.TopGenres[0].Share, 2.0/3.0)
+	if k.TopGenres[0].PrevRank != 1 || k.TopGenres[1].PrevRank != 0 || k.Climber != nil {
+		t.Fatalf("prev ranks %d/%d, climber %+v: the dropped previous entries rank nothing", k.TopGenres[0].PrevRank, k.TopGenres[1].PrevRank, k.Climber)
+	}
+
+	// a kind with time: the time of every run counts, the count is finished only
+	dropped := withProgress(withKeys(withGenres(movieRuntime(mkRow(2, library.Dropped, day(2025, 6, 1)), 100), "Action"), "position"),
+		map[string]float64{"position": 1800})
+	k = firstKind(t, stats.YearReview(movieInput(genreRow(1, 60, "Action"), dropped), nil, 2025, time.UTC))
+	if g := k.TopGenres[0]; g.Count != 1 {
+		t.Fatalf("Action count = %d, want 1 finished", g.Count)
+	}
+	approx(t, "Action seconds", k.TopGenres[0].Seconds, 3600+1800)
+}
+
+func TestYearReviewTopGenreCountsFinishedOnly(t *testing.T) {
+	row := func(id int64, status library.Status, g string) library.Row {
+		return withGenres(mkRow(id, status, day(2025, 2, 2)), g)
+	}
+	in := []stats.Input{{PluginID: "p", Kind: bookKind(), Rows: []library.Row{
+		row(1, library.Completed, "Drama"), row(2, library.Dropped, "Action"), row(3, library.Dropped, "Action"),
+	}}}
+	if got := stats.YearReview(in, nil, 2025, time.UTC).All.TopGenre; got != "Drama" {
+		t.Fatalf("top genre = %q, want Drama (the only finished one)", got)
+	}
+}
+
+func TestYearReviewInclusion(t *testing.T) {
+	// a dated dropped entry without time: nothing finished, no time
+	dropped := []stats.Input{{PluginID: "p", Kind: bookKind(), Rows: []library.Row{mkRow(1, library.Dropped, day(2025, 2, 2))}}}
+	if rv := stats.YearReview(dropped, nil, 2025, time.UTC); len(rv.Kinds) != 0 {
+		t.Fatalf("kinds = %+v, want none", rv.Kinds)
+	}
+	// a finished repeat run of a kind without time
+	r := withRunNumber(mkRow(2, library.Completed, day(2026, 2, 2)), 3)
+	r = withRuns(r, library.Run{Number: 2, Status: library.Completed, FinishedOn: day(2025, 5, 5)},
+		library.Run{Number: 1, Status: library.Completed, FinishedOn: day(2024, 5, 5)})
+	repeat := []stats.Input{{PluginID: "p", Kind: bookKind(), Rows: []library.Row{r}}}
+	if k := firstKind(t, stats.YearReview(repeat, nil, 2025, time.UTC)); k.Rewatches != 1 || k.Finished != 0 {
+		t.Fatalf("rewatches/finished = %d/%d, want 1/0", k.Rewatches, k.Finished)
+	}
+}
+
+func TestYearReviewMostRepeatedRatingFromItsEntry(t *testing.T) {
+	// the repeat is a past run; the display run (rated) finished a year later
+	r := withRunNumber(withRating(movieRuntime(mkRow(5, library.Completed, day(2026, 2, 2)), 10), 8), 3)
+	r = withRuns(r, library.Run{Number: 2, Status: library.Completed, FinishedOn: day(2025, 5, 5), Rating: rating(3)},
+		library.Run{Number: 1, Status: library.Completed, FinishedOn: day(2024, 5, 5)})
+	other := withRating(movieRuntime(mkRow(6, library.Completed, day(2025, 1, 1)), 10), 2)
+	k := firstKind(t, stats.YearReview(movieInput(other, r), nil, 2025, time.UTC))
+	if k.MostRepeated == nil || k.MostRepeated.Rating == nil || *k.MostRepeated.Rating != 8 {
+		t.Fatalf("most repeated = %+v, want the entry's rating 8", k.MostRepeated)
 	}
 }

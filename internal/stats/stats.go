@@ -114,6 +114,9 @@ type rowFacts struct {
 	// runOnly marks a past run: it adds its time and units, but is no entry
 	// (no entry, status or rating count).
 	runOnly bool
+	// displayRating is the rating of the entry's display run, also on a past
+	// run's facts (whose own row carries no rating).
+	displayRating *int
 }
 
 // Build aggregates inputs into a report. Rows are narrowed to the period by
@@ -169,6 +172,7 @@ func collectFacts(inputs []Input, opts Options) (facts [][]rowFacts, all []rowFa
 		for _, row := range in.Rows {
 			if statusMatches(row.Entry.Status, opts) && inPeriod(row.Entry.FinishedOn, opts) {
 				f := factsFor(in.Kind, row)
+				f.displayRating = row.Entry.Rating
 				facts[i] = append(facts[i], f)
 				all = append(all, f)
 			}
@@ -178,6 +182,7 @@ func collectFacts(inputs []Input, opts Options) (facts [][]rowFacts, all []rowFa
 				}
 				f := factsFor(in.Kind, runRow(row, run))
 				f.runOnly = true
+				f.displayRating = row.Entry.Rating
 				facts[i] = append(facts[i], f)
 				all = append(all, f)
 			}

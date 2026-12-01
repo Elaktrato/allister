@@ -2,6 +2,7 @@ package stats
 
 import (
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/allister/allister/internal/library"
@@ -19,10 +20,12 @@ const (
 	MonthsEntries = "entries"
 )
 
-// RankedTerm is one genre of a kind's year. Genres rank by time when the kind
-// measures time and by entries otherwise (ties: the other measure, then the
-// name); Share is the ranking measure over the kind's total of that measure
-// (an entry carries several genres, so shares do not add up to one). Rank is
+// RankedTerm is one genre of a kind's year. Genres rank by the time of every
+// run when the kind measures time and by finished entries (completed display
+// runs) otherwise (ties: the other measure, then the name); Count is always
+// the finished entries. Share is the ranking measure over the kind's time or
+// finished entries (an entry carries several genres, so shares do not add up
+// to one). Rank is
 // 1-based; PrevRank is the rank in the previous year, 0 when the genre had
 // none there.
 type RankedTerm struct {
@@ -51,6 +54,8 @@ type TopEntry struct {
 // Finished counts the completed display runs of the year. Rewatches counts
 // the repeat runs (run number above 1) completed in the year; MostRepeated is
 // the entry with the most of them (MostRepeatedTimes), nil without repeats.
+// A kind has a KindYear only with a finished entry, time or a finished repeat
+// run in the year.
 type KindYear struct {
 	PluginID, Kind    string
 	Totals            Totals
@@ -75,8 +80,8 @@ type PluginTime struct {
 
 // AllYear compares the plugins: the time per plugin (most first, plugins
 // without time left out), the plugin with the most finished entries and the
-// genre with the most entries over every kind (merged case-insensitively, as
-// on the statistics page). Empty strings mean none.
+// genre with the most finished entries over every kind (merged
+// case-insensitively). Empty strings mean none.
 type AllYear struct {
 	TimeByPlugin       []PluginTime
 	MostFinishedPlugin string
@@ -94,7 +99,8 @@ type Review struct {
 // the statistics page (no status filter): the numbers equal Build's for the
 // period 1 January to 31 December. prev holds the inputs of the previous year
 // and only feeds the genres' previous ranks (nil when unknown). A kind gets a
-// review only when one of its runs finished in the year. Finished dates are
+// review only when it has a finished entry, time or a finished repeat run in
+// the year (a dated dropped entry alone is no activity). Finished dates are
 // calendar days and keep their written day; loc is the configured zone the
 // caller resolved the year in and does not shift them.
 func YearReview(inputs []Input, prev []Input, year int, loc *time.Location) Review {
@@ -106,19 +112,23 @@ func YearReview(inputs []Input, prev []Input, year int, loc *time.Location) Revi
 
 	var rv Review
 	for i, in := range inputs {
-		if len(facts[i]) == 0 {
+		kr := rep.Kinds[i]
+		rewatches, mostRepeated, mostTimes := repeats(facts[i])
+		if kr.Completed == 0 && kr.TimeSeconds == 0 && rewatches == 0 {
 			continue
 		}
-		kr := rep.Kinds[i]
 		hasTime := in.Kind.Stats != nil && in.Kind.Stats.Time != nil
 		ky := KindYear{
-			PluginID:  in.PluginID,
-			Kind:      in.Kind.Key,
-			Totals:    kr.Totals,
-			Ratings:   append([]int(nil), kr.RatingDistribution[:]...),
-			RatingAvg: kr.RatingAverage,
-			Rated:     kr.Rated,
-			Finished:  kr.Completed,
+			PluginID:          in.PluginID,
+			Kind:              in.Kind.Key,
+			Totals:            kr.Totals,
+			Ratings:           append([]int(nil), kr.RatingDistribution[:]...),
+			RatingAvg:         kr.RatingAverage,
+			Rated:             kr.Rated,
+			Finished:          kr.Completed,
+			Rewatches:         rewatches,
+			MostRepeated:      mostRepeated,
+			MostRepeatedTimes: mostTimes,
 		}
 		if in.Kind.Genres.Enabled {
 			ranked := rankGenres(facts[i], hasTime, kr.Totals)
@@ -135,10 +145,9 @@ func YearReview(inputs []Input, prev []Input, year int, loc *time.Location) Revi
 		}
 		ky.Months, ky.MonthsUnit = months(facts[i], hasTime)
 		ky.TopEntries = topEntries(facts[i])
-		ky.Rewatches, ky.MostRepeated, ky.MostRepeatedTimes = repeats(facts[i], in.Rows)
 		rv.Kinds = append(rv.Kinds, ky)
 	}
-	rv.All = allYear(rv.Kinds, inputs, rep.Genres)
+	rv.All = allYear(rv.Kinds, inputs, facts)
 	return rv
 }
 
@@ -173,47 +182,94 @@ func previousRanks(prev []Input, year int) map[string]map[string]int {
 	return out
 }
 
-// rankGenres ranks every genre of one kind's facts with a positive ranking
-// measure, using the statistics page's genre dimension.
-func rankGenres(facts []rowFacts, byTime bool, totals Totals) []RankedTerm {
-	acc := newAccumulator(false, true)
+// genreTally is one genre of a year: its finished entries (completed
+// display runs) and the time of every run that carries it.
+type genreTally struct {
+	name     string
+	finished int
+	seconds  float64
+}
+
+// tallyGenres counts the genres of facts, each once per row. With fold set,
+// names merge case-insensitively and the first spelling wins. The result keeps
+// the order of first appearance.
+func tallyGenres(facts []rowFacts, fold bool, into []genreTally, index map[string]int) ([]genreTally, map[string]int) {
+	if index == nil {
+		index = map[string]int{}
+	}
 	for _, f := range facts {
-		acc.add(f, f.row.Item.Genres)
+		finished := !f.runOnly && f.row.Entry.Status == library.Completed
+		seen := map[string]bool{}
+		for _, name := range f.row.Item.Genres {
+			if strings.TrimSpace(name) == "" {
+				continue
+			}
+			key := name
+			if fold {
+				key = strings.ToLower(name)
+			}
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			i, ok := index[key]
+			if !ok {
+				i = len(into)
+				index[key] = i
+				into = append(into, genreTally{name: name})
+			}
+			if finished {
+				into[i].finished++
+			}
+			if f.hasTime {
+				into[i].seconds += f.seconds
+			}
+		}
 	}
-	measure := func(d Dimension) (float64, float64) {
+	return into, index
+}
+
+// rankGenres ranks every genre of one kind's facts with a positive ranking
+// measure: the time of every run when the kind measures time, else the
+// finished entries; ties go to the other measure, then to the name. Share is
+// the measure over the kind's time or finished entries; Count is always the
+// finished entries.
+func rankGenres(facts []rowFacts, byTime bool, totals Totals) []RankedTerm {
+	tally, _ := tallyGenres(facts, false, nil, nil)
+	measure := func(g genreTally) (float64, float64) {
 		if byTime {
-			return d.TimeSeconds, float64(d.Entries)
+			return g.seconds, float64(g.finished)
 		}
-		return float64(d.Entries), d.TimeSeconds
+		return float64(g.finished), g.seconds
 	}
-	var dims []Dimension
-	for _, d := range acc.values() {
-		if m, _ := measure(d); m > 0 {
-			dims = append(dims, d)
+	var ranked []genreTally
+	for _, g := range tally {
+		if m, _ := measure(g); m > 0 {
+			ranked = append(ranked, g)
 		}
 	}
-	sort.SliceStable(dims, func(i, j int) bool {
-		mi, si := measure(dims[i])
-		mj, sj := measure(dims[j])
+	if len(ranked) == 0 {
+		return nil
+	}
+	sort.SliceStable(ranked, func(i, j int) bool {
+		mi, si := measure(ranked[i])
+		mj, sj := measure(ranked[j])
 		if mi != mj {
 			return mi > mj
 		}
 		if si != sj {
 			return si > sj
 		}
-		return dims[i].Value < dims[j].Value
+		return ranked[i].name < ranked[j].name
 	})
-	if len(dims) == 0 {
-		return nil
-	}
-	total := float64(totals.Entries)
+	total := float64(totals.Completed)
 	if byTime {
 		total = totals.TimeSeconds
 	}
-	out := make([]RankedTerm, len(dims))
-	for i, d := range dims {
-		m, _ := measure(d)
-		out[i] = RankedTerm{Name: d.Value, Count: d.Entries, Seconds: d.TimeSeconds, Rank: i + 1}
+	out := make([]RankedTerm, len(ranked))
+	for i, g := range ranked {
+		m, _ := measure(g)
+		out[i] = RankedTerm{Name: g.name, Count: g.finished, Seconds: g.seconds, Rank: i + 1}
 		if total > 0 {
 			out[i].Share = m / total
 		}
@@ -290,13 +346,14 @@ func topEntries(facts []rowFacts) []TopEntry {
 
 // repeats counts the repeat runs (run number above 1) completed in the year,
 // display or past, and finds the entry with the most of them: ties go to the
-// latest such finish, then to the lower item id. The entry's rating is the
-// display run's.
-func repeats(facts []rowFacts, rows []library.Row) (int, *TopEntry, int) {
+// latest such finish, then to the lower item id. The entry's rating is its
+// own display run's.
+func repeats(facts []rowFacts) (int, *TopEntry, int) {
 	type acc struct {
 		count  int
 		latest time.Time
 		row    library.Row
+		rating *int
 	}
 	byItem := map[int64]*acc{}
 	total := 0
@@ -308,7 +365,7 @@ func repeats(facts []rowFacts, rows []library.Row) (int, *TopEntry, int) {
 		total++
 		a, ok := byItem[f.row.Item.ID]
 		if !ok {
-			a = &acc{row: f.row}
+			a = &acc{row: f.row, rating: f.displayRating}
 			byItem[f.row.Item.ID] = a
 		}
 		a.count++
@@ -332,18 +389,17 @@ func repeats(facts []rowFacts, rows []library.Row) (int, *TopEntry, int) {
 		}
 	}
 	te := &TopEntry{ItemID: best.row.Item.ID, Title: best.row.Title, FinishedOn: best.latest, Cover: best.row.Item.CoverPath}
-	for _, row := range rows {
-		if row.Item.ID == te.ItemID && row.Entry.Rating != nil {
-			r := *row.Entry.Rating
-			te.Rating = &r
-			break
-		}
+	if best.rating != nil {
+		r := *best.rating
+		te.Rating = &r
 	}
 	return total, te, best.count
 }
 
 // allYear compares the reviewed kinds per plugin, in input order on ties.
-func allYear(kinds []KindYear, inputs []Input, genres []Dimension) AllYear {
+// The top genre has the most finished entries over every kind with genres,
+// merged case-insensitively (the first spelling wins; ties by name).
+func allYear(kinds []KindYear, inputs []Input, facts [][]rowFacts) AllYear {
 	timed := map[string]bool{}
 	for _, in := range inputs {
 		if in.Kind.Stats != nil && in.Kind.Stats.Time != nil {
@@ -374,8 +430,19 @@ func allYear(kinds []KindYear, inputs []Input, genres []Dimension) AllYear {
 	sort.SliceStable(all.TimeByPlugin, func(i, j int) bool {
 		return all.TimeByPlugin[i].Seconds > all.TimeByPlugin[j].Seconds
 	})
-	if len(genres) > 0 && genres[0].Entries > 0 {
-		all.TopGenre = genres[0].Value
+	var tally []genreTally
+	var index map[string]int
+	for i, in := range inputs {
+		if in.Kind.Genres.Enabled {
+			tally, index = tallyGenres(facts[i], true, tally, index)
+		}
 	}
+	best := genreTally{}
+	for _, g := range tally {
+		if g.finished > best.finished || (g.finished == best.finished && g.finished > 0 && strings.ToLower(g.name) < strings.ToLower(best.name)) {
+			best = g
+		}
+	}
+	all.TopGenre = best.name
 	return all
 }
