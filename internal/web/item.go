@@ -67,6 +67,8 @@ func (s *server) coreRoutes(pluginID string) routeSet {
 		reg.Handle("GET /pick", func(w http.ResponseWriter, r *http.Request) { s.getPick(w, r, pluginID) })
 		reg.Handle("GET /duplicates", func(w http.ResponseWriter, r *http.Request) { s.getDuplicates(w, r, pluginID) })
 		reg.Handle("POST /duplicates/dismiss", func(w http.ResponseWriter, r *http.Request) { s.postDuplicateDismiss(w, r, pluginID) })
+		reg.Handle("GET /attention", func(w http.ResponseWriter, r *http.Request) { s.getAttention(w, r, pluginID) })
+		reg.Handle("POST /attention/{item}", func(w http.ResponseWriter, r *http.Request) { s.postAttention(w, r, pluginID) })
 		reg.Handle("GET /merge", func(w http.ResponseWriter, r *http.Request) { s.getMerge(w, r, pluginID) })
 		reg.Handle("POST /merge", func(w http.ResponseWriter, r *http.Request) { s.postMerge(w, r, pluginID) })
 		reg.Handle("GET /merge/pick", func(w http.ResponseWriter, r *http.Request) { s.getMergePick(w, r, pluginID) })

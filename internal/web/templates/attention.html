@@ -1,0 +1,74 @@
+{{define "title"}}{{.Heading}} - Allister{{end}}
+{{define "content"}}
+<div class="mb-5 flex flex-wrap items-center gap-x-4 gap-y-3">
+  <h1 class="text-3xl font-semibold">{{.Heading}}</h1>
+  <a href="{{.ListURL}}" class="ml-auto text-indigo-300 hover:underline">Back to the list</a>
+</div>
+<p class="mb-4 max-w-3xl text-sm text-slate-400">Entries with missing or inconsistent data. Fix a row in place and it disappears from here. <span id="attn-total">{{.Counts.Total}}</span> to look at.</p>
+{{if .Groups}}
+{{range .Groups}}
+<section aria-labelledby="attn-heading-{{.Type}}" class="mb-8">
+  <h2 id="attn-heading-{{.Type}}" class="mb-3 text-xl font-semibold">{{.Title}} (<span id="attn-count-{{.Type}}">{{.Count}}</span>)</h2>
+  <ul class="space-y-3">
+    {{range .Rows}}{{template "attention_row" .}}{{end}}
+  </ul>
+</section>
+{{end}}
+{{else}}
+<p class="text-slate-300">Nothing needs attention.</p>
+{{end}}
+{{end}}
+
+{{/* one problem of one entry; htmx replaces the row with its answer */}}
+{{define "attention_row"}}
+<li id="{{.DomID}}" class="rounded border border-slate-800 bg-slate-900 p-3">
+  <div class="flex min-w-0 gap-3">
+    {{if .Cover}}<img src="{{.Cover}}" alt="" loading="lazy" class="h-20 w-14 shrink-0 rounded object-cover">
+    {{else}}<div class="h-20 w-14 shrink-0 rounded bg-slate-800" aria-hidden="true"></div>{{end}}
+    <div class="min-w-0 flex-1">
+      <a href="{{.Href}}" class="break-words font-medium text-indigo-300 hover:underline">{{.Title}}</a>
+      {{with .Detail}}<p class="text-sm text-slate-300">{{.}}</p>{{end}}
+      {{with .Note}}<p role="status" class="mt-1 text-sm text-amber-300">{{.Text}}{{if .LinkURL}} <a href="{{.LinkURL}}" class="underline">{{.LinkText}}</a>{{end}}</p>{{end}}
+      <div class="mt-2 flex flex-wrap items-end gap-x-4 gap-y-2">
+        {{if eq .Type "rating"}}
+        <form method="post" action="{{.Action}}" hx-post="{{.Action}}" hx-target="closest li" hx-swap="outerHTML" class="flex flex-wrap items-center gap-2">
+          <input type="hidden" name="type" value="{{.Type}}">
+          <label for="rate-{{.DomID}}" class="sr-only">Rating</label>
+          <select id="rate-{{.DomID}}" name="rating" required class="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm">
+            <option value="" selected>Rating</option>
+            {{range .RateOptions}}<option value="{{.Value}}">{{.Label}}</option>{{end}}
+          </select>
+          <button type="submit" name="action" value="rate" class="rounded bg-indigo-600 px-3 py-1.5 text-sm font-medium hover:bg-indigo-500">Save</button>
+        </form>
+        {{else if eq .Type "progress"}}
+        <form method="post" action="{{.Action}}" hx-post="{{.Action}}" hx-target="closest li" hx-swap="outerHTML" class="flex flex-wrap items-center gap-2">
+          <input type="hidden" name="type" value="{{.Type}}">
+          {{if .ToTotal}}<button type="submit" name="action" value="progress_to_total" class="rounded bg-indigo-600 px-3 py-1.5 text-sm font-medium hover:bg-indigo-500">{{.ToTotal}}</button>{{end}}
+          {{if .TotalToProg}}<button type="submit" name="action" value="total_to_progress" class="rounded bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">{{.TotalToProg}}</button>{{end}}
+          {{if .NotDone}}<button type="submit" name="action" value="not_completed" class="rounded bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">{{.NotDone}}</button>{{end}}
+        </form>
+        {{end}}
+        {{if .HasInputs}}
+        <form method="post" action="{{.Action}}" hx-post="{{.Action}}" hx-target="closest li" hx-swap="outerHTML" class="flex flex-wrap items-end gap-3">
+          <input type="hidden" name="type" value="{{.Type}}">
+          {{template "item_inputs" .Form}}
+          <button type="submit" name="action" value="fields" class="rounded bg-indigo-600 px-3 py-1.5 text-sm font-medium hover:bg-indigo-500">Save</button>
+        </form>
+        {{end}}
+        {{if .CanFill}}
+        <form method="post" action="{{.Action}}" hx-post="{{.Action}}" hx-target="closest li" hx-swap="outerHTML" hx-disabled-elt="find button" class="inline">
+          <input type="hidden" name="type" value="{{.Type}}">
+          <button type="submit" name="action" value="fill" class="rounded bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">Fill from source</button>
+        </form>
+        {{end}}
+        {{with .UploadURL}}<a href="{{.}}" class="rounded bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">Upload a cover</a>{{end}}
+      </div>
+    </div>
+  </div>
+</li>
+{{end}}
+
+{{/* the answer to a fix: the row (none when resolved) and the counts, swapped out of band (counts only) */}}
+{{define "attention_answer"}}{{with .Row}}{{template "attention_row" .}}{{end}}{{template "attention_counts" .Counts}}{{end}}
+
+{{define "attention_counts"}}<span id="attn-total" hx-swap-oob="true">{{.Total}}</span>{{range $t := .Types}}<span id="attn-count-{{$t}}" hx-swap-oob="true">{{$.Count $t}}</span>{{end}}{{end}}

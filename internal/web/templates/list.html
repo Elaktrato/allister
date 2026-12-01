@@ -17,7 +17,10 @@
 </nav>
 {{end}}
 {{template "list_tabs" .}}
-{{if .Duplicates}}<p class="mb-3 text-sm"><a href="{{.DuplicatesURL}}" class="text-indigo-300 hover:underline">Possible duplicates ({{.Duplicates}})</a></p>{{end}}
+{{if or .Duplicates .Attention}}<p class="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+  {{if .Duplicates}}<a href="{{.DuplicatesURL}}" class="text-indigo-300 hover:underline">Possible duplicates ({{.Duplicates}})</a>{{end}}
+  {{if .Attention}}<a href="{{.AttentionURL}}" class="text-indigo-300 hover:underline">Needs attention ({{.Attention}})</a>{{end}}
+</p>{{end}}
 {{if .SeriesTab}}{{template "series_search" .Search}}{{else if .AnyEntries}}{{template "filter_bar" .Filters}}{{end}}
 <div id="pick-result" aria-live="polite">{{with .Pick}}{{template "pick_result" .}}{{end}}</div>
 {{/* hx-history="false": htmx never snapshots this page (a snapshot keeps attributes, not typed values), so Back refetches it in full */}}

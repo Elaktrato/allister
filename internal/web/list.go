@@ -144,6 +144,9 @@ type listView struct {
 	// the link shows when it is above 0).
 	Duplicates    int
 	DuplicatesURL string
+	// Attention is the number of needs-attention problems (full pages only).
+	Attention    int
+	AttentionURL string
 	// Pick is the randomiser's result panel (nil: an empty panel).
 	Pick *pickView
 }
@@ -707,6 +710,12 @@ func (s *server) showListWith(w http.ResponseWriter, r *http.Request, m plugin.M
 		log.Printf("duplicates of %s: %v", logSafe(m.ID), logSafe(err))
 	} else if n > 0 {
 		v.Duplicates, v.DuplicatesURL = n, duplicatesURL(m.ID)
+	}
+	// likewise the needs-attention count: one pass over the plugin's rows
+	if n, err := s.attentionCount(r, m.ID); err != nil {
+		log.Printf("attention of %s: %v", logSafe(m.ID), logSafe(err))
+	} else if n > 0 {
+		v.Attention, v.AttentionURL = n, attentionURL(m.ID)
 	}
 	s.renderStatus(w, r, code, "list", v)
 }
