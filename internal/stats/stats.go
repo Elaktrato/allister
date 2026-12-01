@@ -126,26 +126,7 @@ type rowFacts struct {
 // finished date and by the status filter on its own status.
 func Build(inputs []Input, opts Options) Report {
 	rep := Report{All: newTotals()}
-	facts := make([][]rowFacts, len(inputs))
-	var all []rowFacts
-	for i, in := range inputs {
-		for _, row := range in.Rows {
-			if statusMatches(row.Entry.Status, opts) && inPeriod(row.Entry.FinishedOn, opts) {
-				f := factsFor(in.Kind, row)
-				facts[i] = append(facts[i], f)
-				all = append(all, f)
-			}
-			for _, run := range row.PastRuns {
-				if !statusMatches(run.Status, opts) || !inPeriod(run.FinishedOn, opts) {
-					continue
-				}
-				f := factsFor(in.Kind, runRow(row, run))
-				f.runOnly = true
-				facts[i] = append(facts[i], f)
-				all = append(all, f)
-			}
-		}
-	}
+	facts, all := collectFacts(inputs, opts)
 
 	for i, in := range inputs {
 		kr := KindReport{
@@ -180,16 +161,42 @@ func Build(inputs []Input, opts Options) Report {
 	return rep
 }
 
+// collectFacts selects the rows and past runs of every input that pass the
+// period and the status filter: per input, and all of them in input order.
+func collectFacts(inputs []Input, opts Options) (facts [][]rowFacts, all []rowFacts) {
+	facts = make([][]rowFacts, len(inputs))
+	for i, in := range inputs {
+		for _, row := range in.Rows {
+			if statusMatches(row.Entry.Status, opts) && inPeriod(row.Entry.FinishedOn, opts) {
+				f := factsFor(in.Kind, row)
+				facts[i] = append(facts[i], f)
+				all = append(all, f)
+			}
+			for _, run := range row.PastRuns {
+				if !statusMatches(run.Status, opts) || !inPeriod(run.FinishedOn, opts) {
+					continue
+				}
+				f := factsFor(in.Kind, runRow(row, run))
+				f.runOnly = true
+				facts[i] = append(facts[i], f)
+				all = append(all, f)
+			}
+		}
+	}
+	return facts, all
+}
+
 // statusMatches reports whether a run's status passes the status filter.
 func statusMatches(s library.Status, opts Options) bool {
 	return opts.Status == nil || *opts.Status == s
 }
 
 // runRow is the row of one past run: the item with the run's own status,
-// finish date and progress, so the entry rules apply to it unchanged.
+// finish date, number and progress, so the entry rules apply to it unchanged.
 func runRow(row library.Row, run library.Run) library.Row {
 	row.Entry.Status = run.Status
 	row.Entry.Rating = nil
+	row.Entry.RunID, row.Entry.RunNumber = run.ID, run.Number
 	row.Entry.StartedOn, row.Entry.FinishedOn = run.StartedOn, run.FinishedOn
 	row.Entry.Progress = run.Progress
 	row.PastRuns = nil
