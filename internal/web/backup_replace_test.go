@@ -107,7 +107,7 @@ func TestRestoreReplaceNeedsConfirm(t *testing.T) {
 	}
 	body := rec.Body.String()
 	mustContain(t, body, "Replace your library?", `action="/settings/backup/restore/replace"`, "safety backup",
-		"before-replace.zip", "Replaced", "Kept", "source credentials", "plugin settings", "appearance", "time zone")
+		"before-replace.zip", "Replaced", "Kept", "source credentials", "plugin settings", "appearance", "time zone", "yearly goals")
 	mustNotContain(t, body, "Restore summary")
 	token := confirmToken(t, body)
 	if safety.calls != 0 || strings.Join(e.sourceIDs(t), ",") != "2,3" {

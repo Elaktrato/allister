@@ -293,3 +293,25 @@ func TestHoursGoalMatchesStatsTime(t *testing.T) {
 		t.Fatalf("hours goal %q, time card %q", got, want)
 	}
 }
+
+// TestGoalBacklogUsesItemCreation: an entry whose added time is later than its
+// item's creation (entries older than the runs migration) counts from the
+// item's creation, so a book created in 2025 and finished in 2026 is backlog.
+func TestGoalBacklogUsesItemCreation(t *testing.T) {
+	e := goalsEnv(t)
+	done := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	id := e.addFixture(t, "book", "book", statsBookItem("1", "One", 200), library.Entry{Status: library.Completed, FinishedOn: &done})
+	if _, err := e.d.Exec(`UPDATE entries SET added_at = '2026-03-01T10:00:00Z' WHERE item_id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.d.Exec(`UPDATE items SET created_at = '2025-05-01T08:00:00Z' WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	g, err := e.lib.SaveGoal(context.Background(), library.Goal{Year: 2026, PluginID: "book", Metric: library.GoalBacklog, Target: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := goalProgress(t, goalHTML(t, e.get("/goals?year=2026").Body.String(), g.ID)); p != "1 of 3" {
+		t.Fatalf("backlog progress %q", p)
+	}
+}

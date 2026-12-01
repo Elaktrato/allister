@@ -168,8 +168,10 @@ type Row struct {
 	// PastRuns are the entry's runs other than the display run, newest
 	// first. Only StatsRows fills them; every other loader leaves it nil.
 	PastRuns []Run
-	// AddedAt is when the entry was added to the library (UTC). Only
-	// StatsRows fills it; every other loader leaves it zero.
+	// AddedAt is when the entry was added to the library (UTC): the earlier
+	// of the entry's added time and the item's creation, because entries
+	// older than the runs migration carry their last change as added time.
+	// Only StatsRows fills it; every other loader leaves it zero.
 	AddedAt time.Time
 }
 
@@ -873,7 +875,7 @@ func (l *Library) StatsRows(ctx context.Context, q Query, lang string) ([]Row, e
 	return rows, nil
 }
 
-// loadAddedAt fills the rows' AddedAt from their entries, in chunks.
+// loadAddedAt fills the rows' AddedAt from their entries and items, in chunks.
 func (l *Library) loadAddedAt(ctx context.Context, rows []Row) error {
 	for start := 0; start < len(rows); start += pastRunChunk {
 		chunk := rows[start:min(start+pastRunChunk, len(rows))]
@@ -884,14 +886,15 @@ func (l *Library) loadAddedAt(ctx context.Context, rows []Row) error {
 			byItem[chunk[i].Item.ID] = &chunk[i]
 		}
 		//nolint:gosec // G202: constant SQL and placeholders; values are bound
-		q, err := l.db.QueryContext(ctx, `SELECT item_id, added_at FROM `+tableEntries+` WHERE item_id IN (`+placeholders(len(ids))+`)`, ids...)
+		q, err := l.db.QueryContext(ctx, `SELECT e.item_id, e.added_at, i.created_at FROM `+tableEntries+` e
+			JOIN items i ON i.id = e.item_id WHERE e.item_id IN (`+placeholders(len(ids))+`)`, ids...)
 		if err != nil {
 			return fmt.Errorf("load added: %w", err)
 		}
 		for q.Next() {
 			var id int64
-			var added string
-			if err := q.Scan(&id, &added); err != nil {
+			var added, created string
+			if err := q.Scan(&id, &added, &created); err != nil {
 				q.Close()
 				return fmt.Errorf("load added: %w", err)
 			}
@@ -899,6 +902,14 @@ func (l *Library) loadAddedAt(ctx context.Context, rows []Row) error {
 			if err != nil {
 				q.Close()
 				return fmt.Errorf("stored entry added time %q: %w", added, err)
+			}
+			c, err := time.Parse(time.RFC3339, created)
+			if err != nil {
+				q.Close()
+				return fmt.Errorf("stored item created time %q: %w", created, err)
+			}
+			if c.Before(t) {
+				t = c
 			}
 			byItem[id].AddedAt = t
 		}

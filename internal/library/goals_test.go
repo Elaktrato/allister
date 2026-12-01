@@ -207,3 +207,28 @@ func TestStatsRowsCarryAddedAt(t *testing.T) {
 		t.Fatalf("rows %+v", rows)
 	}
 }
+
+// Entries older than migration 00019 got added_at copied from updated_at, so
+// the item's creation time is used when it is earlier.
+func TestStatsRowsAddedAtUsesEarlierItemCreation(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	id, err := e.lib.AddToList(ctx, "book", "book", bookData("1"), Entry{Status: Planned})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.Exec(`UPDATE entries SET added_at = '2026-03-01T10:00:00Z' WHERE item_id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.Exec(`UPDATE items SET created_at = '2025-05-01T08:00:00Z' WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := e.lib.StatsRows(ctx, Query{PluginID: "book", Kind: "book"}, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := time.Date(2025, 5, 1, 8, 0, 0, 0, time.UTC)
+	if len(rows) != 1 || !rows[0].AddedAt.Equal(want) {
+		t.Fatalf("added %v, want %v", rows[0].AddedAt, want)
+	}
+}
