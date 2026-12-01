@@ -98,6 +98,47 @@ ntfy and a plain webhook are alternatives. Email is out.
   the four switches (all on by default once a target is set — Claude's
   call), the test button and the last delivery result.
 
+## Builder-check answers (Claude's calls)
+
+- **Release baseline.** One watermark: the time of the last release check.
+  Turning the release type on, or saving a target for the first time, sets
+  the watermark to now (no old releases). While the type is off, checks
+  still advance the watermark without sending, so turning it back on never
+  replays the off period. Releases whose delivery failed after its retries
+  are not resent.
+- **Release identity.** Notified once per (item id, season, number) in a
+  small table (migration 00024) that keeps rows for 90 days. A re-synced
+  schedule that moves an airing forward past the watermark is notified
+  again only if its key was never notified. Deleting an item cascades its
+  rows away; a run restart does not matter (the key has no run).
+- **Missed time.** The check runs in its own goroutine (like the backup
+  runner), every 15 minutes, first tick 1 minute after start. After a
+  restart it covers the whole gap since the watermark, so releases that
+  aired while Allister was down arrive late, once.
+- **Sync give-ups.** Only jobs that exhausted their retries count (attempts
+  ≥ the queue's maximum); immediate `ErrPermanent` failures (bad payloads,
+  plugin mismatch) do not. The hour window is a delayed digest held in
+  memory: the first give-up starts a 1-hour timer, the digest then lists
+  the items by title (looked up when sent; "item <id>" if it is gone). A
+  restart drops a pending digest (the jobs page still shows the failures).
+- **Imports.** One notification when an import ends: finished (with the
+  counts) or failed (with the reason). Paused or cancelled imports and
+  per-row failures do not notify separately (the counts include them). A
+  scheduled import with no rows at all does not notify.
+- **Backups.** Every failed run or upload notifies, also when it repeats
+  daily (a broken backup should not go quiet).
+- **Target secrets.** Each target type keeps its own fields and secret;
+  switching the type keeps the other type's stored values. Changing the
+  host (scheme, host or port) of the selected type's URL needs the secret
+  again, as for backup targets.
+- **Test button.** Sends one message synchronously to the saved target,
+  ignores the type switches, shows the result inline and does not change
+  the "last delivery" note.
+- **Webhook contract (fixed).** `POST` with `Content-Type:
+  application/json`, body `{"event": "release" | "import" | "sync" |
+  "backup" | "test", "title": "…", "message": "…", "time": "RFC 3339"}`;
+  the optional secret is sent as `X-Allister-Secret: <secret>`.
+
 ## Left to the builder
 
 - Exact payload formats for Gotify (`POST /message?token=` or header) and
