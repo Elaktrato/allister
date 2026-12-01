@@ -11,7 +11,7 @@ It is a single Go binary with a SQLite database, server-rendered pages, htmx and
 ## Features
 
 - Search AniList and open an overview: titles in several languages, genres and tags (spoiler tags hidden until asked), related entries, cast, and recommendations that load after the page.
-- Your list: status, rating, progress, dates and comment; 100 per page with status tabs, +1, and search and filters in the URL. A **Statistics** page (`/stats`) totals time, units and ratings by finish date, filterable by period, status, genre, tag and field, with an activity heatmap of the last 365 days; **Update from source** on an item compares it with the source and applies only the rows you tick.
+- Your list: status, rating, progress, dates and comment; 100 per page with status tabs, +1, and search and filters in the URL. A **Statistics** page (`/stats`) totals time, units and ratings by finish date, filterable by period, status, genre, tag and field, with an activity heatmap of the last 365 days; **Update from source** on an item compares it with the source and applies only the rows you tick. A **year in review** (`/review/2026`) with share cards to download as images, and yearly **goals** (`/goals`).
 - Runs and notes: start an entry again (rewatch, reread, replay) and keep every run with its own status, rating, review, progress and a read-only timeline; notes with simple formatting and spoilers; your own tags and custom lists across plugins; bulk edit of ticked or all matching entries, and a possible-duplicates page that merges two items into one.
 - Edit details of any saved entry (titles, fields, genres, tags, cover); AniList never overwrites your edits.
 - Character and voice-actor pages, manual entries with cover upload, and "Match to AniList".
