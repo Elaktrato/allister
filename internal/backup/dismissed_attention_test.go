@@ -134,3 +134,20 @@ func TestReplaceRestoreReplacesDismissedAttention(t *testing.T) {
 		t.Fatalf("dismissals after replace = %s", got)
 	}
 }
+
+// TestRestoreDismissedAttentionResolvesAliasIdentity: a dismissal whose item
+// is named by an identity that is an alias of a library item lands on that item.
+func TestRestoreDismissedAttentionResolvesAliasIdentity(t *testing.T) {
+	b := newEnv(t)
+	b.book("1", "", &library.Entry{Status: library.Planned})
+	body := header("7") + `],"aliases":[` +
+		`{"item":` + ref("1") + `,"alias":` + ref("9") + `}],"dismissed_attention":[` +
+		`{"item":` + ref("9") + `,"problem":"cover","dismissed_at":"2026-01-02T03:04:05Z"}]}` // 9 is an alias of 1
+	rep := mustRestore(t, b, zipOf(t, entry{name: "backup.json", body: []byte(body)}))
+	if rep.DismissedAttention != 1 || rep.DismissedAttentionLeftOut != 0 {
+		t.Fatalf("report = %+v", rep)
+	}
+	if got := strings.Join(b.tableRows(attentionRowsQuery), ";"); got != "1:cover@2026-01-02T03:04:05Z" {
+		t.Fatalf("dismissals = %s", got)
+	}
+}

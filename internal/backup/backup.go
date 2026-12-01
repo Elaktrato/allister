@@ -740,10 +740,10 @@ func (rs *restorer) index(zr *zip.Reader) *zip.File {
 }
 
 // decode reads backup.json token by token: "format" and "format_version"
-// must come before "items", "series", "lists", "aliases" and
-// "dismissed_duplicates" after it (as Write puts them), and each of the
-// nine (and "progress_upgrades") may appear once; items are decoded one by
-// one.
+// must come before "items", "series", "lists", "aliases",
+// "dismissed_duplicates", "goals" and "dismissed_attention" after it (as
+// Write puts them), and each of these nine members (and "progress_upgrades")
+// may appear once; items are decoded one by one.
 func (rs *restorer) decode(ctx context.Context, dec *json.Decoder) error {
 	dec.UseNumber()
 	tok, err := dec.Token()
