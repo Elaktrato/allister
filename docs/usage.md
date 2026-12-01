@@ -123,7 +123,7 @@ A year without a finished entry says so (a past or the current year; entries cou
 
 Every row and the comparison have a card for sharing (1080 by 1350, portrait): the time or finished entries, a few facts, up to three top genres as chips, the favourite entry with its rating and up to three covers, the goals reached and "made with Allister". The page draws the cards inline in the theme's colours. Each card has one link, **Download as image**: its address is the SVG, `GET /review/{year}/share/{name}.svg`, and with JavaScript the click saves a 1080 by 1350 PNG instead. `name` is `all` for the comparison card, the plugin's id for a row of a plugin with one kind, and `<plugin>.<kind>` for a plugin with several kinds; the long form `<plugin>.<kind>` works for every row (a plugin with the id `all` always needs it). An unknown name, a future year or a library over the row cap is a 404.
 
-The SVG file loads nothing: the bundled Inter font and the covers stored locally are embedded, and the colours are the active palette's values written out, so it looks the same everywhere. Covers that exist only as a remote URL, and local covers over 2 MiB, are left out of the image (a remote image would also stop the browser from turning the card into a PNG). The browser draws the SVG into a canvas to make the PNG; without JavaScript the link downloads the SVG.
+The SVG file loads nothing: the bundled Inter font and the covers stored locally are embedded, and the colours are the active palette's values written out, so it looks the same everywhere. With the System preset (and no custom palette) `?scheme=light` writes the light palette's values; the page adds it when the browser prefers a light scheme, so the PNG matches what you see. Other presets ignore it. The card picks entries with a stored cover first. Covers that exist only as a remote URL, and local covers over 2 MiB, are left out of the image (a remote image would also stop the browser from turning the card into a PNG). The browser draws the SVG into a canvas to make the PNG; without JavaScript the link downloads the SVG.
 
 ## Goals
 
@@ -347,7 +347,7 @@ The universal backup includes these settings and the uploaded fonts. A restore s
 | `/calendar.ics` | The iCalendar feed of upcoming releases (same page) |
 | `/stats` | The Statistics page with its filters (see [Statistics](#statistics)) |
 | `GET /review/{year}` | The year in review (see [Year in review](#year-in-review)); a future year is a 404 |
-| `GET /review/{year}/share/{name}.svg` | A share card as a self-contained SVG (`all`, a plugin id, or `<plugin>.<kind>`; see [Share cards](#share-cards)) |
+| `GET /review/{year}/share/{name}.svg` | A share card as a self-contained SVG (`all`, a plugin id, or `<plugin>.<kind>`; `scheme=light` for the System preset's light palette; see [Share cards](#share-cards)) |
 | `GET /goals` | The goals of `year` (default the current year) with the goal form; `edit=<id>` fills the form (see [Goals](#goals)) |
 | `POST /goals` | Create a goal, or with `id` replace one: `year`, `what` (`<metric>:<plugin>`, an empty plugin for everything), `target`, `label`. Answers 303 to the goal's year, or 422 with the form again |
 | `POST /goals/{id}/delete` | Delete a goal, then 303 to its year |

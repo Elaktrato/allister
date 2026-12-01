@@ -312,7 +312,9 @@
   // A share card's "Download as image" link (data-share-download) points
   // at the card's self-contained SVG (fonts and covers embedded, same
   // origin, so the canvas is not tainted): it is drawn into a 1080 by 1350
-  // canvas and saved as PNG under data-share-file. Without a canvas, or
+  // canvas and saved as PNG under data-share-file. A browser that prefers
+  // a light scheme asks for the light card (?scheme=light; only the system
+  // preset has one, the server ignores it otherwise). Without a canvas, or
   // when drawing fails, the link's own download (the SVG) happens instead.
   var shareW = 1080;
   var shareH = 1350;
@@ -369,6 +371,10 @@
     img.onerror = function () {
       shareFallback(link);
     };
-    img.src = link.href;
+    var src = link.href;
+    if (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) {
+      src += (src.indexOf("?") < 0 ? "?" : "&") + "scheme=light";
+    }
+    img.src = src;
   });
 })();

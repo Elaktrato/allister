@@ -14,7 +14,10 @@ package web
 //     app.js draws into a canvas and saves as PNG. That file loads nothing:
 //     the bundled Inter font and the local covers are embedded as data URIs
 //     (remote-only covers are left out, they would taint the canvas) and the
-//     colours are the active palette's values written out.
+//     colours are the active palette's values written out (?scheme=light
+//     picks the system preset's light palette, as the page does in a
+//     browser that prefers light). Entries with a local cover come first,
+//     so the file shows covers whenever there are local ones.
 //
 // No media kind is named here: names and labels come from the manifests.
 
@@ -33,6 +36,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/allister/allister/internal/appearance"
 	"github.com/allister/allister/internal/covers"
 	"github.com/allister/allister/internal/library"
 )
@@ -232,10 +236,13 @@ func buildRowShare(row reviewRow, year int, name string) *shareCard {
 		} else {
 			y += 60
 		}
+		// local covers first: the downloadable file leaves remote ones out
 		var shown []reviewEntry
-		for _, e := range row.Top {
-			if e.Cover != "" && len(shown) < 3 {
-				shown = append(shown, e)
+		for _, local := range []bool{true, false} {
+			for _, e := range row.Top {
+				if e.Cover != "" && (localCoverName(e.Cover) != "") == local && len(shown) < 3 {
+					shown = append(shown, e)
+				}
 			}
 		}
 		// 2:3 covers, smaller when the genres took two lines
@@ -315,7 +322,8 @@ func localCoverName(src string) string {
 
 // getReviewShare serves a downloadable share card: GET
 // /review/{year}/share/{name}.svg with name "all", a row's share name or
-// its long form <plugin>.<kind>.
+// its long form <plugin>.<kind>; ?scheme=light asks for the light palette
+// (see writeShareSVG).
 func (s *server) getReviewShare(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	notFound := func() {
@@ -356,7 +364,7 @@ func (s *server) getReviewShare(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:")
 	h.Set("Cache-Control", "private, no-cache")
 	var b strings.Builder
-	s.writeShareSVG(ctx, &b, card)
+	s.writeShareSVG(ctx, &b, card, r.URL.Query().Get("scheme") == "light")
 	w.Write([]byte(b.String()))
 }
 
@@ -419,9 +427,15 @@ func (s *server) coverDataURI(name string) string {
 }
 
 // writeShareSVG writes the downloadable file of card: the active palette's
-// colours, the embedded font, local covers as data URIs.
-func (s *server) writeShareSVG(ctx context.Context, b *strings.Builder, card *shareCard) {
-	pal := s.appearance.Resolved(ctx).Colors
+// colours, the embedded font, local covers as data URIs. light asks for the
+// light palette, which only the system preset without a custom palette has
+// (the page follows the browser's scheme there); otherwise it is ignored.
+func (s *server) writeShareSVG(ctx context.Context, b *strings.Builder, card *shareCard, light bool) {
+	res := s.appearance.Resolved(ctx)
+	pal := res.Colors
+	if light && res.Preset == appearance.SystemPreset && !res.Custom && len(res.Light) > 0 {
+		pal = res.Light
+	}
 	colour := func(role string) string {
 		if c, ok := pal[role]; ok {
 			return c

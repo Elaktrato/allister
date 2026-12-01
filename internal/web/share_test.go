@@ -2,6 +2,10 @@ package web
 
 import (
 	"context"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -10,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/allister/allister/internal/appearance"
+	"github.com/allister/allister/internal/library"
 )
 
 // jpegBytes is a tiny file that sniffs as a JPEG.
@@ -242,5 +247,109 @@ func TestShareCardLeavesOutUnusableCovers(t *testing.T) {
 	}
 	if strings.Contains(getShare(t, e, "/review/2026/share/book.svg"), "<image") {
 		t.Error("missing file: cover embedded")
+	}
+}
+
+// TestShareCardLightScheme: with the system preset the page follows the
+// browser's colour scheme, so ?scheme=light draws the light palette; any
+// other preset, and a custom palette, ignore the parameter.
+func TestShareCardLightScheme(t *testing.T) {
+	e := seedShare(t)
+	ctx := context.Background()
+	dark, _ := appearance.PresetByID(appearance.SystemDark)
+	light, _ := appearance.PresetByID(appearance.SystemLight)
+	// bg is the card's background rect in a given colour
+	bg := func(c string) string { return `<rect width="1080" height="1350" fill="` + c + `"/>` }
+	if err := e.set.Set(ctx, appearance.KeyPreset, appearance.SystemPreset); err != nil {
+		t.Fatal(err)
+	}
+	svg := getShare(t, e, "/review/2026/share/book.svg")
+	mustContain(t, svg, bg(dark.Colors["surface"]))
+	svg = getShare(t, e, "/review/2026/share/book.svg?scheme=light")
+	mustContain(t, svg, bg(light.Colors["surface"]), light.Colors["text-strong"])
+	mustNotContain(t, svg, bg(dark.Colors["surface"]))
+	svg = getShare(t, e, "/review/2026/share/book.svg?scheme=dark")
+	mustContain(t, svg, bg(dark.Colors["surface"]))
+
+	// another preset ignores it
+	if err := e.set.Set(ctx, appearance.KeyPreset, "midnight"); err != nil {
+		t.Fatal(err)
+	}
+	svg = getShare(t, e, "/review/2026/share/book.svg?scheme=light")
+	mustContain(t, svg, bg(dark.Colors["surface"]))
+	mustNotContain(t, svg, bg(light.Colors["surface"]))
+
+	// so does a custom palette over the system preset
+	if err := e.set.Set(ctx, appearance.KeyPreset, appearance.SystemPreset); err != nil {
+		t.Fatal(err)
+	}
+	custom := map[string]string{}
+	for k, v := range dark.Colors {
+		custom[k] = v
+	}
+	custom["surface"] = "#123456"
+	raw, err := json.Marshal(custom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.set.Set(ctx, appearance.KeyPalette, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	svg = getShare(t, e, "/review/2026/share/book.svg?scheme=light")
+	mustContain(t, svg, bg("#123456"))
+	mustNotContain(t, svg, bg(light.Colors["surface"]))
+}
+
+// TestAppJSAsksForTheLightScheme: the PNG export asks for the light card
+// when the browser prefers a light scheme.
+func TestAppJSAsksForTheLightScheme(t *testing.T) {
+	js, err := staticFS.ReadFile("static/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, string(js), `matchMedia("(prefers-color-scheme: light)")`, "scheme=light")
+}
+
+// TestShareSVGIsWellFormedXML: a title and a genre with XML's special
+// characters still give a file encoding/xml reads to the end.
+func TestShareSVGIsWellFormedXML(t *testing.T) {
+	e := seedShare(t)
+	nasty := `A <b> & "q" 'x'`
+	e.addFixture(t, "book", "book", statsBookItem("x1", nasty, 100, `<&"'>`),
+		library.Entry{Status: library.Completed, FinishedOn: day(2026, 6, 1)})
+	svg := getShare(t, e, "/review/2026/share/book.svg")
+	mustContain(t, svg, "&lt;&amp;&#34;&#39;&gt;")
+	d := xml.NewDecoder(strings.NewReader(svg))
+	for {
+		_, err := d.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("not well-formed: %v", err)
+		}
+	}
+}
+
+// TestShareCoversPreferLocal: the card takes entries with a local cover
+// first, so the downloadable file (which leaves remote covers out) shows
+// covers whenever there are local ones.
+func TestShareCoversPreferLocal(t *testing.T) {
+	row := reviewRow{Name: "Books", Top: []reviewEntry{
+		{Title: "R1", Cover: "https://img.example/1.jpg"},
+		{Title: "R2", Cover: "https://img.example/2.jpg"},
+		{Title: "R3", Cover: "https://img.example/3.jpg"},
+		{Title: "L1", Cover: "/covers/l1.jpg"},
+		{Title: "N"},
+	}}
+	var locals, srcs []string
+	for _, el := range buildRowShare(row, 2026, "book").Els {
+		if el.Kind == "image" {
+			srcs = append(srcs, el.Src)
+			locals = append(locals, el.Local)
+		}
+	}
+	if len(srcs) != 3 || locals[0] != "l1.jpg" || srcs[1] != "https://img.example/1.jpg" || srcs[2] != "https://img.example/2.jpg" {
+		t.Fatalf("covers %v (local %v)", srcs, locals)
 	}
 }
