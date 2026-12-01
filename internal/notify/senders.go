@@ -157,7 +157,7 @@ func (n *ntfy) Send(ctx context.Context, e Event, _ time.Time) error {
 	if n.token != "" {
 		hdr["Authorization"] = "Bearer " + n.token
 	}
-	return n.post(ctx, n.join(n.topic), "text/plain; charset=utf-8", []byte(messageText(e)), hdr)
+	return n.post(ctx, n.join(n.topic), "text/plain; charset=utf-8", []byte(capBytes(messageText(e), ntfyMaxBody)), hdr)
 }
 
 // webhook posts the event as JSON to a URL.
@@ -200,6 +200,23 @@ func messageText(e Event) string {
 		return e.Title
 	}
 	return e.Message
+}
+
+// ntfyMaxBody is the longest message body ntfy accepts as plain text.
+const ntfyMaxBody = 4096
+
+// capBytes shortens s to at most max bytes on a rune boundary, ending with
+// an ellipsis when it was cut.
+func capBytes(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	const ell = "…"
+	cut := max - len(ell)
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + ell
 }
 
 // headerText makes text safe for a header: one line, and an RFC 2047

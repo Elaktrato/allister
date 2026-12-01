@@ -8,6 +8,7 @@ package notify
 import (
 	"context"
 	"errors"
+	"net/http"
 	"sync"
 	"time"
 )
@@ -197,9 +198,22 @@ func (n *Notifier) deliver(ctx context.Context, q queued) {
 		if ctx.Err() != nil {
 			return
 		}
+		if permanent(err) {
+			break
+		}
 	}
 	n.logf("notify: dropped %s notification %q: %v", q.e.Type, q.e.Title, err)
 	n.record(err.Error())
+}
+
+// permanent reports an answer that waiting will not change: a client error
+// other than request timeout and too many requests.
+func permanent(err error) bool {
+	var se *StatusError
+	if !errors.As(err, &se) {
+		return false
+	}
+	return se.Code >= 400 && se.Code < 500 && se.Code != http.StatusRequestTimeout && se.Code != http.StatusTooManyRequests
 }
 
 // send makes one bounded delivery attempt.
@@ -231,6 +245,9 @@ func (n *Notifier) LastDelivery() (time.Time, string) {
 // SendTest sends one test message to the configured target at once,
 // whatever the switches say, and returns the result.
 func (n *Notifier) SendTest(ctx context.Context) error {
+	if n == nil {
+		return ErrNoTarget
+	}
 	t, err := n.cfg.Target(ctx)
 	if err != nil {
 		return err

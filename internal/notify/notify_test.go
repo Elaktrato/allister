@@ -314,3 +314,52 @@ func TestNilNotifierIsSafe(t *testing.T) {
 		t.Error("nil notifier reports a delivery")
 	}
 }
+
+func TestNotifierPermanentStatusIsNotRetried(t *testing.T) {
+	ft := &fakeTarget{send: func(Event) error { return &StatusError{Op: "gotify", Code: 401} }}
+	n := New(&fakeConfig{target: ft}, (&logs{}).logf, fixedNow)
+	sl := &noSleep{}
+	n.sleep = sl.sleep
+	n.deliver(context.Background(), queued{e: Event{Type: Backup, Title: "x"}, at: clock})
+	if c := len(ft.events()); c != 1 {
+		t.Errorf("attempts = %d, want 1 for a 401", c)
+	}
+	if len(sl.waits) != 0 {
+		t.Errorf("waits = %v, want none", sl.waits)
+	}
+	if at, msg := n.LastDelivery(); !at.Equal(clock) || !strings.Contains(msg, "401") {
+		t.Errorf("LastDelivery = %v %q, want the note at once", at, msg)
+	}
+}
+
+func TestNotifierRetriesTimeoutAndRateLimit(t *testing.T) {
+	for _, code := range []int{408, 429, 500} {
+		ft := &fakeTarget{send: func(Event) error { return &StatusError{Op: "ntfy", Code: code} }}
+		n := New(&fakeConfig{target: ft}, (&logs{}).logf, fixedNow)
+		n.sleep = (&noSleep{}).sleep
+		n.deliver(context.Background(), queued{e: Event{Type: Sync}, at: clock})
+		if c := len(ft.events()); c != 3 {
+			t.Errorf("code %d: attempts = %d, want 3", code, c)
+		}
+	}
+}
+
+func TestNotifierShutdownDuringRetryWaitRecordsNothing(t *testing.T) {
+	ft := &fakeTarget{send: func(Event) error { return errors.New("down") }}
+	n := New(&fakeConfig{target: ft}, (&logs{}).logf, fixedNow)
+	n.sleep = func(context.Context, time.Duration) error { return context.Canceled }
+	n.deliver(context.Background(), queued{e: Event{Type: Sync}, at: clock})
+	if c := len(ft.events()); c != 1 {
+		t.Errorf("attempts = %d, want 1", c)
+	}
+	if at, msg := n.LastDelivery(); !at.IsZero() || msg != "" {
+		t.Errorf("LastDelivery = %v %q, want nothing recorded", at, msg)
+	}
+}
+
+func TestSendTestNilNotifier(t *testing.T) {
+	var n *Notifier
+	if err := n.SendTest(context.Background()); err == nil {
+		t.Error("nil notifier: want an error")
+	}
+}

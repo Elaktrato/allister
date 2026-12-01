@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 var sendAt = time.Date(2026, 12, 1, 18, 30, 0, 0, time.UTC)
@@ -257,5 +258,21 @@ func TestSendersHideSecrets(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestNtfyCapsLongBodyOnRuneBoundary(t *testing.T) {
+	srv, got := recorder(t, http.StatusOK, "")
+	n := NewNtfy(srv.URL, "t", "", 0, nil)
+	msg := strings.Repeat("ö", 3000) // 6000 bytes
+	if err := n.Send(context.Background(), Event{Type: Sync, Title: "x", Message: msg}, sendAt); err != nil {
+		t.Fatal(err)
+	}
+	b := string(one(t, got).body)
+	if len(b) > 4096 || !strings.HasSuffix(b, "…") || !utf8.ValidString(b) {
+		t.Errorf("body = %d bytes, valid %v, suffix ok %v; want <= 4096, valid, ending with an ellipsis", len(b), utf8.ValidString(b), strings.HasSuffix(b, "…"))
+	}
+	if !strings.HasPrefix(b, "öö") {
+		t.Error("body lost its start")
 	}
 }
