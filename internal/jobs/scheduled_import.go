@@ -43,6 +43,9 @@ type ScheduledImportDeps struct {
 	// Now replaces time.Now (tests); nil gets the real clock.
 	Now  func() time.Time
 	Logf func(format string, args ...any)
+	// Failed, when set, hears of a round that could not start (the import
+	// runner's SubmitFailed decides what is worth a notification).
+	Failed func(pluginID string, err error)
 }
 
 // scheduleInterval is the time between two rounds; 0 means off.
@@ -58,8 +61,9 @@ func scheduleInterval(schedule string) time.Duration {
 
 // ScheduledImport returns the handler of scheduled_import jobs. A failed
 // round (another import is active, the account is unknown, the source is
-// down) is logged and the next round is still scheduled; the chain only ends
-// when the schedule is turned off or no account is stored.
+// down) is logged and handed to Failed, and the next round is still
+// scheduled; the chain only ends when the schedule is turned off or no
+// account is stored.
 func ScheduledImport(deps ScheduledImportDeps) Handler {
 	now := deps.Now
 	if now == nil {
@@ -85,6 +89,9 @@ func ScheduledImport(deps ScheduledImportDeps) Handler {
 		mode := deps.Settings.ImportMode(ctx, p.PluginID, p.ImporterID)
 		if _, err := deps.Imports.SubmitAccount(ctx, p.PluginID, p.ImporterID, account, mode); err != nil {
 			logf("scheduled import %s/%s: %v", p.PluginID, p.ImporterID, err)
+			if deps.Failed != nil {
+				deps.Failed(p.PluginID, err)
+			}
 		}
 		return deps.Queue.EnqueueAt(ctx, KindScheduledImport, p, now().Add(every))
 	}

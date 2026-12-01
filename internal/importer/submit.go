@@ -123,7 +123,8 @@ func (r *Runner) finishSubmit(ctx context.Context, ref *importerRef, filename st
 		return 0, fmt.Errorf("import: %w", err)
 	}
 	defer tx.Rollback()
-	if err := r.activeCheck(ctx, tx); err != nil {
+	stopped, err := r.activeCheck(ctx, tx)
+	if err != nil {
 		return 0, err
 	}
 	ins, err := tx.ExecContext(ctx, `INSERT INTO imports(filename, state, total, ignored, plugin_id, importer_id, mode) VALUES (?,?,?,?,?,?,?)`,
@@ -148,11 +149,13 @@ func (r *Runner) finishSubmit(ctx context.Context, ref *importerRef, filename st
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("import: %w", err)
 	}
+	r.notifyFailedIDs(ctx, stopped)
 	if err := r.d.Queue.Enqueue(ctx, KindRun, Payload{ImportID: id, PluginID: ref.manifest.ID}); err != nil {
 		if _, uerr := r.d.DB.ExecContext(context.WithoutCancel(ctx),
 			`UPDATE imports SET state=?, finished_at=`+nowSQL+` WHERE id=?`, stateFailed, id); uerr != nil {
 			r.logf("import %d: mark failed: %v", id, uerr)
 		}
+		r.notifyFailed(ref.manifest.ID, "Stopped: could not queue the job: "+err.Error())
 		return 0, fmt.Errorf("import: enqueue: %w", err)
 	}
 	return id, nil

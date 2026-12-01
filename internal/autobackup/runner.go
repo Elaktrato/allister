@@ -57,6 +57,10 @@ type Deps struct {
 	Location func(ctx context.Context) *time.Location
 	// Logf logs (log.Printf when nil). Never given a secret.
 	Logf func(string, ...any)
+	// Notify, when set, hears of every failed run or upload with the error
+	// as the state stores it (a remote retention note is not a failure).
+	// It must not block.
+	Notify func(title, message string)
 }
 
 // Runner runs the automatic backups. Create it with New and start Run once.
@@ -90,6 +94,13 @@ func New(d Deps) *Runner {
 }
 
 func (r *Runner) now() time.Time { return r.d.Now() }
+
+// failed reports a failed run or upload with its stored error.
+func (r *Runner) failed(msg string) {
+	if r.d.Notify != nil {
+		r.d.Notify("Backup failed", msg)
+	}
+}
 
 func (r *Runner) location(ctx context.Context) *time.Location {
 	if r.d.Location != nil {
@@ -290,6 +301,7 @@ func (r *Runner) run(ctx context.Context) error {
 		r.updateState(ctx, func(st *settings.BackupState) {
 			st.LastRun, st.LastFile, st.LastSize, st.LastError = start, "", 0, err.Error()
 		})
+		r.failed(err.Error())
 		return err
 	}
 	sctx := context.WithoutCancel(ctx)
@@ -351,11 +363,16 @@ func (r *Runner) resumeUpload(ctx context.Context) {
 		return
 	}
 	drop := func(upload, msg string) {
+		dropped := false
 		r.updateState(ctx, func(st *settings.BackupState) {
 			if st.PendingUpload == name {
 				st.PendingUpload, st.Upload, st.UploadError = "", upload, msg
+				dropped = true
 			}
 		})
+		if dropped && upload == settings.BackupUploadFailed {
+			r.failed(msg)
+		}
 	}
 	enabled, err := r.uploadEnabled(ctx)
 	if err != nil {
@@ -439,6 +456,7 @@ func (r *Runner) upload(ctx context.Context, name string) {
 	if err != nil {
 		r.d.Logf("backup: upload of %s: %v", name, err)
 	}
+	failed := ""
 	r.updateState(ctx, func(st *settings.BackupState) {
 		if st.PendingUpload != name {
 			return // a newer backup waits; its upload decides the result
@@ -450,10 +468,14 @@ func (r *Runner) upload(ctx context.Context, name string) {
 			st.Upload, st.UploadError = settings.BackupUploadOK, err.Error()
 		case err != nil:
 			st.Upload, st.UploadError = settings.BackupUploadFailed, err.Error()
+			failed = st.UploadError
 		default:
 			st.Upload, st.UploadError = settings.BackupUploadOK, ""
 		}
 	})
+	if failed != "" {
+		r.failed(failed)
+	}
 }
 
 // updateState changes the stored state with f. Runs and uploads change it

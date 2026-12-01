@@ -100,3 +100,31 @@ func TestScheduledImportRunsAndReschedules(t *testing.T) {
 		t.Fatalf("%v %d %d", err, len(imports.calls), len(q.next))
 	}
 }
+
+// TestScheduledImportReportsFailedRounds: a round that cannot start goes to
+// the Failed hook with its plugin; a round that starts does not.
+func TestScheduledImportReportsFailedRounds(t *testing.T) {
+	d := openDB(t)
+	st := settings.New(d)
+	ctx := context.Background()
+	imports := &fakeImports{}
+	var failed []string
+	h := ScheduledImport(ScheduledImportDeps{Imports: imports, Settings: st, Queue: &fakeScheduleQueue{},
+		Logf: func(string, ...any) {}, Failed: func(pluginID string, err error) { failed = append(failed, pluginID+": "+err.Error()) }})
+	payload, _ := json.Marshal(ScheduledImportPayload{PluginID: "p", ImporterID: "acc"})
+	for _, set := range []func() error{
+		func() error { return st.SetImportAccount(ctx, "p", "acc", "someone") },
+		func() error { return st.SetImportSchedule(ctx, "p", "acc", "daily") },
+	} {
+		if err := set(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h(ctx, payload); err != nil || len(failed) != 0 {
+		t.Fatalf("%v %v", err, failed)
+	}
+	imports.err = errors.New("source down")
+	if err := h(ctx, payload); err != nil || len(failed) != 1 || failed[0] != "p: source down" {
+		t.Fatalf("%v %v", err, failed)
+	}
+}

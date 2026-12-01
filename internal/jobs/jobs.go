@@ -80,6 +80,7 @@ type Queue struct {
 	mu        sync.Mutex
 	handlers  map[string]Handler
 	lastStart time.Time
+	giveUp    func(kind string, payload json.RawMessage)
 }
 
 // NewQueue returns a queue over db (which must have the migrations applied).
@@ -110,6 +111,16 @@ func defaultBackoff(attempt int) time.Duration {
 func (q *Queue) Register(kind string, h Handler) {
 	q.mu.Lock()
 	q.handlers[kind] = h
+	q.mu.Unlock()
+}
+
+// OnGiveUp sets f to hear of each job that failed for good after
+// exhausting its attempts or its partial runs (not of ErrPermanent or
+// unknown kinds, which fail at once). f runs in the worker after the job
+// row is failed, so it must return quickly.
+func (q *Queue) OnGiveUp(f func(kind string, payload json.RawMessage)) {
+	q.mu.Lock()
+	q.giveUp = f
 	q.mu.Unlock()
 }
 
@@ -236,10 +247,20 @@ func (q *Queue) runOnce(ctx context.Context) (bool, error) {
 
 	if h == nil {
 		herr := fmt.Errorf("%w %q", errUnknownKind, kind)
-		return true, q.finish(id, kind, attempts, partials, herr, false)
+		_, err = q.finish(id, kind, attempts, partials, herr, false)
+		return true, err
 	}
 	herr := q.call(ctx, h, json.RawMessage(payload))
-	return true, q.finish(id, kind, attempts, partials, herr, ctx.Err() != nil)
+	gaveUp, err := q.finish(id, kind, attempts, partials, herr, ctx.Err() != nil)
+	if gaveUp {
+		q.mu.Lock()
+		f := q.giveUp
+		q.mu.Unlock()
+		if f != nil {
+			f(kind, json.RawMessage(payload))
+		}
+	}
+	return true, err
 }
 
 // pluginIDSQL is a job row's plugin_id, NULL when the payload is not valid
@@ -296,11 +317,11 @@ func (q *Queue) call(ctx context.Context, h Handler, payload json.RawMessage) (e
 // context is already cancelled. Unknown kinds and ErrPermanent fail at
 // once; when shutdown interrupted a handler the job goes back to pending
 // without counting an attempt; ErrPaused also goes back to pending without
-// counting anything or waiting (the plugin gate holds the job).
-func (q *Queue) finish(id int64, kind string, attempts, partials int, herr error, interrupted bool) error {
+// counting anything or waiting (the plugin gate holds the job). gaveUp
+// reports a job failed for good after its last attempt or partial run.
+func (q *Queue) finish(id int64, kind string, attempts, partials int, herr error, interrupted bool) (gaveUp bool, err error) {
 	ctx := context.Background()
 	now := q.now()
-	var err error
 	fin := q.stamp(now)
 	switch {
 	case herr == nil:
@@ -317,6 +338,7 @@ func (q *Queue) finish(id int64, kind string, attempts, partials int, herr error
 	case errors.Is(herr, ErrRetryLater):
 		partials++
 		if partials >= maxPartials {
+			gaveUp = true
 			_, err = q.db.ExecContext(ctx, `UPDATE jobs SET state='failed', partials=?, last_error=?, finished_at=? WHERE id=?`,
 				partials, fmt.Sprintf("gave up after %d partial runs: %v", partials, herr), fin, id)
 		} else {
@@ -326,6 +348,7 @@ func (q *Queue) finish(id int64, kind string, attempts, partials int, herr error
 	default:
 		attempts++
 		if attempts >= maxAttempts {
+			gaveUp = true
 			_, err = q.db.ExecContext(ctx, `UPDATE jobs SET state='failed', attempts=?, last_error=?, finished_at=? WHERE id=?`,
 				attempts, herr.Error(), fin, id)
 		} else {
@@ -334,7 +357,25 @@ func (q *Queue) finish(id int64, kind string, attempts, partials int, herr error
 		}
 	}
 	if err != nil {
-		return fmt.Errorf("finish job %d (%s): %w", id, kind, err)
+		return false, fmt.Errorf("finish job %d (%s): %w", id, kind, err)
 	}
-	return nil
+	return gaveUp, nil
+}
+
+// SyncGiveUpItem returns the item of a job that gave up when it is one of
+// the background syncs of an item (sync_item, sync_schedule, refresh_item);
+// false for other kinds or an unreadable payload.
+func SyncGiveUpItem(kind string, payload json.RawMessage) (int64, bool) {
+	switch kind {
+	case KindSyncItem, KindSchedule, KindRefreshItem:
+	default:
+		return 0, false
+	}
+	var p struct {
+		ItemID int64 `json:"item_id"`
+	}
+	if json.Unmarshal(payload, &p) != nil || p.ItemID <= 0 {
+		return 0, false
+	}
+	return p.ItemID, true
 }

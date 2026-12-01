@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -104,6 +105,14 @@ func run() error {
 		log.Printf("startup: %v", err)
 	}
 
+	// Notifications are delivered in their own goroutine from a small queue,
+	// so a slow target never holds up imports, jobs or backups; the target
+	// and the switches are read from the settings at each delivery.
+	notifier := notify.New(notify.FromSettings(settingsStore, nil), log.Printf, time.Now)
+	notifyAs := func(typ string) func(title, message string) {
+		return func(title, message string) { notifier.Notify(notify.Event{Type: typ, Title: title, Message: message}) }
+	}
+
 	// One worker, at least 2s between jobs to respect the sources' rate limits.
 	// Jobs of a disabled plugin stay pending until it is enabled again.
 	queue := jobs.NewQueue(database, jobs.WithMinInterval(2*time.Second),
@@ -134,11 +143,30 @@ func run() error {
 	syncJobsByPlugin := syncJobs(registry)
 	imports := importer.New(importer.Deps{
 		DB: database, Library: lib, Registry: registry, Queue: queue, SyncJobs: syncJobsByPlugin, Settings: settingsStore,
+		Notify: notifyAs(notify.Import),
 	})
 	queue.Register(importer.KindRun, imports.Handler())
 	queue.Register(jobs.KindScheduledImport, jobs.ScheduledImport(jobs.ScheduledImportDeps{
 		Imports: imports, Settings: settingsStore, Queue: queue,
+		// a round that could not start notifies (not one with nothing to import)
+		Failed: imports.SubmitFailed,
 	}))
+	// Syncs that gave up for good are collected for an hour and sent as one
+	// digest; an import whose job gave up is failed (and notified) at once.
+	syncDigest := notify.NewSyncDigest(notify.SyncDigestDeps{
+		Titles: notify.LibraryTitles{Library: lib, Settings: settingsStore, Plugins: registry},
+		Out:    notifier,
+	})
+	queue.OnGiveUp(func(kind string, payload json.RawMessage) {
+		if id, ok := jobs.SyncGiveUpItem(kind, payload); ok {
+			syncDigest.Failed(id)
+		}
+		if kind == importer.KindRun {
+			if err := imports.Reconcile(workerCtx); err != nil {
+				log.Printf("import: %v", err)
+			}
+		}
+	})
 	// Reset crashed jobs first, then re-queue items whose sync never finished
 	// (jobs that gave up, or were lost) so the "partially synced" state heals.
 	if err := queue.Recover(workerCtx); err != nil {
@@ -159,6 +187,8 @@ func run() error {
 		Write:    backupWriter(registry, lib, settingsStore, coversDir, appearanceService),
 		// each new backup goes to the target in the settings at upload time
 		Upload: uploader,
+		// every failed run or upload notifies
+		Notify: notifyAs(notify.Backup),
 	})
 	// a replace restore writes this safety backup before it changes anything
 	var safetyBackup func(context.Context) (string, error)
@@ -172,10 +202,6 @@ func run() error {
 			return name, err
 		}
 	}
-	// Notifications are delivered in their own goroutine from a small queue,
-	// so a slow target never holds up imports, jobs or backups; the target
-	// and the switches are read from the settings at each delivery.
-	notifier := notify.New(notify.FromSettings(settingsStore, nil), log.Printf, time.Now)
 	// Releases of active entries are checked every 15 minutes (the first a
 	// minute after start) and handed to the notifier.
 	releases := notify.NewReleaseChecker(notify.ReleaseDeps{
@@ -249,6 +275,8 @@ func run() error {
 	// HTTP is drained (or failed to start): now stop the worker, then the DB closes.
 	stopWorker()
 	wg.Wait()
+	// a pending sync digest is dropped (the jobs page shows the failures)
+	syncDigest.Stop()
 	return err
 }
 
