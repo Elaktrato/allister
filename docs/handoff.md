@@ -53,6 +53,9 @@ Fold in along the way: the goose bump PR #47 (green, needs an owner merge) and t
 
 ## Known follow-ups (none blocking)
 
+Year in review and goals (#36), deferred from review: with JavaScript off the share SVG stays dark under the System preset in light mode; share-card fact labels still lowercase unit names while goal titles use the plugin's labels; the stats page's Year preset resolves the year in UTC while home and review use the configured zone; a Statistics year link can lead to "Nothing finished" for a kind without time whose only completion is an earlier run; avif covers are not sniffed; card text widths are estimated (long CJK titles can overrun); goal deletion has no confirmation; the home page loads statistics rows for goal scopes on every view; a manual Firefox and Safari check of the PNG export is still to do.
+
+
 Notifications (1c), deferred from review: `TestNotifySchemeChangeNeedsSecretAgain` should use an explicit identical port (e.g. `:8080`) so it isolates the scheme rule; the error-scrub helpers are copied in `internal/autobackup` and `internal/notify` (move to a shared package before they drift); the release checker copies four small helpers from `internal/web`; `settingsConfig.Enabled` drops an event silently when settings cannot be read; the main.go wiring of the job hook has no test of its own.
 
 
