@@ -92,6 +92,9 @@ var (
 	// source does not support lookup (plugin.Validate refuses such a
 	// manifest; the runner checks again on its own).
 	ErrNoLookup = fmt.Errorf("%w: its source cannot look up external ids", ErrUnknownImporter)
+	// ErrEnqueue: a submitted import could not be queued; the runner has
+	// already notified about it.
+	ErrEnqueue = errors.New("could not queue the import job")
 	// ErrActive is wrapped by *ActiveError: another import is pending or running.
 	ErrActive = errors.New("another import is still active")
 	// ErrNothingToResume: the latest import is not failed or cancelled, has no
@@ -472,11 +475,11 @@ func (r *Runner) notifyDone(ctx context.Context, id int64) {
 
 // SubmitFailed reports a scheduled account import that could not start
 // (the account is unknown, the source is down). An account with nothing
-// to import (ErrNoRows) and a round skipped because another import is
-// active say nothing.
+// to import (ErrNoRows), a round skipped because another import is
+// active and a failed enqueue (already notified by the submit) say nothing.
 func (r *Runner) SubmitFailed(pluginID string, err error) {
 	var active *ActiveError
-	if err == nil || errors.Is(err, ErrNoRows) || errors.As(err, &active) {
+	if err == nil || errors.Is(err, ErrNoRows) || errors.Is(err, ErrEnqueue) || errors.As(err, &active) {
 		return
 	}
 	r.notifyFailed(pluginID, err.Error())

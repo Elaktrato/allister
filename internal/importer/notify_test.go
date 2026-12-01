@@ -194,6 +194,22 @@ func TestSubmitFailedNotifies(t *testing.T) {
 	}
 }
 
+// A scheduled round whose job cannot be queued is notified once, by the
+// submit; SubmitFailed stays quiet for that error.
+func TestSubmitEnqueueFailureNotifiesOnce(t *testing.T) {
+	e, n := notifyEnv(t)
+	e.bookImp.AccountRows = []plugin.ParsedEntry{bookEntry("1", "One", plugin.Planned, 0)}
+	e.q.err = errors.New("queue down")
+	_, err := e.im.SubmitAccount(context.Background(), "book", "books-csv", "me", "")
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	e.im.SubmitFailed("book", err)
+	if got := n.take(); len(got) != 1 {
+		t.Fatalf("notifications = %q, want exactly one", got)
+	}
+}
+
 func TestNoNotifyHookIsFine(t *testing.T) {
 	e := newGenEnv(t)
 	e.bookImp.Result = plugin.ParseResult{Entries: []plugin.ParsedEntry{bookEntry("1", "One", plugin.Planned, 0)}}

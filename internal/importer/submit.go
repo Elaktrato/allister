@@ -157,7 +157,7 @@ func (r *Runner) finishSubmit(ctx context.Context, ref *importerRef, filename st
 			r.logf("import %d: mark failed: %v", id, uerr)
 		}
 		r.notifyFailed(ref.manifest.ID, note)
-		return 0, fmt.Errorf("import: enqueue: %w", err)
+		return 0, fmt.Errorf("import: enqueue: %w: %w", ErrEnqueue, err)
 	}
 	return id, nil
 }
