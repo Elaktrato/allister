@@ -149,6 +149,9 @@ type server struct {
 	spoolHook     func(path string)
 	// backupWrite produces the download (backup.Write; tests replace it).
 	backupWrite func(ctx context.Context, w io.Writer, lib *library.Library, plugins []backup.PluginVersion, coversDir string, app *appearance.Service, general backup.Settings, now time.Time) error
+	// listedLookup tells which source ids are in the list (the library's
+	// ListedSourceIDs; tests replace it).
+	listedLookup func(ctx context.Context, pluginID, kind, source string, ids []string) (map[string]bool, error)
 	// flashes hold the one-time notices of the automatic backup forms.
 	flashes flashStore
 	// backupSecret reads a stored backup secret (Settings.BackupSecret;
@@ -168,9 +171,9 @@ var pageNames = []string{"calendar", "stats", "settings", "settings_appearance",
 // pagePartials lists extra template files a page needs (also rendered alone
 // for htmx requests).
 var pagePartials = map[string][]string{
-	"search":                {"templates/search_panel.html", "templates/search_results.html"},
+	"search":                {"templates/search_panel.html", "templates/search_results.html", "templates/search_added.html"},
 	"settings_plugins_page": {"templates/settings_plugins.html"},
-	"item":                  {"templates/sections.html", "templates/add_dialog.html", "templates/progress_inputs.html", "templates/match_dialog.html", "templates/run_history.html", "templates/timeline.html", "templates/list_picker.html"},
+	"item":                  {"templates/search_added.html", "templates/sections.html", "templates/add_dialog.html", "templates/progress_inputs.html", "templates/match_dialog.html", "templates/run_history.html", "templates/timeline.html", "templates/list_picker.html"},
 	"series":                {"templates/series_candidates.html", "templates/series_edit.html", "templates/item_inputs.html"},
 	"list":                  {"templates/list_row.html", "templates/list_cards.html", "templates/series_rows.html", "templates/filter_bar.html", "templates/entry_dialog.html", "templates/progress_inputs.html", "templates/bulk_bar.html", "templates/pick_result.html"},
 	"manual_form":           {"templates/item_inputs.html", "templates/progress_inputs.html"},
@@ -216,6 +219,9 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 	s := &server{deps: deps, pages: parsePages(), cache: newDetailCache(now, cacheMaxEntries, cacheTTL),
 		recs: newRecCache(now, recCacheMaxEntries, cacheTTL), recTimeout: recTimeout, now: now, pickCap: defaultPickCap, rand: rand.IntN, maxBackupBody: maxBackupBody, backupWrite: backup.Write, restoreMu: deps.RestoreLock,
 		appearance: deps.Appearance}
+	if deps.Library != nil {
+		s.listedLookup = deps.Library.ListedSourceIDs
+	}
 	if s.restoreMu == nil {
 		s.restoreMu = new(sync.Mutex)
 	}

@@ -1,6 +1,8 @@
 package web
 
 import (
+	"context"
+	"errors"
 	"net/url"
 	"strings"
 	"testing"
@@ -18,7 +20,7 @@ func searchAddEnv(t *testing.T) *addEnv {
 func TestSearchAddOpensDialog(t *testing.T) {
 	e := searchAddEnv(t)
 	b := e.get("/book/search?q=wizard").Body.String()
-	mustContain(t, b, `id="result-book-books-42"`, `href="/book/books/42"`,
+	mustContain(t, b, `id="`+resultDomID("book", "books", "42")+`"`, `href="/book/books/42"`,
 		`hx-get="/book/books/42/add?from=search"`, `hx-target="#dialog-slot"`, `id="dialog-slot"`, "data-swap-statuses")
 	// the dialog posts back with from=search and its Cancel only closes it
 	rec := e.do("GET", "/book/books/42/add?from=search", nil, true)
@@ -38,7 +40,7 @@ func TestSearchAddSuccessStaysOnSearch(t *testing.T) {
 		t.Fatalf("got %d %v %s", rec.Code, rec.Header(), rec.Body.String())
 	}
 	b := rec.Body.String()
-	mustContain(t, b, `id="result-book-books-42"`, `hx-swap-oob="true"`, "In your list", `href="/book/books/42"`)
+	mustContain(t, b, `id="`+resultDomID("book", "books", "42")+`"`, `hx-swap-oob="true"`, "In your list", `href="/book/books/42"`)
 	mustNotContain(t, b, "data-dialog", "<form")
 	if en := e.savedEntry(t, "book", "books", "42"); en == nil {
 		t.Fatal("not saved")
@@ -93,4 +95,65 @@ func TestSearchPlainLinkKeepsItemPage(t *testing.T) {
 	b := e.get("/book/search?q=wizard&list=1").Body.String()
 	mustContain(t, b, `href="/book/books/42?list=1"`)
 	mustNotContain(t, b, "from=search")
+}
+
+// A 409 "already in your list" from the search dialog also marks the result's
+// button, out of band; a dialog that did not come from the search does not.
+func TestSearchAddConflictMarksTheResult(t *testing.T) {
+	e := searchAddEnv(t)
+	f := url.Values{"status": {"planned"}}
+	if rec := e.do("POST", "/book/books/42/add?from=search", f, true); rec.Code != 200 {
+		t.Fatalf("first: %d", rec.Code)
+	}
+	want := []string{`id="` + resultDomID("book", "books", "42") + `"`, `hx-swap-oob="true"`, "In your list", `href="/book/books/42"`}
+	rec := e.do("POST", "/book/books/42/add?from=search", f, true)
+	if rec.Code != 409 {
+		t.Fatalf("post: %d", rec.Code)
+	}
+	mustContain(t, rec.Body.String(), want...)
+	// the dialog opened for an item that is listed already
+	rec = e.do("GET", "/book/books/42/add?from=search", nil, true)
+	if rec.Code != 409 {
+		t.Fatalf("get: %d", rec.Code)
+	}
+	mustContain(t, rec.Body.String(), want...)
+	// not from the search: no out-of-band swap
+	rec = e.do("POST", "/book/books/42/add", f, true)
+	if rec.Code != 409 {
+		t.Fatalf("plain: %d", rec.Code)
+	}
+	mustNotContain(t, rec.Body.String(), "hx-swap-oob")
+}
+
+// A failed "already listed" lookup does not fail the search: the results show
+// as not in the list.
+func TestSearchSurvivesAFailingListedLookup(t *testing.T) {
+	e := searchAddEnv(t)
+	e.srv.listedLookup = func(context.Context, string, string, string, []string) (map[string]bool, error) {
+		return nil, errors.New("database is locked")
+	}
+	rec := e.get("/book/search?q=wizard")
+	if rec.Code != 200 {
+		t.Fatalf("got %d", rec.Code)
+	}
+	b := rec.Body.String()
+	mustContain(t, b, "A Wizard of Earthsea", `hx-get="/book/books/42/add?from=search"`)
+	mustNotContain(t, b, "Search is unavailable", "In your list")
+}
+
+func TestResultDomIDIsCollisionFree(t *testing.T) {
+	a, b := resultDomID("book", "books", "a.b"), resultDomID("book", "books", "a_b")
+	if a == b {
+		t.Fatalf("both %q", a)
+	}
+	if !strings.HasPrefix(a, "result-book-books-a_b-") || !strings.HasPrefix(b, "result-book-books-a_b-") {
+		t.Fatalf("not readable: %q %q", a, b)
+	}
+	// the parts do not bleed into each other either
+	if resultDomID("book", "a-b", "c") == resultDomID("book", "a", "b-c") {
+		t.Fatal("part boundaries collide")
+	}
+	if resultDomID("book", "books", "42") != resultDomID("book", "books", "42") {
+		t.Fatal("not stable")
+	}
 }

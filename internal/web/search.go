@@ -7,6 +7,8 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"log"
 	"net/http"
@@ -337,11 +339,7 @@ func (s *server) runSearch(r *http.Request, m plugin.Manifest, si plugin.SourceI
 	if hideAdult {
 		hidden = s.summaryHider(r.Context(), m, k)
 	}
-	listed, ok := s.listedResults(r, m, k, si, res)
-	if !ok {
-		v.Message, v.Retry = "Search is unavailable right now, please try again", true
-		return
-	}
+	listed := s.listedResults(r, m, k, si, res)
 	for _, it := range res {
 		if len(v.Results) == maxSearchResults {
 			break
@@ -384,7 +382,8 @@ func (s *server) runSearch(r *http.Request, m plugin.Manifest, si plugin.SourceI
 
 // resultDomID is the id of a result's button: result-<plugin>-<source>-<id>
 // with every character outside letters, digits, "_" and "-" replaced by "_"
-// (source ids are free text).
+// (source ids are free text), then a short hash of the raw values so two
+// results whose cleaned ids are equal ("a.b", "a_b") do not share an id.
 func resultDomID(pluginID, source, id string) string {
 	clean := func(s string) string {
 		return strings.Map(func(r rune) rune {
@@ -394,23 +393,25 @@ func resultDomID(pluginID, source, id string) string {
 			return '_'
 		}, s)
 	}
-	return "result-" + clean(pluginID) + "-" + clean(source) + "-" + clean(id)
+	sum := sha256.Sum256([]byte(pluginID + "\x00" + source + "\x00" + id))
+	return "result-" + clean(pluginID) + "-" + clean(source) + "-" + clean(id) + "-" + hex.EncodeToString(sum[:4])
 }
 
 // listedResults is the set of result ids (of the first maxSearchResults
-// usable results) already in the list, in one query. ok is false when the
-// lookup failed (logged).
-func (s *server) listedResults(r *http.Request, m plugin.Manifest, k plugin.KindDef, si plugin.SourceInfo, res []plugin.ItemSummary) (map[string]bool, bool) {
+// usable results) already in the list, in one query. A failed lookup is
+// logged and counts as none listed: the results are still worth showing (an
+// add of a listed one answers "already in your list").
+func (s *server) listedResults(r *http.Request, m plugin.Manifest, k plugin.KindDef, si plugin.SourceInfo, res []plugin.ItemSummary) map[string]bool {
 	ids := make([]string, 0, len(res))
 	for _, it := range res {
 		if validPathID(it.ID) {
 			ids = append(ids, it.ID)
 		}
 	}
-	listed, err := s.deps.Library.ListedSourceIDs(r.Context(), m.ID, k.Key, si.ID, ids)
+	listed, err := s.listedLookup(r.Context(), m.ID, k.Key, si.ID, ids)
 	if err != nil {
-		log.Printf("search %s/%s: listed results: %v", m.ID, si.ID, err)
-		return nil, false
+		log.Printf("search %s/%s: listed results: %s", logSafe(m.ID), logSafe(si.ID), logSafe(err))
+		return nil
 	}
-	return listed, true
+	return listed
 }

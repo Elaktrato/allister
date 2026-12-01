@@ -65,6 +65,9 @@ type entryForm struct {
 	// Error is a user-facing message; ExistingURL links the item when it
 	// is already in the list.
 	Error, ExistingURL string
+	// ListedOOB marks the search result as in the list, out of band: set on
+	// the answer "already in your list" to a dialog opened from the search.
+	ListedOOB *searchCard
 }
 
 // progressContext is what the entry form needs of the item: its active
@@ -550,6 +553,7 @@ func (s *server) getAdd(w http.ResponseWriter, r *http.Request, pluginID string)
 	f.Action = carry.on(f.Action)
 	if t.entry != nil {
 		f.Error, f.ExistingURL = alreadyInList(t.kind), itemURL(m, t.ref.Source, t.ref.ID, t.kind.Key)
+		f.ListedOOB = t.listedCard()
 		s.renderPartialStatus(w, http.StatusConflict, "item", "add_dialog", f)
 		return
 	}
@@ -666,7 +670,20 @@ func (s *server) attachEntry(w http.ResponseWriter, r *http.Request, t *addTarge
 func (s *server) addConflict(w http.ResponseWriter, r *http.Request, t *addTarget, v entryValues) {
 	f := t.form(v)
 	f.Error, f.ExistingURL = alreadyInList(t.kind), itemURL(t.man, t.ref.Source, t.ref.ID, t.kind.Key)
+	if isPartialRequest(r) {
+		f.ListedOOB = t.listedCard()
+	}
 	s.addDialog(w, r, t, f, http.StatusConflict)
+}
+
+// listedCard is the search result's button as "In your list" (the result the
+// dialog was opened from), nil for a dialog that did not come from the search.
+func (t *addTarget) listedCard() *searchCard {
+	if !t.fromSearch {
+		return nil
+	}
+	return &searchCard{DomID: resultDomID(t.man.ID, t.ref.Source, t.resultID), InList: true,
+		Href: itemURL(t.man, t.ref.Source, t.resultID, t.kind.Key)}
 }
 
 // enqueueSync enqueues the plugin's sync job of a newly saved item, if the
