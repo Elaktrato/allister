@@ -199,12 +199,12 @@
     </li>
     {{end}}
 
-    {{with .Goals}}
+    {{if .Goals.Goals}}
     <li data-card="goals" class="relative w-[85%] max-w-xs shrink-0 snap-start overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:w-72">
       {{template "review_glow" 2}}
       <div class="relative">
         {{template "review_kicker" "Goals"}}
-        {{template "review_goals" .}}
+        {{template "review_goals" .Goals}}
       </div>
     </li>
     {{end}}
@@ -212,10 +212,11 @@
 </section>
 {{end}}
 
-{{/* goals as progress rings: reached or short (a []goalView) */}}
+{{/* goals as progress rings: reached or short (a reviewGoals; Scoped adds
+     each goal's scope) */}}
 {{define "review_goals"}}
 <ul class="mt-3 space-y-3">
-  {{range .}}
+  {{range .Goals}}
   <li data-goal="{{.ID}}" data-reached="{{.Reached}}" class="flex items-center gap-3">
     <svg viewBox="0 0 36 36" aria-hidden="true" class="h-12 w-12 shrink-0 -rotate-90">
       <circle cx="18" cy="18" r="15.9155" fill="none" stroke="currentColor" stroke-width="3.5" stroke-opacity="0.15" class="text-slate-500"/>
@@ -223,7 +224,7 @@
     </svg>
     <div class="min-w-0">
       <p class="flex items-center gap-1 font-medium text-slate-100">{{if .Reached}}<span class="icon text-[1rem] text-emerald-400" aria-hidden="true">check_circle</span>{{else}}<span class="icon text-[1rem] text-slate-400" aria-hidden="true">hourglass_empty</span>{{end}}<span class="min-w-0 break-words">{{.Title}}</span></p>
-      <p class="text-xs text-slate-400"><span data-progress>{{.Progress}}</span> · {{if .Reached}}reached{{else}}short{{end}}</p>
+      <p class="text-xs text-slate-400">{{if $.Scoped}}{{.Scope}} · {{end}}<span data-progress>{{.Progress}}</span> · {{if .Reached}}reached{{else}}short{{end}}</p>
     </div>
   </li>
   {{end}}
@@ -264,7 +265,7 @@
         <p class="text-sm text-slate-300">{{.MostFinishedCount}} finished</p>
         {{with .Finished}}
         <svg viewBox="0 0 100 10" preserveAspectRatio="none" role="img" aria-label="Finished entries per plugin" class="mt-5 h-4 w-full">
-          {{range .}}<rect x="{{.X}}" y="0" width="{{.Width}}" height="10" fill="currentColor" class="{{template "review_hue" .Hue}}"><title>{{.Name}}: {{.Count}}</title></rect>{{end}}
+          {{range .}}<rect x="{{.XAttr}}" y="0" width="{{.WidthAttr}}" height="10" fill="currentColor" class="{{template "review_hue" .Hue}}"><title>{{.Name}}: {{.Count}}</title></rect>{{end}}
         </svg>
         <ul class="mt-3 space-y-1 text-sm">
           {{range .}}<li class="flex items-center gap-2"><svg viewBox="0 0 10 10" aria-hidden="true" class="h-2.5 w-2.5 shrink-0 {{template "review_hue" .Hue}}"><circle cx="5" cy="5" r="5" fill="currentColor"/></svg><span class="min-w-0 flex-1 truncate">{{.Name}}</span><span class="tabular-nums text-slate-300">{{.Count}}</span></li>{{end}}
@@ -297,7 +298,7 @@
           </svg>
           <p><span class="block text-3xl font-bold tracking-tight text-white"><span data-goals-reached>{{.GoalsReached}} of {{.GoalsTotal}}</span></span><span class="text-sm text-slate-300">reached</span></p>
         </div>
-        {{with .Goals}}{{template "review_goals" .}}{{end}}
+        {{if .Goals.Goals}}{{template "review_goals" .Goals}}{{end}}
       </div>
     </li>
     {{end}}

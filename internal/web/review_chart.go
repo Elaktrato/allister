@@ -255,3 +255,13 @@ func buildSegments(parts []segmentInput) []segment {
 	}
 	return out
 }
+
+// XAttr and WidthAttr are the segment's x and width as SVG attributes, with
+// at most two decimals.
+func (s segment) XAttr() string     { return svgNum(s.X) }
+func (s segment) WidthAttr() string { return svgNum(s.Width) }
+
+// svgNum formats v with at most two decimals ("33.33", "0").
+func svgNum(v float64) string {
+	return strconv.FormatFloat(math.Round(v*100)/100, 'f', -1, 64)
+}

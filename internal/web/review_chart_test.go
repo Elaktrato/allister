@@ -113,3 +113,11 @@ func TestBuildSegments(t *testing.T) {
 		t.Fatal("nothing finished, no segments")
 	}
 }
+
+// TestSegmentAttributes: the stacked bar's attributes carry two decimals.
+func TestSegmentAttributes(t *testing.T) {
+	segs := buildSegments([]segmentInput{{Name: "a", Count: 1}, {Name: "b", Count: 2}})
+	if segs[0].XAttr() != "0" || segs[0].WidthAttr() != "33.33" || segs[1].XAttr() != "33.33" || segs[1].WidthAttr() != "66.67" {
+		t.Fatalf("attributes %q %q %q %q", segs[0].XAttr(), segs[0].WidthAttr(), segs[1].XAttr(), segs[1].WidthAttr())
+	}
+}

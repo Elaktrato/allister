@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -139,8 +140,9 @@ func TestReviewPageCards(t *testing.T) {
 	if i, j, k := strings.Index(top, "Earthsea"), strings.Index(top, "Dune"), strings.Index(top, "Hyperion"); i < 0 || j < i || k < j {
 		t.Errorf("top entries order in %s", top)
 	}
-	mustContain(t, top, `src="/covers/earthsea.jpg"`, `href="/book/books/b1"`)
-	mustNotContain(t, top, "img.example", "Reread")
+	// covers show like on every other page: local files and remote URLs
+	mustContain(t, top, `src="/covers/earthsea.jpg"`, `href="/book/books/b1"`, `src="https://img.example/dune.jpg"`)
+	mustNotContain(t, top, "Reread")
 	if got := dataText(t, book, "data-rewatches"); got != "1" {
 		t.Errorf("rewatches %q", got)
 	}
@@ -216,4 +218,30 @@ func TestStatsLinksReviewYears(t *testing.T) {
 	b := e.get("/stats").Body.String()
 	mustContain(t, b, `href="/review/2026"`, `href="/review/2025"`)
 	mustNotContain(t, b, `href="/review/2024"`)
+}
+
+// TestReviewCompareCountsVisibleGoals: every goal the comparison counts is
+// on the page: a plugin without a row this year lists its goals in the
+// comparison; a disabled plugin's goals are neither listed nor counted.
+func TestReviewCompareCountsVisibleGoals(t *testing.T) {
+	e := seedReview(t)
+	ctx := context.Background()
+	shows, err := e.lib.SaveGoal(ctx, library.Goal{Year: 2026, PluginID: "tv", Metric: library.GoalFinished, Target: 2, Label: "Two shows"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmp := reviewSection(t, e.get("/review/2026").Body.String(), "data-compare")
+	li := goalHTML(t, cmp, shows.ID)
+	mustContain(t, li, "Two shows", "TV", `data-reached="false"`)
+	if got := dataText(t, cmp, "data-goals-reached"); got != "1 of 4" {
+		t.Errorf("goals reached %q", got)
+	}
+	if err := e.reg.SetEnabled(ctx, "tv", false); err != nil {
+		t.Fatal(err)
+	}
+	cmp = reviewSection(t, e.get("/review/2026").Body.String(), "data-compare")
+	mustNotContain(t, cmp, `data-goal="`+strconv.FormatInt(shows.ID, 10)+`"`)
+	if got := dataText(t, cmp, "data-goals-reached"); got != "1 of 3" {
+		t.Errorf("goals reached without tv %q", got)
+	}
 }

@@ -48,7 +48,14 @@ type reviewRow struct {
 	Ratings         *reviewRatings
 	Rewatch         *reviewRewatch
 	// Goals are the plugin's goals of the year (on its first row only).
-	Goals []goalView
+	Goals reviewGoals
+}
+
+// reviewGoals is a goals card's list; Scoped names each goal's scope (the
+// comparison lists goals of several scopes).
+type reviewGoals struct {
+	Goals  []goalView
+	Scoped bool
 }
 
 // reviewTotal is the total card: the time (HasTime: the kind measures it)
@@ -76,7 +83,7 @@ type genreBar struct {
 	Rank, Pct    int
 }
 
-// reviewEntry is one entry on a card. Cover is a local cover's URL only.
+// reviewEntry is one entry on a card. Cover is its cover's URL (covers.Src).
 type reviewEntry struct {
 	Rank               int
 	Title, Href, Cover string
@@ -101,8 +108,10 @@ type reviewRewatch struct {
 
 // reviewCompare is the comparison across the plugins: the time per plugin,
 // the finished entries per plugin as one stacked bar, the most finished
-// plugin, the top genre everywhere and the goals reached overall (Goals are
-// the goals that cover everything).
+// plugin, the top genre everywhere and the goals reached overall over every
+// visible goal of the year. Goals lists those no row shows: the goals that
+// cover everything and those of an enabled plugin without a row this year,
+// so every counted goal is on the page.
 type reviewCompare struct {
 	Time                     []shareBar
 	Finished                 []segment
@@ -111,7 +120,7 @@ type reviewCompare struct {
 	TopGenre                 string
 	GoalsReached, GoalsTotal int
 	GoalsPct                 int
-	Goals                    []goalView
+	Goals                    reviewGoals
 }
 
 func reviewURL(year int) string { return "/review/" + strconv.Itoa(year) }
@@ -203,6 +212,7 @@ func (s *server) fillReview(ctx context.Context, v *reviewPage) error {
 		kinds[sk.PluginID+"/"+sk.Kind.Key] = sk.Kind
 	}
 	seen := map[string]bool{}
+	shown := make([]bool, len(goals))
 	for _, ky := range rv.Kinds {
 		m, k := manifests[ky.PluginID], kinds[ky.PluginID+"/"+ky.Kind]
 		row := reviewRowOf(ky, m, k, byItem, v.Year, now)
@@ -210,13 +220,14 @@ func (s *server) fillReview(ctx context.Context, v *reviewPage) error {
 			seen[ky.PluginID] = true
 			for i, g := range goals {
 				if g.PluginID == ky.PluginID {
-					row.Goals = append(row.Goals, views[i])
+					row.Goals.Goals = append(row.Goals.Goals, views[i])
+					shown[i] = true
 				}
 			}
 		}
 		v.Rows = append(v.Rows, row)
 	}
-	v.Compare = reviewCompareOf(rv, manifests, goals, views)
+	v.Compare = reviewCompareOf(rv, manifests, views, shown)
 	return nil
 }
 
@@ -296,16 +307,14 @@ func reviewRowOf(ky stats.KindYear, m plugin.Manifest, k plugin.KindDef, byItem 
 	return row
 }
 
-// reviewEntryOf is one entry of a card: its title, its item page, its local
-// cover (a remote one is left out), its rating and finish day.
+// reviewEntryOf is one entry of a card: its title, its item page, its
+// cover (covers.Src, as on every page), its rating and finish day.
 func reviewEntryOf(te stats.TopEntry, rank int, m plugin.Manifest, byItem map[int64]library.Row) reviewEntry {
 	e := reviewEntry{Rank: rank, Title: te.Title, Finished: te.FinishedOn.Format("2 Jan")}
 	if row, ok := byItem[te.ItemID]; ok {
 		e.Href = itemURL(m, row.Item.Source, row.Item.SourceID, row.Item.Kind)
 	}
-	if te.Cover != "" && !strings.HasPrefix(te.Cover, "http://") && !strings.HasPrefix(te.Cover, "https://") {
-		e.Cover = covers.Src(te.Cover)
-	}
+	e.Cover = covers.Src(te.Cover)
 	if te.Rating != nil {
 		e.Rated = true
 		e.Rating = strconv.Itoa(*te.Rating)
@@ -314,7 +323,8 @@ func reviewEntryOf(te stats.TopEntry, rank int, m plugin.Manifest, byItem map[in
 }
 
 // reviewCompareOf builds the comparison across the plugins.
-func reviewCompareOf(rv stats.Review, manifests map[string]plugin.Manifest, goals []library.Goal, views []goalView) *reviewCompare {
+// views are every visible goal of the year; shown marks those a row shows.
+func reviewCompareOf(rv stats.Review, manifests map[string]plugin.Manifest, views []goalView, shown []bool) *reviewCompare {
 	name := func(id string) string { return reviewPluginName(manifests[id], id) }
 	c := &reviewCompare{Time: buildShareBars(rv.All.TimeByPlugin, name), TopGenre: rv.All.TopGenre}
 	var parts []segmentInput
@@ -334,12 +344,13 @@ func reviewCompareOf(rv stats.Review, manifests map[string]plugin.Manifest, goal
 		c.MostFinishedCount = parts[index[id]].Count
 	}
 	c.GoalsTotal = len(views)
+	c.Goals.Scoped = true
 	for i, gv := range views {
 		if gv.Reached {
 			c.GoalsReached++
 		}
-		if goals[i].PluginID == "" {
-			c.Goals = append(c.Goals, gv)
+		if !shown[i] {
+			c.Goals.Goals = append(c.Goals.Goals, gv)
 		}
 	}
 	if c.GoalsTotal > 0 {
