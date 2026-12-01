@@ -1302,3 +1302,43 @@ func (l *Library) FlaggedItems(ctx context.Context, pluginID, kind, key string) 
 	}
 	return out, nil
 }
+
+// ListedSourceIDs returns which of the source ids ids (of source, kind and
+// pluginID) are in the list, in one query: an item with an entry under that
+// identity (or under an alias of a merged item). Search results use it to
+// show "In your list".
+func (l *Library) ListedSourceIDs(ctx context.Context, pluginID, kind, source string, ids []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	marks := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	args := []any{pluginID, kind, source}
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	args = append(args, pluginID, kind, source)
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	//nolint:gosec // G202: only placeholders are joined into the SQL; values are bound
+	rows, err := l.db.QueryContext(ctx, `SELECT i.source_id FROM items i JOIN entries e ON e.item_id = i.id
+		WHERE i.plugin_id = ? AND i.kind = ? AND i.source = ? AND i.source_id IN (`+marks+`)
+		UNION SELECT a.source_id FROM item_aliases a JOIN entries e ON e.item_id = a.item_id
+		WHERE a.plugin_id = ? AND a.kind = ? AND a.source = ? AND a.source_id IN (`+marks+`)`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("listed source ids: %w", err)
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("listed source ids: %w", err)
+		}
+		out[id] = true
+	}
+	if err := closeRows(rows); err != nil {
+		return nil, fmt.Errorf("listed source ids: %w", err)
+	}
+	return out, nil
+}

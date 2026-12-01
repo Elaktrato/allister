@@ -391,6 +391,12 @@ func (s *server) attachToSeries(w http.ResponseWriter, r *http.Request, t *addTa
 // now, after the add has its final item), else to the custom list, else to
 // the plugin's list.
 func (s *server) addFinished(w http.ResponseWriter, r *http.Request, t *addTarget, item int64, ser *library.Series, lst *library.List) {
+	if t.fromSearch && ser == nil && lst == nil && isPartialRequest(r) {
+		// stay on the search: close the dialog, mark the result
+		s.renderPartial(w, "search", "search_added", searchCard{DomID: resultDomID(t.man.ID, t.ref.Source, t.resultID), InList: true,
+			Href: itemURL(t.man, t.ref.Source, t.resultID, t.kind.Key)})
+		return
+	}
 	if lst != nil {
 		if !s.joinAfterAdd(w, r, lst, item, t.overviewURL()) {
 			return

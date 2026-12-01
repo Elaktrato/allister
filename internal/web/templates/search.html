@@ -1,2 +1,3 @@
 {{define "title"}}{{.Heading}} - Allister{{end}}
-{{define "content"}}{{template "search_panel" .}}{{end}}
+{{define "content"}}{{template "search_panel" .}}
+<div id="dialog-slot" data-swap-statuses="{{dialogStatuses}}"></div>{{end}}

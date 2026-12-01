@@ -16,7 +16,7 @@
       {{if .Badge}}<span data-source-badge class="self-start rounded bg-slate-800 px-2 py-0.5 text-xs text-slate-300">{{.Badge}}</span>{{end}}
       {{if .Meta}}<p class="text-sm text-slate-400">{{.Meta}}</p>{{end}}
       {{if .Text}}<p class="text-sm text-slate-300">{{.Text}}</p>{{end}}
-      <a href="{{.Href}}" class="mt-auto self-start rounded bg-indigo-600 px-3 py-1 text-sm font-medium hover:bg-indigo-500">Add</a>
+      {{template "search_add_button" .}}
     </div>
   </li>
   {{end}}
@@ -28,3 +28,8 @@
 {{end}}
 <p class="mt-6 text-sm"><a href="{{.ManualURL}}" class="text-indigo-400 hover:underline">Can't find it? Add manually</a></p>
 {{end}}
+
+{{define "search_add_button"}}{{if .InList}}<a id="{{.DomID}}" href="{{.Href}}" class="mt-auto self-start rounded border border-slate-700 px-3 py-1 text-sm text-indigo-300 hover:bg-slate-800">In your list ✓</a>{{else if .AddURL}}<a id="{{.DomID}}" href="{{.Href}}" hx-get="{{.AddURL}}" hx-target="#dialog-slot" hx-swap="innerHTML" class="mt-auto self-start rounded bg-indigo-600 px-3 py-1 text-sm font-medium hover:bg-indigo-500">Add</a>{{else}}<a id="{{.DomID}}" href="{{.Href}}" class="mt-auto self-start rounded bg-indigo-600 px-3 py-1 text-sm font-medium hover:bg-indigo-500">Add</a>{{end}}{{end}}
+
+{{/* the answer of a successful add from the search: an empty dialog slot plus the result's button, swapped out of band */}}
+{{define "search_added"}}<a id="{{.DomID}}" hx-swap-oob="true" href="{{.Href}}" class="mt-auto self-start rounded border border-slate-700 px-3 py-1 text-sm text-indigo-300 hover:bg-slate-800">In your list ✓</a>{{end}}

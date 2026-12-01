@@ -8,6 +8,7 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 
 ### Added
 
+- **Adding from the search in place.** "Add" on a search result opens the add dialog over the results, so you can add several items in a row without leaving the search. Saving closes the dialog and turns that result's button into "In your list ✓"; results already in your list show it from the start. Without JavaScript, or in a search for a series or custom list, the button still goes to the item page.
 - **Year in review.** `/review/{year}` looks back at a calendar year per plugin (total time and units, top genres and the biggest climber, a month chart, top entries, ratings, repeat runs, goals) and across all plugins, with the Statistics page's numbers. The Statistics page links every year with a finished entry.
 - **Share cards.** Every row of the year in review and the comparison have a card for sharing, shown in your theme and downloadable as a 1080 by 1350 PNG (or as a self-contained SVG with the font and local covers embedded) at `/review/{year}/share/{name}.svg`.
 - **Yearly goals.** `/goals` sets targets for a calendar year (finished entries, hours, units, or entries finished from the backlog), for everything or one plugin, with progress on the goals page, the home page and the Statistics page. Migration 00025.
