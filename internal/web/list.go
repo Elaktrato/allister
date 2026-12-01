@@ -379,7 +379,7 @@ func (s *server) rowView(m plugin.Manifest, row library.Row, ret string, cols []
 		v.Title = "(untitled)"
 	}
 	for _, c := range cols {
-		cell := rowCell{Core: c.Core, Hide: c.Hide}
+		cell := rowCell{Core: c.Core, Hide: phoneHide(c)}
 		switch c.Core {
 		case "":
 			cell.Text, _ = fieldText(c.Field, it.Fields[c.Key])
@@ -542,7 +542,7 @@ func (s *server) buildList(r *http.Request, m plugin.Manifest, lq listQuery) (li
 		if key := columnSort(k, c); key != "" {
 			h = sortHead(m, k.Key, lq.Status, lq.View, f, lq.Length, key, c.Label)
 		}
-		h.Hide = c.Hide
+		h.Hide = phoneHide(c)
 		v.Head.Columns = append(v.Head.Columns, h)
 	}
 	rowRet := ret

@@ -31,7 +31,7 @@
         <form method="post" action="{{.IncrementURL}}" hx-post="{{.IncrementURL}}" hx-target="closest [data-card]" hx-swap="outerHTML" class="inline shrink-0">
           <input type="hidden" name="return" value="{{.Return}}">
           <input type="hidden" name="view" value="cards">
-          <button type="submit" class="rounded bg-slate-800/80 px-2 py-0.5 text-sm hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label="{{.IncrementLabel}}">+1</button>
+          <button type="submit" class="inline-flex min-h-11 min-w-11 items-center justify-center rounded bg-slate-800/80 px-2 py-0.5 text-sm hover:bg-slate-700 focus:outline-none sm:min-h-0 sm:min-w-0 focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label="{{.IncrementLabel}}">+1</button>
         </form>
         {{end}}
         {{with .NoteURL}}<a href="{{.}}" hx-get="{{.}}" hx-target="#dialog-slot" hx-swap="innerHTML" class="rounded bg-slate-800/80 px-1.5 py-0.5 text-indigo-300 hover:bg-slate-700 hover:underline">{{$.NoteLabel}}</a>{{end}}
