@@ -41,6 +41,7 @@ type Service struct {
 
 	mu      sync.Mutex
 	css     []byte
+	res     Resolved // the effective appearance css was rendered from
 	version string
 }
 
@@ -146,29 +147,44 @@ func (s *Service) Resolved(ctx context.Context) Resolved {
 // the versioned URL changes exactly when the CSS does). It is cached until
 // a change, unless a read failed.
 func (s *Service) Stylesheet(ctx context.Context) (css []byte, version string) {
+	_, css, version = s.snapshot(ctx)
+	return css, version
+}
+
+// Snapshot returns the effective appearance together with the version of the
+// stylesheet rendered from that very state, so a file derived from the colours
+// (an icon, the manifest) is cached under the version it was computed from
+// even when a setting changes meanwhile.
+func (s *Service) Snapshot(ctx context.Context) (res Resolved, version string) {
+	res, _, version = s.snapshot(ctx)
+	return res, version
+}
+
+func (s *Service) snapshot(ctx context.Context) (res Resolved, css []byte, version string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.css != nil {
-		return s.css, s.version
+		return s.res, s.css, s.version
 	}
 	c, err1 := s.StoredConfig(ctx)
 	fonts, err2 := s.uploads(ctx)
+	res = Resolve(c, fonts)
 	css = CSS(c, fonts)
 	sum := sha256.Sum256(css)
 	version = hex.EncodeToString(sum[:8])
 	if err1 == nil && err2 == nil {
 		// kept only when everything was read: after a read error the
 		// defaults are served but the next request reads again
-		s.css, s.version = css, version
+		s.css, s.res, s.version = css, res, version
 	}
-	return css, version
+	return res, css, version
 }
 
 // Invalidate drops the cached stylesheet (after any change, also one made
 // behind the service's back such as a restore).
 func (s *Service) Invalidate() {
 	s.mu.Lock()
-	s.css, s.version = nil, ""
+	s.css, s.res, s.version = nil, Resolved{}, ""
 	s.mu.Unlock()
 }
 

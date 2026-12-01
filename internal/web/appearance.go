@@ -32,8 +32,8 @@ func (s *server) mountAppearance(mux *http.ServeMux) {
 // URL carries the stylesheet's content hash, so a change takes effect on
 // the next page and the file itself can be cached forever.
 func (s *server) appearanceLink(ctx context.Context) []byte {
-	_, v := s.appearance.Stylesheet(ctx)
-	return append([]byte(`<link rel="stylesheet" href="/appearance.css?v=`+template.HTMLEscapeString(v)+`">`+"\n  "), s.iconLinks(ctx, v)...)
+	res, v := s.appearance.Snapshot(ctx) // one state for the stylesheet and the icon colours
+	return append([]byte(`<link rel="stylesheet" href="/appearance.css?v=`+template.HTMLEscapeString(v)+`">`+"\n  "), s.iconLinks(res, v)...)
 }
 
 // getAppearanceCSS serves the generated stylesheet. The current version

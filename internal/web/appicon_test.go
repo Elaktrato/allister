@@ -15,6 +15,8 @@ import (
 	"github.com/allister/allister/internal/appearance"
 )
 
+var hexColor = regexp.MustCompile(`^#[0-9a-f]{6}$`)
+
 type manifestIcon struct {
 	Src, Sizes, Type, Purpose string
 }
@@ -94,12 +96,40 @@ func TestManifestFollowsAppearance(t *testing.T) {
 		}
 	}
 
+	// every shipped preset (and the system one): valid colours that are the preset's tokens
+	ids := []string{appearance.SystemPreset}
+	for _, p := range appearance.Presets {
+		ids = append(ids, p.ID)
+	}
+	for _, id := range ids {
+		if err := e.srv.appearance.SetPreset(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		res := appearance.Resolve(appearance.Config{Preset: id}, nil)
+		m := e.manifest(t)
+		for _, c := range []string{m.ThemeColor, m.BackgroundColor} {
+			if _, ok := parseHex(c); !ok || !hexColor.MatchString(c) {
+				t.Errorf("%s: manifest colour %q is not #rrggbb", id, c)
+			}
+		}
+		if m.ThemeColor != res.Colors["bg"] || m.BackgroundColor != res.Colors["bg"] {
+			t.Errorf("%s: manifest %s/%s, want the bg token %s", id, m.ThemeColor, m.BackgroundColor, res.Colors["bg"])
+		}
+		// the icons are drawn from the accent tokens, which must parse
+		for _, tok := range []string{"accent", "accent-text"} {
+			if _, ok := parseHex(res.Colors[tok]); !ok {
+				t.Errorf("%s: token %s = %q is not #rrggbb", id, tok, res.Colors[tok])
+			}
+		}
+		// the head carries the theme colour too (the system preset both variants)
+		head := e.get("/").Body.String()
+		mustContain(t, head, `<meta name="theme-color" content="`+res.Colors["bg"]+`"`)
+		if id == appearance.SystemPreset {
+			mustContain(t, head, `content="`+res.Light["bg"]+`" media="(prefers-color-scheme: light)"`)
+		}
+	}
 	if err := e.srv.appearance.SetPreset(ctx, "paper"); err != nil {
 		t.Fatal(err)
-	}
-	paper, _ := appearance.PresetByID("paper")
-	if m := e.manifest(t); m.ThemeColor != paper.Colors["bg"] || m.BackgroundColor != paper.Colors["bg"] {
-		t.Errorf("paper: %+v", m)
 	}
 
 	pal := appearance.Palette{}
@@ -318,3 +348,71 @@ func TestIconPathsArePublic(t *testing.T) {
 		}
 	}
 }
+
+func TestParseHexRefusesWhatIsNotRRGGBB(t *testing.T) {
+	if c, ok := parseHex("#aa2200"); !ok || c != (color.NRGBA{0xaa, 0x22, 0x00, 0xff}) {
+		t.Fatalf("%v %v", c, ok)
+	}
+	for _, bad := range []string{"", "aa2200", "#aa220", "#aa22000", "#gg2200", "red"} {
+		if _, ok := parseHex(bad); ok {
+			t.Errorf("%q parsed", bad)
+		}
+	}
+}
+
+// flipStore answers a different preset on every read, as if the setting
+// changed between two reads of one request.
+type flipStore struct {
+	n   int
+	ids []string
+}
+
+func (f *flipStore) Get(_ context.Context, key string) (string, bool, error) {
+	if key != appearance.KeyPreset {
+		return "", false, nil
+	}
+	f.n++
+	return f.ids[f.n%len(f.ids)], true, nil
+}
+func (f *flipStore) Set(context.Context, string, string) error { return nil }
+
+// TestManifestAndIconsUseOneAppearanceSnapshot: even when the setting
+// changes between the reads, the version a file is served and cached under
+// belongs to the colours it was drawn with.
+func TestManifestAndIconsUseOneAppearanceSnapshot(t *testing.T) {
+	e := newEnv(t)
+	byVersion := map[string]string{} // stylesheet version -> bg of that preset
+	for _, id := range []string{"midnight", "paper"} {
+		_, v := appearance.NewService(&mapPresetStore{id}, nil).Stylesheet(context.Background())
+		byVersion[v] = appearance.Resolve(appearance.Config{Preset: id}, nil).Colors["bg"]
+	}
+	e.srv.appearance = appearance.NewService(&flipStore{ids: []string{"midnight", "paper"}}, nil)
+	for i := 0; i < 4; i++ {
+		e.srv.appearance.Invalidate()
+		rec := e.get("/manifest.webmanifest")
+		var doc struct {
+			ThemeColor string `json:"theme_color"`
+			Icons      []struct{ Src string }
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+			t.Fatal(err)
+		}
+		v := strings.TrimPrefix(doc.Icons[0].Src[strings.Index(doc.Icons[0].Src, "?v="):], "?v=")
+		if want, ok := byVersion[v]; !ok || want != doc.ThemeColor {
+			t.Fatalf("round %d: manifest colour %s under version %s (known: %v)", i, doc.ThemeColor, v, byVersion)
+		}
+		if et := rec.Header().Get("ETag"); et != `"`+v+`"` {
+			t.Fatalf("round %d: ETag %s, links carry %s", i, et, v)
+		}
+	}
+}
+
+type mapPresetStore struct{ preset string }
+
+func (m *mapPresetStore) Get(_ context.Context, key string) (string, bool, error) {
+	if key == appearance.KeyPreset {
+		return m.preset, true, nil
+	}
+	return "", false, nil
+}
+func (m *mapPresetStore) Set(context.Context, string, string) error { return nil }

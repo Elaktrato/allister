@@ -47,3 +47,13 @@ func TestBaseLayoutSafeArea(t *testing.T) {
 	b := e.get("/anime").Body.String()
 	mustContain(t, b, "viewport-fit=cover", "pb-[env(safe-area-inset-bottom)]", "pl-[env(safe-area-inset-left)]", "pr-[env(safe-area-inset-right)]")
 }
+
+// TestFloatingBulkBarKeepsClearOfTheHomeIndicator: the classes app.js applies
+// while the bar floats at the bottom carry the bottom safe-area padding (the
+// template holds the string, so Tailwind generates the class).
+func TestFloatingBulkBarKeepsClearOfTheHomeIndicator(t *testing.T) {
+	fe := newFixtureEnv(t)
+	fe.bulkBooks(t, []string{"Alpha"}, []library.Status{library.Planned})
+	body := fe.get("/book").Body.String()
+	mustContain(t, body, `data-float-class="fixed inset-x-0 bottom-0 z-50 pb-[max(0.75rem,env(safe-area-inset-bottom))]"`)
+}

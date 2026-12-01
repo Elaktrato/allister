@@ -8,7 +8,7 @@
       rows partial copies the new parameters and count from the rows'
       data-bulk-state. */}}
 {{define "bulk_bar"}}
-<form id="bulk-form" method="post" action="{{.Action}}" data-bulk-bar data-bulk-total="{{.Total}}" data-float-class="fixed inset-x-0 bottom-0 z-50" class="mt-4 rounded-lg border border-slate-700 bg-slate-950 p-3">
+<form id="bulk-form" method="post" action="{{.Action}}" data-bulk-bar data-bulk-total="{{.Total}}" data-float-class="fixed inset-x-0 bottom-0 z-50 pb-[max(0.75rem,env(safe-area-inset-bottom))]" class="mt-4 rounded-lg border border-slate-700 bg-slate-950 p-3">
   <input type="hidden" name="list" value="{{.List}}" data-bulk-list>
   <input type="hidden" name="scope" value="ids" data-bulk-scope>
   <div class="flex flex-wrap items-center gap-3 text-sm">

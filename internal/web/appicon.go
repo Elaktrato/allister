@@ -2,7 +2,6 @@ package web
 
 import (
 	"bytes"
-	"context"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -32,8 +31,11 @@ const (
 	// ribbonPath and aPath are the SVG forms of ribbon and A.
 	ribbonPath = "M30 18h36v62l-18-12-18 12z"
 	aPath      = "M40 56l8-22 8 22M43 49h10"
-	// maskableScale keeps the ribbon (and A) inside the 80% safe zone of a
-	// maskable icon: its half diagonal is about 36 of the 38.4 units.
+	// maskableScale shrinks the logo of the maskable icon. Its safe zone is
+	// the circle of 40% of the width (radius 38.4 of the 96 units); the
+	// ribbon's farthest corner is about 36.7 units from the centre, so it
+	// would fit unscaled, and 0.9 (about 33) leaves a margin for launchers
+	// that crop a little more.
 	maskableScale = 0.9
 	samples       = 4 // supersampling per axis
 )
@@ -134,13 +136,25 @@ func renderLogo(size int, l logoSpec, accent, ribbon color.NRGBA) *image.NRGBA {
 	return img
 }
 
-func parseHex(s string) color.NRGBA {
-	var c color.NRGBA
-	if len(s) == 7 && s[0] == '#' {
-		v, _ := strconv.ParseUint(s[1:], 16, 32)
-		c = color.NRGBA{uint8(v >> 16 & 0xff), uint8(v >> 8 & 0xff), uint8(v & 0xff), 0xff}
+func parseHex(s string) (color.NRGBA, bool) {
+	if len(s) != 7 || s[0] != '#' {
+		return color.NRGBA{}, false
 	}
-	return c
+	v, err := strconv.ParseUint(s[1:], 16, 32)
+	if err != nil {
+		return color.NRGBA{}, false
+	}
+	return color.NRGBA{uint8(v >> 16 & 0xff), uint8(v >> 8 & 0xff), uint8(v & 0xff), 0xff}, true
+}
+
+// hexOr is the colour s, or def when s is not a #rrggbb value (tokens are
+// validated, so only a corrupt palette gets here; the icon is then drawn in
+// the fallback instead of transparent).
+func hexOr(s string, def color.NRGBA) color.NRGBA {
+	if c, ok := parseHex(s); ok {
+		return c
+	}
+	return def
 }
 
 // logoSVG is the vector logo; plain is the ribbon-only form.
@@ -200,7 +214,7 @@ func (k iconKit) png(size int, l logoSpec) []byte {
 	if size < smallLogoPx {
 		l.withA = false
 	}
-	return encodePNG(renderLogo(size, l, parseHex(k.accent), parseHex(k.ribbon)))
+	return encodePNG(renderLogo(size, l, hexOr(k.accent, color.NRGBA{0x4f, 0x46, 0xe5, 0xff}), hexOr(k.ribbon, color.NRGBA{0xff, 0xff, 0xff, 0xff})))
 }
 
 // iconAssets are the served icon files (path -> content type and render).
@@ -267,9 +281,10 @@ func serveVersioned(w http.ResponseWriter, r *http.Request, version, ctype strin
 func (s *server) mountIcons(mux *http.ServeMux) {
 	for path, a := range iconAssets {
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
-			_, v := s.appearance.Stylesheet(r.Context())
+			// one snapshot: the version and the colours come from the same state
+			res, v := s.appearance.Snapshot(r.Context())
 			serveVersioned(w, r, v, a.ctype, func() []byte {
-				return iconFiles.get(v, path, func() []byte { return a.render(kitOf(s.appearance.Resolved(r.Context()))) })
+				return iconFiles.get(v, path, func() []byte { return a.render(kitOf(res)) })
 			})
 		})
 	}
@@ -277,8 +292,8 @@ func (s *server) mountIcons(mux *http.ServeMux) {
 }
 
 func (s *server) getManifest(w http.ResponseWriter, r *http.Request) {
-	_, v := s.appearance.Stylesheet(r.Context())
-	k := kitOf(s.appearance.Resolved(r.Context()))
+	res, v := s.appearance.Snapshot(r.Context())
+	k := kitOf(res)
 	serveVersioned(w, r, v, "application/manifest+json", func() []byte {
 		type icon struct {
 			Src     string `json:"src"`
@@ -309,9 +324,9 @@ func (s *server) getManifest(w http.ResponseWriter, r *http.Request) {
 // iconLinks is the head markup for the icons, the manifest and the theme
 // colour (the system preset gets a light and a dark variant). Colours are
 // validated hex values; the version is a hex hash.
-func (s *server) iconLinks(ctx context.Context, version string) []byte {
+func (s *server) iconLinks(res appearance.Resolved, version string) []byte {
 	q := "?v=" + template.HTMLEscapeString(version)
-	k := kitOf(s.appearance.Resolved(ctx))
+	k := kitOf(res)
 	var b strings.Builder
 	fmt.Fprintf(&b, `<link rel="icon" type="image/svg+xml" href="/favicon.svg%s">`+"\n  ", q)
 	fmt.Fprintf(&b, `<link rel="icon" sizes="32x32" href="/favicon.ico%s">`+"\n  ", q)
