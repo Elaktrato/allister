@@ -163,7 +163,7 @@ type server struct {
 
 // pageNames lists every page template (templates/<name>.html). Add a page by
 // dropping its file in templates/ and listing it here.
-var pageNames = []string{"calendar", "stats", "settings", "settings_appearance", "settings_plugins_page", "settings_plugin", "search", "item", "list", "series", "person", "manual_form", "details_form", "import", "error", "recommendations", "backup", "home", "settings_tags", "lists", "list_page", "changes", "bulk_confirm", "duplicates", "merge_pick", "settings_notify", "goals"}
+var pageNames = []string{"calendar", "stats", "settings", "settings_appearance", "settings_plugins_page", "settings_plugin", "search", "item", "list", "series", "person", "manual_form", "details_form", "import", "error", "recommendations", "backup", "home", "settings_tags", "lists", "list_page", "changes", "bulk_confirm", "duplicates", "merge_pick", "settings_notify", "goals", "review"}
 
 // pagePartials lists extra template files a page needs (also rendered alone
 // for htmx requests).
@@ -225,6 +225,7 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 	mux.HandleFunc("GET /calendar.ics", s.getCalendar)
 	mux.HandleFunc("GET /calendar", s.getCalendarPage)
 	mux.HandleFunc("GET /stats", s.getStats)
+	mux.HandleFunc("GET /review/{year}", s.getReview)
 	mux.HandleFunc("GET /version", getVersion)
 	mux.Handle("GET /static/", staticHandler())
 	if deps.CoversDir != "" {

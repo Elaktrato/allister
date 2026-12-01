@@ -233,18 +233,25 @@ func (s *server) goalList(ctx context.Context, year int, keep func(library.Goal)
 	}
 	loc := s.location(ctx)
 	for _, g := range goals {
-		id := strconv.FormatInt(g.ID, 10)
-		v := goalView{ID: g.ID, Title: goalTitle(g, s.deps.Library.GoalUnitLabel(g.PluginID)), Scope: s.goalScope(g.PluginID),
-			EditURL: goalsURL(year) + "&edit=" + id + "#goal-form", DeleteURL: "/goals/" + id + "/delete"}
-		if !gl.TooMany {
-			p, reached := stats.GoalProgress(g, inputs, year, loc)
-			v.Progress = goalProgressText(g, p)
-			v.Reached = reached
-			v.Pct = int(math.Min(100, math.Floor(p*100/float64(g.Target))))
-		}
-		gl.Goals = append(gl.Goals, v)
+		gl.Goals = append(gl.Goals, s.goalView(g, inputs, year, loc, !gl.TooMany))
 	}
 	return gl, nil
+}
+
+// goalView is one goal of year with its controls' links and, with progress
+// set, its progress over inputs (which must hold every enabled kind the goal
+// covers, unfiltered).
+func (s *server) goalView(g library.Goal, inputs []stats.Input, year int, loc *time.Location, progress bool) goalView {
+	id := strconv.FormatInt(g.ID, 10)
+	v := goalView{ID: g.ID, Title: goalTitle(g, s.deps.Library.GoalUnitLabel(g.PluginID)), Scope: s.goalScope(g.PluginID),
+		EditURL: goalsURL(year) + "&edit=" + id + "#goal-form", DeleteURL: "/goals/" + id + "/delete"}
+	if progress {
+		p, reached := stats.GoalProgress(g, inputs, year, loc)
+		v.Progress = goalProgressText(g, p)
+		v.Reached = reached
+		v.Pct = int(math.Min(100, math.Floor(p*100/float64(g.Target))))
+	}
+	return v
 }
 
 // goalForm is the typed state of the goal form.

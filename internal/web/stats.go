@@ -134,6 +134,9 @@ type statsPage struct {
 	// Goals are the selected calendar year's goals (nil without a year or
 	// goals).
 	Goals *goalList
+	// ReviewYears are the years with a finished entry up to the current
+	// one, newest first, each linked to its year in review.
+	ReviewYears []int
 }
 
 // statsScope lists the enabled media kinds in registry order.
@@ -168,6 +171,10 @@ func (s *server) getStats(w http.ResponseWriter, r *http.Request) {
 			s.internalError(w, r, err)
 			return
 		}
+	}
+	if v.ReviewYears, err = s.reviewYears(r.Context(), scope); err != nil {
+		s.internalError(w, r, err)
+		return
 	}
 	s.render(w, r, "stats", v)
 }

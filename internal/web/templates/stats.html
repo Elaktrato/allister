@@ -3,6 +3,7 @@
 <div class="mb-5">
   <h1 class="text-3xl font-semibold">Statistics</h1>
   <p class="mt-1 max-w-3xl text-sm text-slate-400">A period selects entries by their finished date; totals use the values stored on those entries today. Entries without a finished date appear only under All time. <a class="text-indigo-300 underline" href="/goals">Goals</a></p>
+  {{with .ReviewYears}}<p data-review-years class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"><span class="flex items-center gap-1 text-slate-400"><span class="icon text-[1rem] text-indigo-400" aria-hidden="true">auto_awesome</span>Year in review:</span>{{range .}}<a class="font-medium text-indigo-300 hover:underline" href="/review/{{.}}">{{.}}</a>{{end}}</p>{{end}}
 </div>
 
 {{if .NoKinds}}
