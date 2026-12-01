@@ -53,7 +53,7 @@ func TestAttentionPageGroupsProblems(t *testing.T) {
 	d.CoverURL = ""
 	delete(d.Fields, "pages")
 	delete(d.Fields, "year")
-	bare := fe.addFixture(t, "book", "book", d, library.Entry{Status: library.Active})
+	bare := fe.addFixture(t, "book", "book", d, library.Entry{Status: library.Completed, Rating: ip(6)})
 	fe.addFixture(t, "book", "book", fullBook("a4", "Fine One"), library.Entry{Status: library.Active})
 
 	rec := fe.get("/book/attention")
@@ -159,12 +159,15 @@ func TestAttentionFixesChangeOnlyTheirField(t *testing.T) {
 		}, "progress", url.Values{"action": {"total_to_progress"}},
 			func(s *snapshot) { s.Item.Fields["pages"] = plugin.FieldValue{Num: num(100)} }},
 		{"not_completed", func(fe *fixtureEnv) int64 {
-			return fe.addFixture(t, "book", "book", fullBook("p3", "P3"), library.Entry{Status: library.Completed, Rating: ip(5), Review: "r", Progress: map[string]float64{"pages": 100}})
+			fin := time.Date(2024, 3, 4, 0, 0, 0, 0, time.UTC)
+			start := time.Date(2024, 3, 1, 0, 0, 0, 0, time.UTC)
+			return fe.addFixture(t, "book", "book", fullBook("p3", "P3"), library.Entry{Status: library.Completed, Rating: ip(5), Review: "r", StartedOn: &start, FinishedOn: &fin, Progress: map[string]float64{"pages": 100}})
 		}, "progress", url.Values{"action": {"not_completed"}},
 			func(s *snapshot) {
 				s.Entry.Status = library.Active
 				s.Runs[0].Status = library.Active
 				s.Entry.Repeats = 0
+				s.Entry.FinishedOn, s.Runs[0].FinishedOn = nil, nil
 			}},
 		{"fields", func(fe *fixtureEnv) int64 {
 			d := fullBook("f1", "F")
@@ -343,4 +346,30 @@ func TestAttentionErrorsAreNotLeaked(t *testing.T) {
 	fe.book.Err = errors.New("secret internal detail")
 	_, body := attentionPost(fe, id, "year", url.Values{"action": {"fill"}}, true)
 	mustNotContain(t, body, "secret internal detail")
+}
+
+func TestAttentionLengthWithoutInputsLinksToEdit(t *testing.T) {
+	// the time field is not editable by hand: the row has no inputs
+	fe := newFixtureEnv(t, func(book, tv *plugintest.Plugin) {
+		k := &book.M.Kinds[0]
+		k.Fields = append(k.Fields, plugin.FieldDef{Key: "minutes", Label: "Reading time", Type: plugin.FieldNumber, Min: num(1)})
+		k.Stats = &plugin.StatsDef{Time: &plugin.StatsTimeDef{Label: "Time", CompletedField: "minutes"}}
+	})
+	d := fullBook("l1", "Manual Length")
+	d.Source = "manual"
+	delete(d.Fields, "minutes")
+	delete(d.Fields, "year")
+	d.CoverURL = ""
+	// completed, time unknown, and the only candidate field is not editable
+	fe.addFixture(t, "book", "book", d, library.Entry{Status: library.Completed, Rating: ip(5), Progress: map[string]float64{"pages": 300}})
+	body := fe.get("/book/attention").Body.String()
+	mustContain(t, body, `id="attn-1-length"`, "Edit details")
+}
+
+func TestAttentionDoesNotFlagActiveEntriesWithoutATotal(t *testing.T) {
+	fe := attentionEnv(t)
+	d := fullBook("t1", "Ongoing")
+	delete(d.Fields, "pages")
+	fe.addFixture(t, "book", "book", d, library.Entry{Status: library.Active})
+	mustContain(t, fe.get("/book/attention").Body.String(), "Nothing needs attention")
 }

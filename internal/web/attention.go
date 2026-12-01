@@ -78,7 +78,7 @@ type attentionRowView struct {
 	Form                   itemForm // length, year: the empty fields
 	HasInputs              bool
 	CanFill                bool
-	UploadURL              string
+	UploadURL, EditURL     string
 	rowID                  int64
 	rowType                string
 	problem                library.Problem
@@ -166,14 +166,20 @@ func (s *server) showAttention(w http.ResponseWriter, r *http.Request, m plugin.
 	v := attentionView{Heading: "Needs attention", ListURL: "/" + url.PathEscape(m.ID)}
 	var all []library.Problem
 	byType := map[string][]attentionRowView{}
+	kindInputs := map[string][]fieldInput{}
 	for _, ar := range rows {
 		k, ok := kindDef(m, ar.Row.Item.Kind)
 		if !ok {
 			continue
 		}
+		inputs, ok := kindInputs[k.Key]
+		if !ok {
+			inputs = s.newItemForm(k, nil, nil).Fields // once per kind
+			kindInputs[k.Key] = inputs
+		}
 		for _, p := range ar.Problems {
 			all = append(all, p)
-			rv := s.attentionRow(r, m, k, ar.Row, p)
+			rv := s.attentionRow(r, m, k, inputs, ar.Row, p)
 			rv.Note = notes[rv.DomID]
 			byType[p.Type] = append(byType[p.Type], rv)
 		}
@@ -188,7 +194,7 @@ func (s *server) showAttention(w http.ResponseWriter, r *http.Request, m plugin.
 }
 
 // attentionRow builds the row of one problem from the entry's list row.
-func (s *server) attentionRow(r *http.Request, m plugin.Manifest, k plugin.KindDef, row library.Row, p library.Problem) attentionRowView {
+func (s *server) attentionRow(r *http.Request, m plugin.Manifest, k plugin.KindDef, kindInputs []fieldInput, row library.Row, p library.Problem) attentionRowView {
 	it := row.Item
 	title := row.Title
 	if title == "" {
@@ -220,7 +226,7 @@ func (s *server) attentionRow(r *http.Request, m plugin.Manifest, k plugin.KindD
 	case library.ProblemLength, library.ProblemYear:
 		var labels []string
 		var inputs []fieldInput
-		all := s.newItemForm(k, nil, nil).Fields
+		all := kindInputs
 		for _, key := range p.Fields {
 			fd, ok := fieldDef(k, key)
 			if !ok {
@@ -240,6 +246,9 @@ func (s *server) attentionRow(r *http.Request, m plugin.Manifest, k plugin.KindD
 			rv.Detail = "The time cannot be worked out from what is stored."
 		}
 		rv.Form, rv.HasInputs = itemForm{Fields: inputs}, len(inputs) > 0
+		if !rv.HasInputs {
+			rv.EditURL = itemAction(m, it.Source, it.SourceID, it.Kind, "edit", nil)
+		}
 	case library.ProblemCover:
 		rv.Detail = "No cover."
 		if s.deps.CoversDir != "" {
@@ -321,7 +330,7 @@ func (s *server) postAttention(w http.ResponseWriter, r *http.Request, pluginID 
 	status := http.StatusOK
 	// a stale form (the problem is gone already) writes nothing
 	if p, still := findProblem(ps, typ); still {
-		rv := s.attentionRow(r, m, k, *row, p)
+		rv := s.attentionRow(r, m, k, s.newItemForm(k, nil, nil).Fields, *row, p)
 		note, status = s.applyAttention(w, r, m, k, rv, action)
 		if note == nil && status != http.StatusOK { // answered already
 			return
@@ -340,7 +349,7 @@ func (s *server) postAttention(w http.ResponseWriter, r *http.Request, pluginID 
 	if note == nil {
 		note = &attentionNote{Text: "Still " + attentionStillText(typ) + "."}
 	}
-	rv := s.attentionRow(r, m, k, *row, p)
+	rv := s.attentionRow(r, m, k, s.newItemForm(k, nil, nil).Fields, *row, p)
 	rv.Note = note
 	if !isPartialRequest(r) {
 		s.showAttention(w, r, m, status, map[string]*attentionNote{rv.DomID: note})
@@ -438,7 +447,7 @@ func (s *server) applyAttention(w http.ResponseWriter, r *http.Request, m plugin
 		v := rv.progressAt
 		return failIf(s.deps.Library.SetItemFields(ctx, rv.rowID, map[string]plugin.FieldValue{fd.Key: {Num: &v}}), fail)
 	case actNotCompleted:
-		return failIf(s.deps.Library.UpdateRun(ctx, e.RunID, library.RunUpdate{Status: library.Active, Rating: e.Rating, Review: e.Review, StartedOn: e.StartedOn, FinishedOn: e.FinishedOn}), fail)
+		return failIf(s.deps.Library.UpdateRun(ctx, e.RunID, library.RunUpdate{Status: library.Active, Rating: e.Rating, Review: e.Review, StartedOn: e.StartedOn}), fail)
 	case actFields:
 		return s.applyAttentionFields(w, r, k, rv, fail, refuse)
 	case actFill:

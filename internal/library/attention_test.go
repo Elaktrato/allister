@@ -104,15 +104,16 @@ func TestAttentionChecks(t *testing.T) {
 		{"completed at the total", k, attnRow(withStatus(Completed), withRating(5), withUnit(10)), nil, nil},
 		{"active below the total is fine", k, attnRow(withUnit(4)), nil, nil},
 		{"completed, total unknown, no progress problem", k, attnRow(withStatus(Completed), withRating(5), without("total"), withUnit(4)), []string{"length"}, []string{"total"}},
-		{"missing total", k, attnRow(without("total")), []string{"length"}, []string{"total"}},
+		{"missing total of a completed entry", k, attnRow(withStatus(Completed), withRating(5), withUnit(10), without("total")), []string{"length"}, []string{"total"}},
+		{"an active entry without a total is unbounded by design", k, attnRow(without("total")), nil, nil},
 		{"missing time of a completed entry", k, attnRow(withStatus(Completed), withRating(5), withUnit(10), without("runtime")), []string{"length"}, []string{"runtime"}},
 		{"time and total merge into one problem", k, attnRow(withStatus(Completed), withRating(5), withUnit(10), without("runtime", "total")), []string{"length"}, []string{"total", "runtime"}},
 		{"an active entry without a time is counted like the statistics do", k, attnRow(without("runtime")), []string{"length"}, []string{"runtime"}},
-		{"no stats: only the total is checked", noStats, attnRow(without("runtime", "total")), []string{"length"}, []string{"total"}},
+		{"no stats: only the total is checked", noStats, attnRow(withStatus(Completed), withRating(5), withUnit(10), without("runtime", "total")), []string{"length"}, []string{"total"}},
 		{"no stats, nothing missing", noStats, attnRow(without("runtime")), nil, nil},
 		{"a bounded duration track gives a known time", durationKind(), attnRow(withDuration(60), without("runtime")), nil, nil},
 		{"time without units", timeOnly, attnRow(withStatus(Completed), withRating(5), withUnit(10), without("runtime")), []string{"length"}, []string{"runtime"}},
-		{"no primary track: no total check", noPrimary, attnRow(without("total")), nil, nil},
+		{"no primary track: no total check", noPrimary, attnRow(withStatus(Completed), withRating(5), without("total")), nil, nil},
 		{"no cover", k, attnRow(withCover("")), []string{"cover"}, nil},
 		{"remote cover counts", k, attnRow(withCover("https://img.example/c.jpg")), nil, nil},
 		{"missing year", k, attnRow(without("year")), []string{"year"}, []string{"year"}},
@@ -204,4 +205,100 @@ func TestSetItemFieldsChangesOnlyThoseFields(t *testing.T) {
 	}
 	wantInvalid(t, e.lib.SetItemFields(bg, id, map[string]plugin.FieldValue{"nope": {Num: fp(1)}}), "")
 	wantInvalid(t, e.lib.SetItemFields(bg, id, map[string]plugin.FieldValue{"pages": {Num: fp(-3)}}), "")
+}
+
+// TestStatsTimeBranches pins every branch of the moved statistics rule.
+func TestStatsTimeBranches(t *testing.T) {
+	mk := func(td plugin.StatsTimeDef, keys ...string) plugin.KindDef {
+		k := attnKind()
+		k.Progress.Eligible = []plugin.ProgressDef{
+			{Key: "unit", Type: plugin.Count, Label: "Unit", TotalField: "total"},
+			{Key: "pos", Type: plugin.Duration, Label: "Pos"},
+		}
+		k.Fields = append(k.Fields, plugin.FieldDef{Key: "per", Label: "Per", Type: plugin.FieldNumber, Editable: true})
+		td.Label = "T"
+		k.Stats = &plugin.StatsDef{Time: &td}
+		return k
+	}
+	row := func(st Status, keys []string, prog map[string]float64, fields map[string]float64) Row {
+		r := Row{Item: Item{ProgressKeys: keys, Fields: map[string]plugin.FieldValue{}}, Entry: Entry{Status: st, Progress: prog}}
+		for k, v := range fields {
+			r.Item.Fields[k] = plugin.FieldValue{Num: fp(v)}
+		}
+		return r
+	}
+	completedField := mk(plugin.StatsTimeDef{CompletedField: "runtime"})
+	duration := mk(plugin.StatsTimeDef{DurationKey: "pos", CompletedField: "runtime"})
+	units := mk(plugin.StatsTimeDef{UnitsKey: "unit", PerUnitField: "per"})
+	tests := []struct {
+		name  string
+		k     plugin.KindDef
+		r     Row
+		secs  float64
+		known bool
+	}{
+		{"completed field in minutes", completedField, row(Completed, nil, nil, map[string]float64{"runtime": 90}), 5400, true},
+		{"completed field zero is unknown", completedField, row(Completed, nil, nil, map[string]float64{"runtime": 0}), 0, false},
+		{"completed field missing is unknown", completedField, row(Completed, nil, nil, nil), 0, false},
+		{"completed field ignored while active", completedField, row(Active, nil, nil, map[string]float64{"runtime": 90}), 0, false},
+		{"duration track in seconds", duration, row(Active, []string{"pos"}, map[string]float64{"pos": 100}, nil), 100, true},
+		{"duration capped by the completed field", duration, row(Active, []string{"pos"}, map[string]float64{"pos": 9000}, map[string]float64{"runtime": 1}), 60, true},
+		{"duration under the cap", duration, row(Active, []string{"pos"}, map[string]float64{"pos": 30}, map[string]float64{"runtime": 1}), 30, true},
+		{"active duration zero is a known zero", duration, row(Active, []string{"pos"}, map[string]float64{"pos": 0}, nil), 0, true},
+		{"completed duration zero without a field is unknown", duration, row(Completed, []string{"pos"}, map[string]float64{"pos": 0}, nil), 0, false},
+		{"completed duration positive", duration, row(Completed, []string{"pos"}, map[string]float64{"pos": 50}, nil), 50, true},
+		{"inactive duration key", duration, row(Active, []string{"unit"}, map[string]float64{"pos": 50}, nil), 0, false},
+		{"units times per-unit in minutes", units, row(Active, []string{"unit"}, map[string]float64{"unit": 3}, map[string]float64{"per": 2}), 360, true},
+		{"units without a per-unit value are unknown", units, row(Active, []string{"unit"}, map[string]float64{"unit": 3}, nil), 0, false},
+		{"units with a zero per-unit value are unknown", units, row(Active, []string{"unit"}, map[string]float64{"unit": 3}, map[string]float64{"per": 0}), 0, false},
+		{"zero units while active is a known zero", units, row(Active, []string{"unit"}, map[string]float64{"unit": 0}, map[string]float64{"per": 2}), 0, true},
+		{"zero units completed falls back to the total", units, row(Completed, []string{"unit"}, map[string]float64{"unit": 0}, map[string]float64{"per": 2, "total": 10}), 1200, true},
+		{"zero units completed without a total is unknown", units, row(Completed, []string{"unit"}, map[string]float64{"unit": 0}, map[string]float64{"per": 2}), 0, false},
+		{"inactive units key", units, row(Active, []string{"pos"}, map[string]float64{"unit": 3}, map[string]float64{"per": 2}), 0, false},
+		{"no source at all", mk(plugin.StatsTimeDef{}), row(Completed, nil, nil, nil), 0, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			secs, known := StatsTime(tc.k, tc.r)
+			if secs != tc.secs || known != tc.known {
+				t.Fatalf("StatsTime = %v, %v; want %v, %v", secs, known, tc.secs, tc.known)
+			}
+		})
+	}
+}
+
+func TestStatsTrackValueBranches(t *testing.T) {
+	k := attnKind()
+	r := func(st Status, keys []string, v float64, total *float64) Row {
+		row := Row{Item: Item{ProgressKeys: keys, Fields: map[string]plugin.FieldValue{}}, Entry: Entry{Status: st, Progress: map[string]float64{"unit": v}}}
+		if total != nil {
+			row.Item.Fields["total"] = plugin.FieldValue{Num: total}
+		}
+		return row
+	}
+	tests := []struct {
+		name  string
+		row   Row
+		key   string
+		v     float64
+		known bool
+	}{
+		{"inactive track", r(Active, []string{"x"}, 4, nil), "unit", 0, false},
+		{"empty key", r(Active, []string{"unit"}, 4, nil), "", 0, false},
+		{"active value", r(Active, []string{"unit"}, 4, fp(10)), "unit", 4, true},
+		{"completed value kept", r(Completed, []string{"unit"}, 4, fp(10)), "unit", 4, true},
+		{"completed zero takes the total", r(Completed, []string{"unit"}, 0, fp(10)), "unit", 10, true},
+		{"completed zero without a total", r(Completed, []string{"unit"}, 0, nil), "unit", 0, true},
+		{"completed zero with a zero total", r(Completed, []string{"unit"}, 0, fp(0)), "unit", 0, true},
+		{"active zero stays zero", r(Active, []string{"unit"}, 0, fp(10)), "unit", 0, true},
+		{"unknown track definition", r(Completed, []string{"zz"}, 0, fp(10)), "zz", 0, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			v, known := StatsTrackValue(k, tc.row, tc.key)
+			if v != tc.v || known != tc.known {
+				t.Fatalf("= %v, %v; want %v, %v", v, known, tc.v, tc.known)
+			}
+		})
+	}
 }

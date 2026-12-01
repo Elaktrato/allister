@@ -770,12 +770,14 @@ func TestValidateSeriesLink(t *testing.T) {
 }
 
 func TestValidateRefusesSeriesSourceID(t *testing.T) {
-	m := book()
-	m.Sources[0].ID = "series"
-	m.Importers[0].ResolveVia = "series"
-	err := plugin.Validate(m)
-	if err == nil || !strings.Contains(err.Error(), "reserved by the core") {
-		t.Fatalf("err = %v", err)
+	for _, id := range []string{"series", "attention"} {
+		m := book()
+		m.Sources[0].ID = id
+		m.Importers[0].ResolveVia = id
+		err := plugin.Validate(m)
+		if err == nil || !strings.Contains(err.Error(), "reserved by the core") {
+			t.Fatalf("%s: err = %v", id, err)
+		}
 	}
 }
 

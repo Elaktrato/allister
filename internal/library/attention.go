@@ -139,7 +139,9 @@ func lengthFields(k plugin.KindDef, r Row) []string {
 			}
 		}
 	}
-	if def, ok := primaryTrack(k, r); ok {
+	// a total of 0 means unbounded by design: only a completed entry should
+	// know how long it was
+	if def, ok := primaryTrack(k, r); ok && r.Entry.Status == Completed {
 		need(def.TotalField)
 	}
 	var out []string

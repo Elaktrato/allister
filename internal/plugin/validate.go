@@ -47,7 +47,7 @@ var reservedIDs = map[string]bool{
 // reservedSourceIDs are the core's segments right after a plugin's prefix
 // (/{plugin}/manual/..., /{plugin}/export/..., /{plugin}/search): a source
 // with such an id would be shadowed by them under /{plugin}/{source}/{id}.
-var reservedSourceIDs = map[string]bool{"manual": true, "export": true, "search": true, "series": true}
+var reservedSourceIDs = map[string]bool{"manual": true, "export": true, "search": true, "series": true, "attention": true}
 
 type problems struct{ list []error }
 
