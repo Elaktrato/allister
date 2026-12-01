@@ -214,12 +214,9 @@ func TestNotifyHostChangeNeedsSecretAgain(t *testing.T) {
 		t.Fatalf("url changed: %+v", c)
 	}
 	// another port or scheme is another server too
-	for _, u := range []string{"https://a.example.com:8443", "http://a.example.com"} {
-		f := gotifyForm(u, "")
-		f.Set("allow_http", "1")
-		if rec := e.do("POST", "/settings/notify/target", f, false); rec.Code != http.StatusUnprocessableEntity {
-			t.Errorf("%s: status %d", u, rec.Code)
-		}
+	f := gotifyForm("https://a.example.com:8443", "")
+	if rec := e.do("POST", "/settings/notify/target", f, false); rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("port change: status %d", rec.Code)
 	}
 	// the same host with another path keeps the token
 	if rec := e.postNotify(t, "/settings/notify/target", gotifyForm("https://a.example.com/gotify/", "")); rec.Code != http.StatusOK {
@@ -260,6 +257,27 @@ func TestNotifyHostChangeNeedsSecretAgain(t *testing.T) {
 	}
 	if v := e.notifySecret(t, "webhook_secret"); v != "ws" {
 		t.Fatalf("webhook secret %q", v)
+	}
+}
+
+// The scheme is part of the server: https to http on the same private host
+// needs the token again.
+func TestNotifySchemeChangeNeedsSecretAgain(t *testing.T) {
+	e := newNotifyEnv(t)
+	f := gotifyForm("https://192.168.1.2", "tok")
+	f.Set("allow_http", "1")
+	if rec := e.postNotify(t, "/settings/notify/target", f); rec.Code != http.StatusOK {
+		t.Fatalf("save: %d %s", rec.Code, rec.Body)
+	}
+	f = gotifyForm("http://192.168.1.2", "")
+	f.Set("allow_http", "1")
+	rec := e.do("POST", "/settings/notify/target", f, false)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status %d", rec.Code)
+	}
+	mustContain(t, rec.Body.String(), "Please enter the Gotify application token again for the new server.")
+	if c := e.notifyConfig(t); c.GotifyURL != "https://192.168.1.2" {
+		t.Fatalf("url changed: %+v", c)
 	}
 }
 
