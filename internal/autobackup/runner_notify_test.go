@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -112,5 +113,28 @@ func TestBackupSuccessAndRetentionNoteDoNotNotify(t *testing.T) {
 	}
 	if got := n.list(); len(got) != 0 {
 		t.Fatalf("notified %q", got)
+	}
+}
+
+// A local retention failure (the backup is written, old files stay) is a
+// failure worth a notification, with the note stored in the state.
+func TestLocalRetentionFailureNotifies(t *testing.T) {
+	ctx := context.Background()
+	store := newStore(t)
+	if err := store.Set(ctx, "backup.config", `{"Keep":0}`); err != nil { // unreachable through SetBackupConfig
+		t.Fatal(err)
+	}
+	n := &backupNotes{}
+	r := New(Deps{Dir: t.TempDir(), Settings: store, Write: writeBytes, Now: (&clock{t: uploadStart}).Now,
+		Logf: t.Logf, Notify: n.notify})
+	if err := r.BackupNow(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := store.BackupState(ctx)
+	if st.LastFile == "" || !strings.HasPrefix(st.LastError, "retention: ") {
+		t.Fatalf("state %+v, want a written backup with a retention note", st)
+	}
+	if got := n.list(); fmt.Sprint(got) != fmt.Sprint([]string{"Backup failed | " + st.LastError}) {
+		t.Fatalf("notes %q", got)
 	}
 }

@@ -314,6 +314,7 @@ func (r *Runner) run(ctx context.Context) error {
 	if err != nil {
 		r.d.Logf("backup: retention: %v", err)
 		lastError = "retention: " + err.Error()
+		r.failed(lastError)
 	}
 	upload, err := r.uploadEnabled(sctx)
 	if err != nil {
