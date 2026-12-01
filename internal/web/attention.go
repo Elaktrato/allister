@@ -324,8 +324,15 @@ func (s *server) postAttention(w http.ResponseWriter, r *http.Request, pluginID 
 		s.errorPage(w, r, http.StatusBadRequest, "Needs attention", "That fix does not belong to this problem.", attentionURL(pluginID))
 		return
 	}
+	// the counts before the fix: an answer that would leave the page
+	// inconsistent (see attentionStale) reloads it instead of swapping a row
+	var pre *attentionCounts
+	if isPartialRequest(r) && r.PostFormValue("hidden") != "1" {
+		c := s.currentAttentionCounts(r, m.ID)
+		pre = &c
+	}
 	if action == actDismiss || action == actUndismiss {
-		s.postAttentionDismissal(w, r, m, id, typ, action)
+		s.postAttentionDismissal(w, r, m, id, typ, action, pre)
 		return
 	}
 	ctx := r.Context()
@@ -361,7 +368,7 @@ func (s *server) postAttention(w http.ResponseWriter, r *http.Request, pluginID 
 	}
 	p, still := findProblem(ps, typ)
 	if row == nil || !still {
-		s.attentionResolved(w, r, m, false)
+		s.attentionResolved(w, r, m, false, pre)
 		return
 	}
 	if note == nil {
@@ -373,13 +380,43 @@ func (s *server) postAttention(w http.ResponseWriter, r *http.Request, pluginID 
 		s.showAttention(w, r, m, status, map[string]*attentionNote{rv.DomID: note})
 		return
 	}
-	s.renderPartialStatus(w, http.StatusOK, "attention", "attention_answer", attentionAnswer{Row: &rv, Counts: s.currentAttentionCounts(r, m.ID)})
+	counts := s.currentAttentionCounts(r, m.ID)
+	if attentionStale(pre, counts) {
+		attentionReload(w)
+		return
+	}
+	s.renderPartialStatus(w, http.StatusOK, "attention", "attention_answer", attentionAnswer{Row: &rv, Counts: counts})
+}
+
+// attentionStale reports whether the page, with only one row swapped and the
+// counts updated, would be inconsistent after the fix: a type whose group is
+// not rendered now has problems, a group is left empty or the page is
+// (pre is nil when there is nothing to compare, "Show hidden").
+func attentionStale(pre *attentionCounts, post attentionCounts) bool {
+	if pre == nil {
+		return false
+	}
+	if post.Total == 0 {
+		return true
+	}
+	for _, t := range attentionTypes {
+		if (pre.Count(t) == 0) != (post.Count(t) == 0) {
+			return true
+		}
+	}
+	return false
+}
+
+// attentionReload answers with a full reload of the page (htmx HX-Refresh).
+func attentionReload(w http.ResponseWriter) {
+	w.Header().Set("HX-Refresh", "true")
+	w.WriteHeader(http.StatusOK)
 }
 
 // postAttentionDismissal hides ("It's fine") or shows again one problem. The
 // row goes away either way; counts are swapped out of band only on the page
 // they belong to (not on "Show hidden", which has none).
-func (s *server) postAttentionDismissal(w http.ResponseWriter, r *http.Request, m plugin.Manifest, id int64, typ, action string) {
+func (s *server) postAttentionDismissal(w http.ResponseWriter, r *http.Request, m plugin.Manifest, id int64, typ, action string, pre *attentionCounts) {
 	ctx := r.Context()
 	var err error
 	if action == actDismiss {
@@ -402,7 +439,7 @@ func (s *server) postAttentionDismissal(w http.ResponseWriter, r *http.Request, 
 		s.internalError(w, r, err)
 		return
 	}
-	s.attentionResolved(w, r, m, action == actUndismiss && r.PostFormValue("hidden") == "1")
+	s.attentionResolved(w, r, m, action == actUndismiss && r.PostFormValue("hidden") == "1", pre)
 }
 
 func attentionStillText(typ string) string {
@@ -445,7 +482,7 @@ func (s *server) currentAttentionCounts(r *http.Request, pluginID string) attent
 // attentionResolved answers a fix that resolved its problem: the row goes
 // away (an empty htmx answer) and the counts update; without htmx the page
 // is shown again.
-func (s *server) attentionResolved(w http.ResponseWriter, r *http.Request, m plugin.Manifest, hiddenView bool) {
+func (s *server) attentionResolved(w http.ResponseWriter, r *http.Request, m plugin.Manifest, hiddenView bool, pre *attentionCounts) {
 	if !isPartialRequest(r) {
 		to := attentionURL(m.ID)
 		if hiddenView {
@@ -458,7 +495,12 @@ func (s *server) attentionResolved(w http.ResponseWriter, r *http.Request, m plu
 		s.renderPartial(w, "attention", "attention_answer", attentionAnswer{NoCounts: true})
 		return
 	}
-	s.renderPartial(w, "attention", "attention_answer", attentionAnswer{Counts: s.currentAttentionCounts(r, m.ID)})
+	counts := s.currentAttentionCounts(r, m.ID)
+	if attentionStale(pre, counts) {
+		attentionReload(w)
+		return
+	}
+	s.renderPartial(w, "attention", "attention_answer", attentionAnswer{Counts: counts})
 }
 
 // applyAttention performs one action. It returns the row's note and the

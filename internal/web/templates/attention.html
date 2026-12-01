@@ -99,7 +99,7 @@
 </li>
 {{end}}
 
-{{/* the answer to a fix: the row (none when resolved) and the counts, swapped out of band (counts only) */}}
+{{/* the answer to a fix: the row (none when resolved) and the counts, swapped out of band (counts only); an answer that would leave the page inconsistent is an HX-Refresh instead */}}
 {{define "attention_answer"}}{{with .Row}}{{template "attention_row" .}}{{end}}{{if not .NoCounts}}{{template "attention_counts" .Counts}}{{end}}{{end}}
 
 {{define "attention_counts"}}<span id="attn-total" hx-swap-oob="true">{{.Total}}</span>{{range $t := .Types}}<span id="attn-count-{{$t}}" hx-swap-oob="true">{{$.Count $t}}</span>{{end}}{{end}}

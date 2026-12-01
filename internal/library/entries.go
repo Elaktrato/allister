@@ -449,7 +449,7 @@ func (e *Entry) fill(status string, rating sql.NullInt64, started, finished sql.
 // progress values (active and retained), so a later entry starts from zero;
 // its events stay with the item, without a run. The item stays,
 // but leaves its series (a part always has an entry); the series is
-// renumbered, and removed with its last part unless it holds own data (see renumberSeries). It is a no-op (nil) when the item has no entry or does not exist.
+// renumbered, and removed with its last part unless it holds own data (see renumberSeries). The item's dismissed needs-attention problems are cleared. It is a no-op (nil) when the item has no entry or does not exist.
 func (l *Library) RemoveEntry(ctx context.Context, itemID int64) error {
 	tx, err := l.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -482,6 +482,11 @@ func removeEntryTx(ctx context.Context, tx *sql.Tx, itemID int64) error {
 	}
 	// runs, their progress, tags and list places cascade from the entry
 	if _, err := tx.ExecContext(ctx, `DELETE FROM `+tableEntries+` WHERE item_id = ?`, itemID); err != nil {
+		return fmt.Errorf("remove entry: %w", err)
+	}
+	// without an entry there is nothing to dismiss: a re-added entry starts
+	// with its problems showing again
+	if _, err := tx.ExecContext(ctx, `DELETE FROM dismissed_attention WHERE item_id = ?`, itemID); err != nil {
 		return fmt.Errorf("remove entry: %w", err)
 	}
 	return nil

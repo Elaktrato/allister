@@ -179,6 +179,11 @@ func TestAttentionFixesChangeOnlyTheirField(t *testing.T) {
 	for _, c := range tests {
 		t.Run(c.name, func(t *testing.T) {
 			fe := attentionEnv(t)
+			// a bystander keeps every group of the page non-empty, so the answer is a row swap
+			by := fullBook("by", "Bystander")
+			by.CoverURL = ""
+			delete(by.Fields, "year")
+			fe.addFixture(t, "book", "book", by, library.Entry{Status: library.Completed, Progress: map[string]float64{"pages": 100}})
 			id := c.build(fe)
 			before := takeSnapshot(t, fe, id)
 			code, body := attentionPost(fe, id, c.typ, c.form, true)
@@ -471,5 +476,64 @@ func TestAttentionDismissIsPluginScopedAndValidated(t *testing.T) {
 	}
 	if hidden, err := fe.lib.AttentionHidden(context.Background(), "book", "en"); err != nil || len(hidden) != 0 {
 		t.Fatalf("stale dismissal stored: %+v, %v", hidden, err)
+	}
+}
+
+// rawAttentionPost is attentionPost with the response headers.
+func rawAttentionPost(fe *fixtureEnv, id int64, typ string, v url.Values) (code int, body string, h http.Header) {
+	v.Set("type", typ)
+	rec := fe.do("POST", "/book/attention/"+idStr(id), v, true)
+	return rec.Code, rec.Body.String(), rec.Header()
+}
+
+func TestAttentionRefreshesWhenTheAnswerWouldLeaveThePageInconsistent(t *testing.T) {
+	// the last row of a group: the group would be left empty
+	fe, one, two := dismissFixture(t)
+	code, body, h := rawAttentionPost(fe, two, "cover", url.Values{"action": {"dismiss"}})
+	if code != http.StatusOK || h.Get("HX-Refresh") != "true" || strings.Contains(body, "<li") {
+		t.Fatalf("last row of a group dismissed: %d refresh=%q %s", code, h.Get("HX-Refresh"), body)
+	}
+	// a row of a group that keeps others: the row swap with counts
+	code, body, h = rawAttentionPost(fe, one, "rating", url.Values{"action": {"dismiss"}})
+	if code != http.StatusOK || h.Get("HX-Refresh") != "" {
+		t.Fatalf("not the last row: %d refresh=%q", code, h.Get("HX-Refresh"))
+	}
+	mustContain(t, body, `id="attn-total" hx-swap-oob="true"`)
+
+	// the last problem of the page: the empty state needs a reload (a fix as well)
+	fe = attentionEnv(t)
+	id := fe.addFixture(t, "book", "book", fullBook("z1", "Z"), library.Entry{Status: library.Completed, Progress: map[string]float64{"pages": 300}})
+	code, _, h = rawAttentionPost(fe, id, "rating", url.Values{"action": {"rate"}, "rating": {"8"}})
+	if code != http.StatusOK || h.Get("HX-Refresh") != "true" {
+		t.Fatalf("last problem fixed: %d refresh=%q", code, h.Get("HX-Refresh"))
+	}
+	// a still-unresolved answer (a refusal) is a row with a note, no reload
+	fe = attentionEnv(t)
+	id = fe.addFixture(t, "book", "book", fullBook("z2", "Z2"), library.Entry{Status: library.Completed, Progress: map[string]float64{"pages": 300}})
+	code, body, h = rawAttentionPost(fe, id, "rating", url.Values{"action": {"rate"}, "rating": {"11"}})
+	if code != http.StatusOK || h.Get("HX-Refresh") != "" {
+		t.Fatalf("refusal: %d refresh=%q", code, h.Get("HX-Refresh"))
+	}
+	mustContain(t, body, `role="status"`)
+}
+
+func TestAttentionStale(t *testing.T) {
+	c := func(total int, by map[string]int) attentionCounts { return attentionCounts{Total: total, ByTyp: by} }
+	pre := c(3, map[string]int{"rating": 2, "cover": 1})
+	for _, tc := range []struct {
+		name string
+		pre  *attentionCounts
+		post attentionCounts
+		want bool
+	}{
+		{"same groups", &pre, c(2, map[string]int{"rating": 1, "cover": 1}), false},
+		{"a group empties", &pre, c(2, map[string]int{"rating": 2}), true},
+		{"a type without a group appears", &pre, c(4, map[string]int{"rating": 2, "cover": 1, "year": 1}), true},
+		{"the page empties", &pre, c(0, nil), true},
+		{"nothing to compare", nil, c(0, nil), false},
+	} {
+		if got := attentionStale(tc.pre, tc.post); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

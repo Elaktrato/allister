@@ -44,7 +44,8 @@ const notesDivider = "\n\n---\n\n"
 //     linked to the other item is linked to the survivor.
 //   - External ids of the types the survivor lacks are added.
 //   - The other item's dismissed duplicate pairs ("Not a duplicate") move
-//     to the survivor; a pair of the two items themselves is dropped.
+//     to the survivor; a pair of the two items themselves is dropped. So do
+//     its dismissed needs-attention problems (the survivor's own stay).
 //   - The other item's identity becomes an alias of the survivor (so
 //     ItemBySource and the duplicate check find the survivor), and its own
 //     aliases move along, unless it is a manual item. A manual survivor of a
@@ -88,6 +89,11 @@ func (l *Library) MergeItems(ctx context.Context, keepID, otherID int64, keys []
 			FROM dismissed_duplicates WHERE item_a = ?2 OR item_b = ?2)
 		WHERE partner <> ?1`, keepID, otherID); err != nil {
 		return fmt.Errorf("merge items: dismissed duplicates: %w", err)
+	}
+	// the other item's dismissed needs-attention problems hold for the survivor
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO dismissed_attention(item_id, problem, dismissed_at)
+		SELECT ?, problem, dismissed_at FROM dismissed_attention WHERE item_id = ?`, keepID, otherID); err != nil {
+		return fmt.Errorf("merge items: dismissed attention: %w", err)
 	}
 	// a series linked to the other item is linked to the survivor (the
 	// deletion would clear the link)
