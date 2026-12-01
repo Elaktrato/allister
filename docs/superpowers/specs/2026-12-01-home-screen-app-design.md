@@ -1,4 +1,4 @@
-# Home-screen app and favicon (design, 2026-12-01)
+# Home-screen app and favicon (design, 2026-12-01, approved)
 
 Part 1d of issue #37. Small change.
 

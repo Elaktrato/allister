@@ -1,4 +1,4 @@
-# Needs attention (design, 2026-12-01)
+# Needs attention (design, 2026-12-01, approved)
 
 ## Intent
 
