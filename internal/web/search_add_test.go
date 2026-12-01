@@ -153,7 +153,7 @@ func TestResultDomIDIsCollisionFree(t *testing.T) {
 	if resultDomID("book", "a-b", "c") == resultDomID("book", "a", "b-c") {
 		t.Fatal("part boundaries collide")
 	}
-	if resultDomID("book", "books", "42") != resultDomID("book", "books", "42") {
-		t.Fatal("not stable")
+	if id := resultDomID("book", "books", "42"); id != "result-book-books-42-"+id[len(id)-8:] || len(id[len(id)-8:]) != 8 {
+		t.Fatalf("shape: %q", id)
 	}
 }
