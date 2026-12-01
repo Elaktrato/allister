@@ -1,0 +1,29 @@
+{{/* The goals of one year with their progress bars (a goalList). The goals
+     page adds the edit and delete controls. */}}
+{{define "goal_list"}}
+{{if .TooMany}}<p class="mb-2 rounded border border-amber-700 bg-amber-950 p-3 text-sm text-amber-200" role="status">Your library is too large to compute goal progress.</p>{{end}}
+<ul class="divide-y divide-slate-800 rounded border border-slate-800 bg-slate-900">
+  {{range .Goals}}
+  <li data-goal="{{.ID}}" data-reached="{{.Reached}}" class="px-3 py-2 text-sm">
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+      {{if .Reached}}<span class="icon text-[1.1rem] text-emerald-400" aria-hidden="true">check_circle</span>{{else}}<span class="icon text-[1.1rem] text-slate-400" aria-hidden="true">hourglass_empty</span>{{end}}
+      <span class="min-w-0 break-words font-medium text-slate-100">{{.Title}}</span>
+      <span class="text-slate-400">{{.Scope}}</span>
+      {{if .Progress}}<span class="ml-auto shrink-0 text-slate-300"><span data-progress>{{.Progress}}</span>{{if .Reached}}<span class="sr-only"> (reached)</span>{{end}}</span>{{end}}
+      {{if $.Controls}}
+      <span class="flex shrink-0 gap-2{{if not .Progress}} ml-auto{{end}}">
+        <a href="{{.EditURL}}" class="text-indigo-300 hover:underline">Edit</a>
+        <form method="post" action="{{.DeleteURL}}"><button type="submit" class="text-indigo-300 hover:underline">Delete<span class="sr-only"> {{.Title}}</span></button></form>
+      </span>
+      {{end}}
+    </div>
+    {{if .Progress}}
+    <svg viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true" class="mt-2 h-1.5 w-full">
+      <rect x="0" y="0" width="100" height="6" rx="3" fill="currentColor" fill-opacity="0.15" class="text-slate-500"/>
+      <rect x="0" y="0" width="{{.Pct}}" height="6" rx="3" fill="currentColor" fill-opacity="0.8" class="{{if .Reached}}text-emerald-400{{else}}text-indigo-400{{end}}"/>
+    </svg>
+    {{end}}
+  </li>
+  {{end}}
+</ul>
+{{end}}

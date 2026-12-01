@@ -163,7 +163,7 @@ type server struct {
 
 // pageNames lists every page template (templates/<name>.html). Add a page by
 // dropping its file in templates/ and listing it here.
-var pageNames = []string{"calendar", "stats", "settings", "settings_appearance", "settings_plugins_page", "settings_plugin", "search", "item", "list", "series", "person", "manual_form", "details_form", "import", "error", "recommendations", "backup", "home", "settings_tags", "lists", "list_page", "changes", "bulk_confirm", "duplicates", "merge_pick", "settings_notify"}
+var pageNames = []string{"calendar", "stats", "settings", "settings_appearance", "settings_plugins_page", "settings_plugin", "search", "item", "list", "series", "person", "manual_form", "details_form", "import", "error", "recommendations", "backup", "home", "settings_tags", "lists", "list_page", "changes", "bulk_confirm", "duplicates", "merge_pick", "settings_notify", "goals"}
 
 // pagePartials lists extra template files a page needs (also rendered alone
 // for htmx requests).
@@ -175,8 +175,9 @@ var pagePartials = map[string][]string{
 	"list":                  {"templates/list_row.html", "templates/list_cards.html", "templates/series_rows.html", "templates/filter_bar.html", "templates/entry_dialog.html", "templates/progress_inputs.html", "templates/bulk_bar.html", "templates/pick_result.html"},
 	"manual_form":           {"templates/item_inputs.html", "templates/progress_inputs.html"},
 	"details_form":          {"templates/item_inputs.html"},
-	"stats":                 {"templates/filter_bar.html"},
-	"home":                  {"templates/list_cards.html"},
+	"stats":                 {"templates/filter_bar.html", "templates/goal_list.html"},
+	"home":                  {"templates/list_cards.html", "templates/goal_list.html"},
+	"goals":                 {"templates/goal_list.html"},
 	"list_page":             {"templates/list_cards.html"},
 	"bulk_confirm":          {"templates/bulk_bar.html"},
 }
@@ -268,6 +269,7 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 	mux.HandleFunc("POST /settings/notify/test", s.postNotifyTest)
 	mux.HandleFunc("POST /settings/notify/clear", s.postNotifyClear)
 	s.mountLists(mux)
+	s.mountGoals(mux)
 	s.mountPlugins(mux)
 	s.mountAppearance(mux)
 	return s, refuseCrossOrigin(mux)

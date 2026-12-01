@@ -1,0 +1,40 @@
+{{/* The goals page: one year's goals with their progress, and the form that
+     adds a goal or edits one (?edit=). */}}
+{{define "title"}}Goals {{.Year}} - Allister{{end}}
+{{define "content"}}
+<div class="max-w-3xl space-y-6">
+  <div>
+    <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+      <h1 class="text-3xl font-semibold">Goals {{.Year}}</h1>
+      <span class="ml-auto flex gap-3 text-sm">
+        {{with .PrevURL}}<a href="{{.}}" class="text-indigo-300 hover:underline">Previous year</a>{{end}}
+        {{with .NextURL}}<a href="{{.}}" class="text-indigo-300 hover:underline">Next year</a>{{end}}
+        <a href="/stats" class="text-indigo-300 hover:underline">Statistics</a>
+      </span>
+    </div>
+    <p class="mt-1 text-sm text-slate-400">A target for one calendar year. Progress uses the same rules as the statistics page: entries count in the year they were finished. The backlog counts entries added before 1 January and finished without being started before it.</p>
+  </div>
+  {{if .List.Goals}}{{template "goal_list" .List}}{{else}}<p class="text-sm text-slate-400">No goals for {{.Year}} yet.</p>{{end}}
+  <section id="goal-form" aria-labelledby="goal-form-title" class="space-y-2">
+    <h2 id="goal-form-title" class="text-lg font-semibold">{{if .EditID}}Edit goal{{else}}New goal{{end}}</h2>
+    {{if .Error}}<div class="rounded border border-amber-700 bg-amber-950 p-3 text-amber-200" role="alert"><p>{{.Error}}</p></div>{{end}}
+    <form method="post" action="/goals" class="flex flex-wrap items-end gap-4 rounded-lg border border-slate-800 bg-slate-900 p-4 text-sm">
+      {{if .EditID}}<input type="hidden" name="id" value="{{.EditID}}">{{end}}
+      <label class="flex flex-col gap-1"><span class="text-slate-400">Year</span>
+        <input type="number" name="year" value="{{.FormYear}}" min="1" max="9999" step="1" required class="w-24 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+      <label class="flex flex-col gap-1"><span class="text-slate-400">Goal</span>
+        <select name="what" required class="rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+          {{range .Groups}}<optgroup label="{{.Label}}">{{range .Choices}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</optgroup>{{end}}
+        </select></label>
+      <label class="flex flex-col gap-1"><span class="text-slate-400">Target</span>
+        <input type="number" name="target" value="{{.Target}}" min="1" max="1000000" step="1" required class="w-28 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+      <label class="flex min-w-0 flex-1 flex-col gap-1"><span class="text-slate-400">Label (optional)</span>
+        <input type="text" name="label" value="{{.FormLabel}}" maxlength="80" autocomplete="off" class="rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+      <span class="flex items-center gap-3">
+        <button type="submit" class="rounded bg-indigo-600 px-4 py-2 font-medium hover:bg-indigo-500">{{if .EditID}}Save{{else}}Add goal{{end}}</button>
+        {{if .EditID}}<a href="{{.CancelURL}}" class="text-indigo-300 hover:underline">Cancel</a>{{end}}
+      </span>
+    </form>
+  </section>
+</div>
+{{end}}

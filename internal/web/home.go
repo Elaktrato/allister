@@ -1,9 +1,9 @@
 package web
 
-// The home page, GET /: one page across every enabled plugin with four
+// The home page, GET /: one page across every enabled plugin with five
 // sections, each hidden when empty: Up next (active entries as list
 // cards naming the next unit and the releases aired beyond progress), Coming up (the next 7 days of stored releases, the calendar's
-// data), Series in progress and Recently updated. Every section is assembled
+// data), Series in progress, Recently updated and the current year's goals. Every section is assembled
 // from bounded per-kind queries merged in Go; rows, cards, +1, status labels
 // and URLs come from the list's own builders.
 
@@ -37,6 +37,7 @@ type homeView struct {
 	Series      []homeSeries
 	Recent      []homeRecent
 	CalendarURL string
+	Goals       goalList // the current year's goals
 }
 
 type homeLink struct{ Label, Href string }
@@ -211,6 +212,10 @@ func (s *server) getHome(w http.ResponseWriter, r *http.Request) {
 			hr.Updated = he.row.Entry.UpdatedAt.Format("2006-01-02")
 		}
 		v.Recent = append(v.Recent, hr)
+	}
+	if v.Goals, err = s.homeGoals(ctx); err != nil {
+		s.internalError(w, r, err)
+		return
 	}
 	w.Header().Set("Vary", "HX-Request, HX-Target, HX-History-Restore-Request")
 	s.render(w, r, "home", v)

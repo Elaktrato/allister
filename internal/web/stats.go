@@ -131,6 +131,9 @@ type statsPage struct {
 	Chart   *timeChartView
 	Ratings []ratingRow
 	Heatmap heatmapView
+	// Goals are the selected calendar year's goals (nil without a year or
+	// goals).
+	Goals *goalList
 }
 
 // statsScope lists the enabled media kinds in registry order.
@@ -159,6 +162,12 @@ func (s *server) getStats(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		s.internalError(w, r, err)
 		return
+	}
+	if !v.TooMany {
+		if v.Goals, err = s.statsGoals(r.Context(), q); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
 	}
 	s.render(w, r, "stats", v)
 }

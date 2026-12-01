@@ -1,0 +1,257 @@
+package web
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/allister/allister/internal/library"
+)
+
+// goalsEnv is the statistics fixture env (books with pages, tv with episodes,
+// anime with time) on 15 June 2026.
+func goalsEnv(t *testing.T) *fixtureEnv {
+	t.Helper()
+	e := newStatsEnv(t)
+	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+	e.now = &now
+	return e
+}
+
+func (e *env) postGoal(form url.Values) *httptest.ResponseRecorder {
+	return e.do("POST", "/goals", form, false)
+}
+
+// goalHTML returns the list element of the goal with the id.
+func goalHTML(t *testing.T, body string, id int64) string {
+	t.Helper()
+	i := strings.Index(body, `data-goal="`+strconv.FormatInt(id, 10)+`"`)
+	if i < 0 {
+		t.Fatalf("no goal %d in %s", id, body)
+	}
+	start := strings.LastIndex(body[:i], "<li")
+	end := strings.Index(body[i:], "</li>")
+	return body[start : i+end+len("</li>")]
+}
+
+// goalProgress returns the progress text of a goal element.
+func goalProgress(t *testing.T, li string) string {
+	t.Helper()
+	i := strings.Index(li, "data-progress>")
+	if i < 0 {
+		t.Fatalf("no progress in %s", li)
+	}
+	rest := li[i+len("data-progress>"):]
+	return rest[:strings.Index(rest, "<")]
+}
+
+func (e *env) goalIDs(t *testing.T, year int) []int64 {
+	t.Helper()
+	gs, err := e.lib.Goals(context.Background(), year)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []int64
+	for _, g := range gs {
+		out = append(out, g.ID)
+	}
+	return out
+}
+
+func TestGoalsPageCRUD(t *testing.T) {
+	e := goalsEnv(t)
+	rec := e.get("/goals")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("code %d", rec.Code)
+	}
+	b := rec.Body.String()
+	mustContain(t, b, ">Goals 2026</h1>", `href="/goals?year=2025"`, `href="/goals?year=2027"`, `action="/goals"`, "No goals for 2026 yet.")
+
+	rec = e.postGoal(url.Values{"year": {"2026"}, "what": {"finished:"}, "target": {"5"}, "label": {"Five things"}})
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/goals?year=2026" {
+		t.Fatalf("create: %d %q %s", rec.Code, rec.Header().Get("Location"), rec.Body.String())
+	}
+	ids := e.goalIDs(t, 2026)
+	if len(ids) != 1 {
+		t.Fatalf("goals %v", ids)
+	}
+	li := goalHTML(t, e.get("/goals?year=2026").Body.String(), ids[0])
+	mustContain(t, li, "Five things", "Everything", `data-reached="false"`)
+	if p := goalProgress(t, li); p != "0 of 5" {
+		t.Fatalf("progress %q", p)
+	}
+
+	// edit: the form is filled in, the post replaces the goal
+	edit := e.get("/goals?year=2026&edit=" + strconv.FormatInt(ids[0], 10)).Body.String()
+	mustContain(t, edit, `name="id" value="`+strconv.FormatInt(ids[0], 10)+`"`, `value="Five things"`, `value="finished:" selected`)
+	rec = e.postGoal(url.Values{"id": {strconv.FormatInt(ids[0], 10)}, "year": {"2027"}, "what": {"units:book"}, "target": {"300"}, "label": {""}})
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/goals?year=2027" {
+		t.Fatalf("edit: %d %q %s", rec.Code, rec.Header().Get("Location"), rec.Body.String())
+	}
+	g, err := e.lib.Goal(context.Background(), ids[0])
+	if err != nil || g.Year != 2027 || g.PluginID != "book" || g.Metric != library.GoalUnits || g.Target != 300 || g.Label != "" {
+		t.Fatalf("edited %+v, %v", g, err)
+	}
+	li = goalHTML(t, e.get("/goals?year=2027").Body.String(), ids[0])
+	mustContain(t, li, "300 pages", "Books")
+
+	rec = e.do("POST", "/goals/"+strconv.FormatInt(ids[0], 10)+"/delete", url.Values{}, false)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/goals?year=2027" {
+		t.Fatalf("delete: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if ids := e.goalIDs(t, 2027); len(ids) != 0 {
+		t.Fatalf("goal not deleted: %v", ids)
+	}
+}
+
+func TestGoalsPageRefusals(t *testing.T) {
+	e := goalsEnv(t)
+	for name, form := range map[string]url.Values{
+		"target zero":          {"year": {"2026"}, "what": {"finished:"}, "target": {"0"}},
+		"target not a number":  {"year": {"2026"}, "what": {"finished:"}, "target": {"1.5"}},
+		"year not a number":    {"year": {"soon"}, "what": {"finished:"}, "target": {"1"}},
+		"units for everything": {"year": {"2026"}, "what": {"units:"}, "target": {"1"}},
+		"hours without time":   {"year": {"2026"}, "what": {"hours:book"}, "target": {"1"}},
+		"unknown plugin":       {"year": {"2026"}, "what": {"finished:nope"}, "target": {"1"}},
+		"malformed choice":     {"year": {"2026"}, "what": {"finished"}, "target": {"1"}},
+		"label control":        {"year": {"2026"}, "what": {"finished:"}, "target": {"1"}, "label": {"a\x07"}},
+	} {
+		rec := e.postGoal(form)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%s: code %d", name, rec.Code)
+			continue
+		}
+		mustContain(t, rec.Body.String(), `role="alert"`, `action="/goals"`)
+	}
+	if ids := e.goalIDs(t, 2026); len(ids) != 0 {
+		t.Fatalf("refused goals stored: %v", ids)
+	}
+	for _, rec := range []*httptest.ResponseRecorder{
+		e.get("/goals?edit=999"),
+		e.do("POST", "/goals/999/delete", url.Values{}, false),
+		e.do("POST", "/goals/x/delete", url.Values{}, false),
+		e.postGoal(url.Values{"id": {"999"}, "year": {"2026"}, "what": {"finished:"}, "target": {"1"}}),
+	} {
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("unknown goal: code %d", rec.Code)
+		}
+	}
+}
+
+// TestGoalsPageChoices: the form offers only the metrics each scope allows.
+func TestGoalsPageChoices(t *testing.T) {
+	e := goalsEnv(t)
+	b := e.get("/goals").Body.String()
+	mustContain(t, b, `value="finished:"`, `value="hours:"`, `value="backlog:"`,
+		`value="units:book"`, `value="hours:anime"`, `value="units:anime"`, `value="units:tv"`, `<optgroup label="Books">`)
+	mustNotContain(t, b, `value="units:"`, `value="hours:book"`, `value="hours:tv"`)
+}
+
+func TestGoalProgressOnHomeAndStats(t *testing.T) {
+	e := goalsEnv(t)
+	ctx := context.Background()
+	done := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	old := time.Date(2025, 3, 1, 0, 0, 0, 0, time.UTC)
+	e.addFixture(t, "book", "book", statsBookItem("1", "One", 200), library.Entry{Status: library.Completed, FinishedOn: &done})
+	e.addFixture(t, "book", "book", statsBookItem("2", "Two", 100), library.Entry{Status: library.Completed, FinishedOn: &done})
+	e.addFixture(t, "book", "book", statsBookItem("3", "Three", 100), library.Entry{Status: library.Completed, FinishedOn: &old})
+	e.addFixture(t, "tv", "show", statsShowItem("1", "Show", 10), library.Entry{Status: library.Completed, FinishedOn: &done})
+	books, err := e.lib.SaveGoal(ctx, library.Goal{Year: 2026, PluginID: "book", Metric: library.GoalFinished, Target: 2, Label: "Two books"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages, err := e.lib.SaveGoal(ctx, library.Goal{Year: 2026, PluginID: "book", Metric: library.GoalUnits, Target: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := e.lib.SaveGoal(ctx, library.Goal{Year: 2026, Metric: library.GoalFinished, Target: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last, err := e.lib.SaveGoal(ctx, library.Goal{Year: 2025, Metric: library.GoalFinished, Target: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	home := e.get("/").Body.String()
+	mustContain(t, home, `id="home-goals"`, ">Goals 2026</h2>", `href="/goals"`)
+	li := goalHTML(t, home, books.ID)
+	mustContain(t, li, "Two books", `data-reached="true"`)
+	if p := goalProgress(t, li); p != "2 of 2" {
+		t.Fatalf("home books %q", p)
+	}
+	if p := goalProgress(t, goalHTML(t, home, pages.ID)); p != "300 of 1000" {
+		t.Fatalf("home pages %q", p)
+	}
+	if p := goalProgress(t, goalHTML(t, home, all.ID)); p != "3 of 10" {
+		t.Fatalf("home everything %q", p)
+	}
+	mustNotContain(t, home, `data-goal="`+strconv.FormatInt(last.ID, 10)+`"`)
+
+	// the statistics page of the same year and plugin shows the same numbers
+	st := e.get("/stats?media=book/book&period=year").Body.String()
+	mustContain(t, st, ">Goals 2026</h2>", `href="/goals?year=2026"`)
+	if got, want := goalProgress(t, goalHTML(t, st, books.ID)), statValue(t, st, "completed")+" of 2"; got != want {
+		t.Fatalf("stats books goal %q, completed card %q", got, want)
+	}
+	if got, want := goalProgress(t, goalHTML(t, st, pages.ID)), statValue(t, st, "units")+" of 1000"; got != want {
+		t.Fatalf("stats pages goal %q, units card %q", got, want)
+	}
+	mustNotContain(t, st, `data-goal="`+strconv.FormatInt(all.ID, 10)+`"`) // another scope
+	all26 := e.get("/stats?period=custom&from=2026-01-01&to=2026-12-31").Body.String()
+	if got, want := goalProgress(t, goalHTML(t, all26, all.ID)), statValue(t, all26, "completed")+" of 10"; got != want {
+		t.Fatalf("stats everything goal %q, completed card %q", got, want)
+	}
+	// the selected year's goals; no year selected, no goals
+	y25 := e.get("/stats?period=custom&from=2025-01-01&to=2025-12-31").Body.String()
+	mustContain(t, y25, ">Goals 2025</h2>")
+	if p := goalProgress(t, goalHTML(t, y25, last.ID)); p != "1 of 1" {
+		t.Fatalf("2025 goal %q", p)
+	}
+	mustNotContain(t, e.get("/stats").Body.String(), "data-goal=")
+	mustNotContain(t, e.get("/stats?period=custom&from=2026-01-01&to=2026-06-30").Body.String(), "data-goal=")
+	mustContain(t, e.get("/stats").Body.String(), `href="/goals"`)
+}
+
+// TestHomeGoalsUseConfiguredZone: the home page's year is the current year in
+// the configured time zone.
+func TestHomeGoalsUseConfiguredZone(t *testing.T) {
+	e := goalsEnv(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 31, 23, 30, 0, 0, time.UTC)
+	e.now = &now
+	if _, err := e.lib.SaveGoal(ctx, library.Goal{Year: 2027, Metric: library.GoalFinished, Target: 1}); err != nil {
+		t.Fatal(err)
+	}
+	mustNotContain(t, e.get("/").Body.String(), "home-goals")
+	if err := e.set.SetTimeZone(ctx, "Europe/Berlin"); err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, e.get("/").Body.String(), ">Goals 2027</h2>")
+	mustContain(t, e.get("/goals").Body.String(), ">Goals 2027</h1>")
+}
+
+func TestGoalsHiddenForDisabledPluginOnPages(t *testing.T) {
+	e := goalsEnv(t)
+	ctx := context.Background()
+	g, err := e.lib.SaveGoal(ctx, library.Goal{Year: 2026, PluginID: "tv", Metric: library.GoalFinished, Target: 3, Label: "Shows"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.reg.SetEnabled(ctx, "tv", false); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/", "/goals", "/stats?period=year"} {
+		mustNotContain(t, e.get(path).Body.String(), `data-goal="`+strconv.FormatInt(g.ID, 10)+`"`)
+	}
+	mustNotContain(t, e.get("/goals").Body.String(), `value="finished:tv"`)
+	if err := e.reg.SetEnabled(ctx, "tv", true); err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, e.get("/goals").Body.String(), `data-goal="`+strconv.FormatInt(g.ID, 10)+`"`)
+}

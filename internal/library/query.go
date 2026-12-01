@@ -168,6 +168,9 @@ type Row struct {
 	// PastRuns are the entry's runs other than the display run, newest
 	// first. Only StatsRows fills them; every other loader leaves it nil.
 	PastRuns []Run
+	// AddedAt is when the entry was added to the library (UTC). Only
+	// StatsRows fills it; every other loader leaves it zero.
+	AddedAt time.Time
 }
 
 // Page is one page of rows. PageNo is the page actually returned (requests
@@ -864,7 +867,46 @@ func (l *Library) StatsRows(ctx context.Context, q Query, lang string) ([]Row, e
 	if err := l.loadPastRuns(ctx, rows); err != nil {
 		return nil, err
 	}
+	if err := l.loadAddedAt(ctx, rows); err != nil {
+		return nil, err
+	}
 	return rows, nil
+}
+
+// loadAddedAt fills the rows' AddedAt from their entries, in chunks.
+func (l *Library) loadAddedAt(ctx context.Context, rows []Row) error {
+	for start := 0; start < len(rows); start += pastRunChunk {
+		chunk := rows[start:min(start+pastRunChunk, len(rows))]
+		ids := make([]any, len(chunk))
+		byItem := make(map[int64]*Row, len(chunk))
+		for i := range chunk {
+			ids[i] = chunk[i].Item.ID
+			byItem[chunk[i].Item.ID] = &chunk[i]
+		}
+		//nolint:gosec // G202: constant SQL and placeholders; values are bound
+		q, err := l.db.QueryContext(ctx, `SELECT item_id, added_at FROM `+tableEntries+` WHERE item_id IN (`+placeholders(len(ids))+`)`, ids...)
+		if err != nil {
+			return fmt.Errorf("load added: %w", err)
+		}
+		for q.Next() {
+			var id int64
+			var added string
+			if err := q.Scan(&id, &added); err != nil {
+				q.Close()
+				return fmt.Errorf("load added: %w", err)
+			}
+			t, err := time.Parse(time.RFC3339, added)
+			if err != nil {
+				q.Close()
+				return fmt.Errorf("stored entry added time %q: %w", added, err)
+			}
+			byItem[id].AddedAt = t
+		}
+		if err := closeRows(q); err != nil {
+			return fmt.Errorf("load added: %w", err)
+		}
+	}
+	return nil
 }
 
 func (l *Library) statsRows(ctx context.Context, q Query, lang string, limit int) ([]Row, error) {
