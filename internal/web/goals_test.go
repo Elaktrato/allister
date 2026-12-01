@@ -255,3 +255,41 @@ func TestGoalsHiddenForDisabledPluginOnPages(t *testing.T) {
 	}
 	mustContain(t, e.get("/goals").Body.String(), `data-goal="`+strconv.FormatInt(g.ID, 10)+`"`)
 }
+
+// TestGoalProgressText: hours read like the statistics page's time and
+// units like its unit numbers, fractions included.
+func TestGoalProgressText(t *testing.T) {
+	for _, c := range []struct {
+		metric string
+		p      float64
+		target int
+		want   string
+	}{
+		{library.GoalFinished, 3, 10, "3 of 10"},
+		{library.GoalBacklog, 0, 1, "0 of 1"},
+		{library.GoalUnits, 12.75, 20, "12.75 of 20"},
+		{library.GoalHours, 1.25, 2, "1h 15m of 2h"},
+		{library.GoalHours, 0, 5, "0m of 5h"},
+	} {
+		if got := goalProgressText(library.Goal{Metric: c.metric, Target: c.target}, c.p); got != c.want {
+			t.Errorf("%s %v: %q, want %q", c.metric, c.p, got, c.want)
+		}
+	}
+}
+
+// TestHoursGoalMatchesStatsTime: an hours goal shows the statistics page's
+// time card for the same year and plugin.
+func TestHoursGoalMatchesStatsTime(t *testing.T) {
+	e := goalsEnv(t)
+	a := animeMedia("1", "Death Note")
+	a.Duration = ip(24)
+	e.addStatsAnime(t, a, listEntry{Status: library.Completed, Progress: 3, FinishedOn: day(2026, 3, 1)})
+	g, err := e.lib.SaveGoal(context.Background(), library.Goal{Year: 2026, PluginID: "anime", Metric: library.GoalHours, Target: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := e.get("/stats?media=anime/anime&period=year").Body.String()
+	if got, want := goalProgress(t, goalHTML(t, st, g.ID)), statValue(t, st, "time")+" of 2h"; got != want || got != "1h 12m of 2h" {
+		t.Fatalf("hours goal %q, time card %q", got, want)
+	}
+}

@@ -89,6 +89,9 @@ func TestGoalBacklog(t *testing.T) {
 		// a past run completed in the year is no finished entry
 		withRuns(added(mkRow(7, library.Active, nil), "2024-05-01T10:00:00Z"),
 			library.Run{Number: 1, Status: library.Completed, FinishedOn: day(2026, 4, 1)}),
+		// a repeat run started and finished in the year: the entry was
+		// completed before 1 January, so it was not in the backlog
+		started(withRunNumber(added(mkRow(9, library.Completed, day(2026, 5, 1)), "2024-05-01T10:00:00Z"), 2), day(2026, 4, 1)),
 	}
 	in := []stats.Input{{PluginID: "b", Kind: bookKind(), Rows: books}, {PluginID: "m", Kind: movieKind(), Rows: []library.Row{
 		added(mkRow(8, library.Completed, day(2026, 6, 1)), "2020-01-01T00:00:00Z"),

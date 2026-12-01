@@ -17,8 +17,9 @@ import (
 //     measure time, in hours;
 //   - units: the units of every run finished in the year;
 //   - backlog: the finished entries of the year whose entry was added before
-//     1 January in loc (the configured zone) and whose finishing run was not
-//     started before 1 January (a calendar day).
+//     1 January in loc (the configured zone) and whose finishing run is the
+//     first run and was not started before 1 January (a calendar day). A
+//     repeat run is never from the backlog: the entry was completed before.
 //
 // reached is progress >= target. An unknown metric has no progress.
 func GoalProgress(g library.Goal, inputs []Input, year int, loc *time.Location) (progress float64, reached bool) {
@@ -55,11 +56,12 @@ func GoalProgress(g library.Goal, inputs []Input, year int, loc *time.Location) 
 }
 
 // backlogFinish reports whether f is a finished entry of the year from the
-// backlog: a completed display run not started before jan1 (a calendar day)
-// whose entry was added before addedBy (1 January in the configured zone).
+// backlog: a completed display run that is the entry's first run, not
+// started before jan1 (a calendar day), whose entry was added before addedBy
+// (1 January in the configured zone).
 func backlogFinish(f rowFacts, jan1, addedBy time.Time) bool {
 	e := f.row.Entry
-	if f.runOnly || e.Status != library.Completed || f.row.AddedAt.IsZero() || !f.row.AddedAt.Before(addedBy) {
+	if f.runOnly || e.RunNumber > 1 || e.Status != library.Completed || f.row.AddedAt.IsZero() || !f.row.AddedAt.Before(addedBy) {
 		return false
 	}
 	return e.StartedOn == nil || !day(*e.StartedOn).Before(jan1)

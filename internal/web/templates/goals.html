@@ -12,7 +12,7 @@
         <a href="/stats" class="text-indigo-300 hover:underline">Statistics</a>
       </span>
     </div>
-    <p class="mt-1 text-sm text-slate-400">A target for one calendar year. Progress uses the same rules as the statistics page: entries count in the year they were finished. The backlog counts entries added before 1 January and finished without being started before it.</p>
+    <p class="mt-1 text-sm text-slate-400">A target for one calendar year. Progress uses the same rules as the statistics page: entries count in the year they were finished. The backlog counts entries added before 1 January whose first run was finished in the year and not started before 1 January.</p>
   </div>
   {{if .List.Goals}}{{template "goal_list" .List}}{{else}}<p class="text-sm text-slate-400">No goals for {{.Year}} yet.</p>{{end}}
   <section id="goal-form" aria-labelledby="goal-form-title" class="space-y-2">

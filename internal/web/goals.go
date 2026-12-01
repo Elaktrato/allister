@@ -191,10 +191,19 @@ func (s *server) goalInputs(ctx context.Context, goals []library.Goal) ([]stats.
 	return inputs, nil
 }
 
-// fmtGoalNum shows a progress value rounded down to one decimal, so a goal
-// never looks reached before it is.
-func fmtGoalNum(v float64) string {
-	return fmtNum(math.Floor(v*10) / 10)
+// goalProgressText is "<progress> of <target>" in the statistics page's
+// formats: hours as its time ("1h 12m of 2h", whole minutes rounded down, so a
+// goal never looks reached before it is), units as its unit numbers and the
+// counts as whole numbers.
+func goalProgressText(g library.Goal, p float64) string {
+	target := strconv.Itoa(g.Target)
+	switch g.Metric {
+	case library.GoalHours:
+		return fmtSpan(p*3600) + " of " + target + "h"
+	case library.GoalUnits:
+		return fmtNum(p) + " of " + target
+	}
+	return strconv.FormatInt(int64(p), 10) + " of " + target
 }
 
 // goalList builds the list of the visible goals of the year that keep
@@ -229,7 +238,7 @@ func (s *server) goalList(ctx context.Context, year int, keep func(library.Goal)
 			EditURL: goalsURL(year) + "&edit=" + id + "#goal-form", DeleteURL: "/goals/" + id + "/delete"}
 		if !gl.TooMany {
 			p, reached := stats.GoalProgress(g, inputs, year, loc)
-			v.Progress = fmtGoalNum(p) + " of " + strconv.Itoa(g.Target)
+			v.Progress = goalProgressText(g, p)
 			v.Reached = reached
 			v.Pct = int(math.Min(100, math.Floor(p*100/float64(g.Target))))
 		}
