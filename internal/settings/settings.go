@@ -751,9 +751,16 @@ func (s *Store) SetBackupTarget(ctx context.Context, c BackupConfig, secrets map
 	if err != nil {
 		return err
 	}
-	rows := map[string]string{keyBackupConfig: string(b)}
+	return s.setWithSecrets(ctx, keyBackupConfig, string(b), secrets, backupSecretKey)
+}
+
+// setWithSecrets stores value under key together with the non-empty secrets
+// (field name -> value, keyed by secretKey, each without surrounding white
+// space) in one transaction: all or, on a failure, none.
+func (s *Store) setWithSecrets(ctx context.Context, key, value string, secrets map[string]string, secretKey func(string) (string, error)) error {
+	rows := map[string]string{key: value}
 	for field, v := range secrets {
-		k, err := backupSecretKey(field)
+		k, err := secretKey(field)
 		if err != nil {
 			return err
 		}
@@ -782,7 +789,12 @@ func (s *Store) ClearBackupSecret(ctx context.Context, field string) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, k)
+	return s.remove(ctx, k)
+}
+
+// remove deletes key.
+func (s *Store) remove(ctx context.Context, key string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, key)
 	return err
 }
 
@@ -838,4 +850,160 @@ func (s *Store) SetCoverSweep(ctx context.Context, st CoverSweepState) error {
 		return err
 	}
 	return s.Set(ctx, keyCoverSweep, string(b))
+}
+
+// Notification targets accepted by NotifyConfig.Target ("" is none).
+const (
+	NotifyTargetGotify  = "gotify"
+	NotifyTargetNtfy    = "ntfy"
+	NotifyTargetWebhook = "webhook"
+)
+
+const (
+	// MaxGotifyPriority is the highest Gotify priority (0 is the
+	// application's default).
+	MaxGotifyPriority = 10
+	// MaxNtfyPriority is the highest ntfy priority (0 is the server's
+	// default).
+	MaxNtfyPriority = 5
+
+	keyNotifyConfig = "notify.config"
+)
+
+// NotifyConfig is the notification target and the type switches. Each
+// target type keeps its own fields, so switching the type keeps the other
+// type's values. Secrets (the Gotify and ntfy tokens, the webhook secret)
+// are not part of it; see NotifySecret.
+type NotifyConfig struct {
+	Target         string // "", "gotify", "ntfy" or "webhook"
+	GotifyURL      string
+	GotifyPriority int // 0 (default) to 10
+	NtfyURL        string
+	NtfyTopic      string
+	NtfyPriority   int // 0 (default) to 5
+	WebhookURL     string
+	AllowHTTP      bool // permit http:// to a private or loopback address
+	// the type switches
+	Release, Import, Sync, Backup bool
+	// ReleaseSince is when releases started to count: the first saved
+	// target, or the Release switch turned on.
+	ReleaseSince time.Time
+}
+
+// DefaultNotifyConfig is the configuration when none is stored: no target,
+// every type switched on (so a first target sends them all).
+func DefaultNotifyConfig() NotifyConfig {
+	return NotifyConfig{Release: true, Import: true, Sync: true, Backup: true}
+}
+
+// NotifyConfig returns the stored notification configuration, or
+// DefaultNotifyConfig when none is stored. A stored value that cannot be
+// read is an error.
+func (s *Store) NotifyConfig(ctx context.Context) (NotifyConfig, error) {
+	c := DefaultNotifyConfig()
+	v, ok, err := s.Get(ctx, keyNotifyConfig)
+	if err != nil || !ok {
+		return c, err
+	}
+	if err := json.Unmarshal([]byte(v), &c); err != nil {
+		return DefaultNotifyConfig(), fmt.Errorf("settings: read notification config: %w", err)
+	}
+	return c, nil
+}
+
+// SetNotifyConfig validates and stores c. Refused: an unknown Target, a
+// priority out of range, an ntfy topic other than 1 to 64 letters, digits,
+// "-" or "_", and URLs refused by ValidBackupURL (https only; http only to a
+// private address with AllowHTTP).
+func (s *Store) SetNotifyConfig(ctx context.Context, c NotifyConfig) error {
+	b, err := marshalNotifyConfig(c)
+	if err != nil {
+		return err
+	}
+	return s.Set(ctx, keyNotifyConfig, b)
+}
+
+// SetNotifyTarget validates and stores c together with the non-empty
+// secrets (field name -> value, each without surrounding white space; an
+// empty value keeps the stored secret) in one transaction, as
+// SetBackupTarget: a target never gets a new host with the old secret.
+func (s *Store) SetNotifyTarget(ctx context.Context, c NotifyConfig, secrets map[string]string) error {
+	b, err := marshalNotifyConfig(c)
+	if err != nil {
+		return err
+	}
+	return s.setWithSecrets(ctx, keyNotifyConfig, b, secrets, notifySecretKey)
+}
+
+func marshalNotifyConfig(c NotifyConfig) (string, error) {
+	if err := validateNotifyConfig(c); err != nil {
+		return "", err
+	}
+	b, err := json.Marshal(c)
+	return string(b), err
+}
+
+func validateNotifyConfig(c NotifyConfig) error {
+	switch c.Target {
+	case "", NotifyTargetGotify, NotifyTargetNtfy, NotifyTargetWebhook:
+	default:
+		return fmt.Errorf("settings: unknown notification target %q", c.Target)
+	}
+	switch {
+	case c.GotifyPriority < 0 || c.GotifyPriority > MaxGotifyPriority:
+		return fmt.Errorf("settings: Gotify priority %d outside 0 to %d", c.GotifyPriority, MaxGotifyPriority)
+	case c.NtfyPriority < 0 || c.NtfyPriority > MaxNtfyPriority:
+		return fmt.Errorf("settings: ntfy priority %d outside 0 to %d", c.NtfyPriority, MaxNtfyPriority)
+	case c.NtfyTopic != "" && !ValidNtfyTopic(c.NtfyTopic):
+		return errors.New("settings: invalid ntfy topic")
+	}
+	for name, v := range map[string]string{"Gotify url": c.GotifyURL, "ntfy url": c.NtfyURL, "webhook url": c.WebhookURL} {
+		if !ValidBackupURL(v, c.AllowHTTP) {
+			return fmt.Errorf("settings: notification %s must be https (http only to a private address with plain http allowed)", name)
+		}
+	}
+	return nil
+}
+
+// ValidNtfyTopic reports whether v is an ntfy topic name: 1 to 64 ASCII
+// letters, digits, "-" or "_".
+func ValidNtfyTopic(v string) bool {
+	if v == "" || len(v) > 64 {
+		return false
+	}
+	for _, r := range v {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// notifySecretKey is the settings key of a notification secret; field must
+// be "gotify_token", "ntfy_token" or "webhook_secret".
+func notifySecretKey(field string) (string, error) {
+	switch field {
+	case "gotify_token", "ntfy_token", "webhook_secret":
+		return "notify.secret." + field, nil
+	}
+	return "", fmt.Errorf("settings: unknown notification secret %q", field)
+}
+
+// NotifySecret returns the stored notification secret field, "" when unset.
+func (s *Store) NotifySecret(ctx context.Context, field string) (string, error) {
+	k, err := notifySecretKey(field)
+	if err != nil {
+		return "", err
+	}
+	v, _, err := s.Get(ctx, k)
+	return v, err
+}
+
+// ClearNotifySecret removes the notification secret field.
+func (s *Store) ClearNotifySecret(ctx context.Context, field string) error {
+	k, err := notifySecretKey(field)
+	if err != nil {
+		return err
+	}
+	return s.remove(ctx, k)
 }

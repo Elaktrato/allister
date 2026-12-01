@@ -103,6 +103,19 @@ type Deps struct {
 	// source (settings key source.<id>.<field>): the stored value, or one the
 	// environment supplies. When nil, Settings.SourceKeyField answers.
 	SourceKeyField func(ctx context.Context, sourceID, field string) (string, error)
+	// Notifier sends the test notification and reports the last delivery
+	// (Settings > Notifications; notify.Notifier). When nil the page has no
+	// test button and the test route answers 404.
+	Notifier Notifier
+}
+
+// Notifier is what Settings > Notifications needs from notify.Notifier.
+type Notifier interface {
+	// SendTest sends one test message to the saved target at once.
+	SendTest(ctx context.Context) error
+	// LastDelivery is when the last delivery ended and its error ("" when
+	// it succeeded); zero before the first.
+	LastDelivery() (time.Time, string)
 }
 
 // JobQueue is the part of jobs.Queue the web layer needs.
@@ -150,7 +163,7 @@ type server struct {
 
 // pageNames lists every page template (templates/<name>.html). Add a page by
 // dropping its file in templates/ and listing it here.
-var pageNames = []string{"calendar", "stats", "settings", "settings_appearance", "settings_plugins_page", "settings_plugin", "search", "item", "list", "series", "person", "manual_form", "details_form", "import", "error", "recommendations", "backup", "home", "settings_tags", "lists", "list_page", "changes", "bulk_confirm", "duplicates", "merge_pick"}
+var pageNames = []string{"calendar", "stats", "settings", "settings_appearance", "settings_plugins_page", "settings_plugin", "search", "item", "list", "series", "person", "manual_form", "details_form", "import", "error", "recommendations", "backup", "home", "settings_tags", "lists", "list_page", "changes", "bulk_confirm", "duplicates", "merge_pick", "settings_notify"}
 
 // pagePartials lists extra template files a page needs (also rendered alone
 // for htmx requests).
@@ -249,6 +262,11 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 	mux.HandleFunc("POST /settings/backup/now", s.postBackupNow)
 	mux.HandleFunc("POST /settings/backup/cleanup", s.postBackupCleanup)
 	mux.HandleFunc("POST /settings/backup/test", s.postBackupTest)
+	mux.HandleFunc("GET /settings/notify", s.getNotify)
+	mux.HandleFunc("POST /settings/notify/target", s.postNotifyTarget)
+	mux.HandleFunc("POST /settings/notify/types", s.postNotifyTypes)
+	mux.HandleFunc("POST /settings/notify/test", s.postNotifyTest)
+	mux.HandleFunc("POST /settings/notify/clear", s.postNotifyClear)
 	s.mountLists(mux)
 	s.mountPlugins(mux)
 	s.mountAppearance(mux)

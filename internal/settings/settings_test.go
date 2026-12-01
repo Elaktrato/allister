@@ -714,3 +714,165 @@ func TestCoverSweepRoundTrip(t *testing.T) {
 		t.Fatalf("got %+v err %v", got, err)
 	}
 }
+
+func TestNotifyConfigDefaults(t *testing.T) {
+	s, _ := newStore(t)
+	c, err := s.NotifyConfig(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// no target yet; every type switched on, so a first target sends all
+	want := NotifyConfig{Release: true, Import: true, Sync: true, Backup: true}
+	if c != want {
+		t.Fatalf("defaults = %+v, want %+v", c, want)
+	}
+}
+
+func TestNotifyConfigValidation(t *testing.T) {
+	s, _ := newStore(t)
+	ctx := context.Background()
+	ok := []NotifyConfig{
+		{},
+		{Target: NotifyTargetGotify, GotifyURL: "https://push.example.com", GotifyPriority: 10},
+		{Target: NotifyTargetNtfy, NtfyURL: "https://ntfy.sh", NtfyTopic: "my_topic-1", NtfyPriority: 5},
+		{Target: NotifyTargetWebhook, WebhookURL: "http://192.168.1.5:8080/hook", AllowHTTP: true},
+		{Target: NotifyTargetGotify, GotifyURL: "http://gotify.lan", AllowHTTP: true},
+	}
+	for _, c := range ok {
+		if err := s.SetNotifyConfig(ctx, c); err != nil {
+			t.Errorf("%+v refused: %v", c, err)
+		}
+	}
+	bad := []NotifyConfig{
+		{Target: "email"},
+		{Target: NotifyTargetGotify, GotifyURL: "http://push.example.com", AllowHTTP: true},
+		{Target: NotifyTargetGotify, GotifyURL: "http://192.168.1.5"},
+		{Target: NotifyTargetGotify, GotifyURL: "ftp://push.example.com"},
+		{Target: NotifyTargetGotify, GotifyURL: "https://user:pw@push.example.com"},
+		{Target: NotifyTargetGotify, GotifyURL: "https://push.example.com/\n"},
+		{GotifyPriority: -1},
+		{GotifyPriority: 11},
+		{NtfyPriority: 6},
+		{NtfyTopic: "a/b"},
+		{NtfyTopic: "a b"},
+		{NtfyTopic: strings.Repeat("a", 65)},
+		{WebhookURL: "https://hook.example.com/\x00"},
+	}
+	for _, c := range bad {
+		if err := s.SetNotifyConfig(ctx, c); err == nil {
+			t.Errorf("%+v accepted", c)
+		}
+	}
+}
+
+func TestNotifyConfigRoundTrip(t *testing.T) {
+	s, _ := newStore(t)
+	ctx := context.Background()
+	want := NotifyConfig{Target: NotifyTargetNtfy, NtfyURL: "https://ntfy.sh", NtfyTopic: "t", NtfyPriority: 3,
+		GotifyURL: "https://g.example.com", WebhookURL: "https://w.example.com/h", Release: true, Sync: true,
+		ReleaseSince: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)}
+	if err := s.SetNotifyConfig(ctx, want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.NotifyConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.ReleaseSince.Equal(want.ReleaseSince) {
+		t.Fatalf("ReleaseSince = %v", got.ReleaseSince)
+	}
+	got.ReleaseSince = want.ReleaseSince
+	if got != want {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	// an unreadable stored value is an error
+	if err := s.Set(ctx, "notify.config", "{"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.NotifyConfig(ctx); err == nil {
+		t.Fatal("broken config read without an error")
+	}
+}
+
+func TestNotifySecrets(t *testing.T) {
+	s, _ := newStore(t)
+	ctx := context.Background()
+	for _, f := range []string{"gotify_token", "ntfy_token", "webhook_secret"} {
+		if v, err := s.NotifySecret(ctx, f); err != nil || v != "" {
+			t.Fatalf("%s unset = %q %v", f, v, err)
+		}
+	}
+	if _, err := s.NotifySecret(ctx, "password"); err == nil {
+		t.Fatal("unknown secret read")
+	}
+	if err := s.ClearNotifySecret(ctx, "nope"); err == nil {
+		t.Fatal("unknown secret cleared")
+	}
+	cfg := NotifyConfig{Target: NotifyTargetGotify, GotifyURL: "https://g.example.com"}
+	if err := s.SetNotifyTarget(ctx, cfg, map[string]string{"gotify_token": " tok ", "webhook_secret": ""}); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := s.NotifySecret(ctx, "gotify_token"); v != "tok" {
+		t.Fatalf("token = %q", v)
+	}
+	if v, ok, _ := s.Get(ctx, "notify.secret.gotify_token"); !ok || v != "tok" {
+		t.Fatalf("stored under the wrong key: %q %v", v, ok)
+	}
+	if _, ok, _ := s.Get(ctx, "notify.secret.webhook_secret"); ok {
+		t.Fatal("an empty secret was stored")
+	}
+	if err := s.ClearNotifySecret(ctx, "gotify_token"); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := s.NotifySecret(ctx, "gotify_token"); v != "" {
+		t.Fatalf("cleared token = %q", v)
+	}
+	// the secrets stay out of the config value
+	if v, _, _ := s.Get(ctx, "notify.config"); strings.Contains(v, "tok") {
+		t.Fatalf("config holds a secret: %s", v)
+	}
+}
+
+func TestSetNotifyTargetIsAtomic(t *testing.T) {
+	s, exec := newStore(t)
+	ctx := context.Background()
+	cfg := NotifyConfig{Target: NotifyTargetWebhook, WebhookURL: "https://a.example.com/hook"}
+	if err := s.SetNotifyTarget(ctx, cfg, map[string]string{"webhook_secret": "old"}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(when string) {
+		t.Helper()
+		if got, _ := s.NotifyConfig(ctx); got != cfg {
+			t.Fatalf("%s: config = %+v", when, got)
+		}
+		if v, _ := s.NotifySecret(ctx, "webhook_secret"); v != "old" {
+			t.Fatalf("%s: secret = %q", when, v)
+		}
+	}
+	next := cfg
+	next.WebhookURL = "https://b.example.com/hook"
+	bad := next
+	bad.WebhookURL = "http://b.example.com/hook"
+	if err := s.SetNotifyTarget(ctx, bad, map[string]string{"webhook_secret": "new"}); err == nil {
+		t.Fatal("invalid config accepted")
+	}
+	check("refused config")
+	if err := s.SetNotifyTarget(ctx, next, map[string]string{"webhook_secret": "new", "nope": "x"}); err == nil {
+		t.Fatal("unknown secret accepted")
+	}
+	check("unknown secret")
+	exec(`CREATE TRIGGER refuse_secret BEFORE UPDATE ON settings
+		WHEN NEW.key = 'notify.secret.webhook_secret' BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+	if err := s.SetNotifyTarget(ctx, next, map[string]string{"webhook_secret": "new"}); err == nil {
+		t.Fatal("want error")
+	}
+	check("failed write")
+}
+
+func TestValidNtfyTopic(t *testing.T) {
+	for v, want := range map[string]bool{"": false, "abc": true, "A_b-9": true, "a.b": false, "ä": false, strings.Repeat("x", 64): true} {
+		if got := ValidNtfyTopic(v); got != want {
+			t.Errorf("ValidNtfyTopic(%q) = %v", v, got)
+		}
+	}
+}

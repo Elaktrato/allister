@@ -24,6 +24,7 @@ import (
 	"github.com/allister/allister/internal/importer"
 	"github.com/allister/allister/internal/jobs"
 	"github.com/allister/allister/internal/library"
+	"github.com/allister/allister/internal/notify"
 	"github.com/allister/allister/internal/plugin"
 	"github.com/allister/allister/internal/plugins/anime"
 	"github.com/allister/allister/internal/plugins/book"
@@ -171,8 +172,16 @@ func run() error {
 			return name, err
 		}
 	}
+	// Notifications are delivered in their own goroutine from a small queue,
+	// so a slow target never holds up imports, jobs or backups; the target
+	// and the switches are read from the settings at each delivery.
+	notifier := notify.New(notify.FromSettings(settingsStore, nil), log.Printf, time.Now)
 	var wg sync.WaitGroup
-	wg.Add(3)
+	wg.Add(4)
+	go func() {
+		defer wg.Done()
+		notifier.Run(workerCtx)
+	}()
 	go func() {
 		defer wg.Done()
 		queue.Run(workerCtx)
@@ -220,6 +229,8 @@ func run() error {
 			// named credential fields (IGDB's Client ID/Secret) resolve the same way
 			SourceKeyField: credential,
 			Appearance:     appearanceService,
+			// Settings > Notifications: the test button and the last delivery
+			Notifier: notifier,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
