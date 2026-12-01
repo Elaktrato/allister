@@ -9,34 +9,39 @@ import (
 	"time"
 )
 
-// gaveUp records the queue's give-up calls.
-type gaveUp struct{ kinds, payloads []string }
+// failures records the queue's failure calls ("kind" for a give-up,
+// "kind!" for a job that failed at once).
+type failures struct{ kinds, payloads []string }
 
-func (g *gaveUp) hook(kind string, payload json.RawMessage) {
+func (g *failures) hook(kind string, payload json.RawMessage, retried bool) {
+	if !retried {
+		kind += "!"
+	}
 	g.kinds = append(g.kinds, kind)
 	g.payloads = append(g.payloads, string(payload))
 }
 
-// TestGiveUpHook: the hook hears of a job that exhausted its attempts or
-// its partial runs, once, after the row is failed; retries, successes,
-// ErrPermanent, unknown kinds and pauses are not give-ups.
+// TestGiveUpHook: the hook hears once of every job that failed for good,
+// after the row is failed: retried is true for one that exhausted its
+// attempts or partial runs, false for ErrPermanent and unknown kinds;
+// retries, successes and pauses are not failures.
 func TestGiveUpHook(t *testing.T) {
 	d := openDB(t)
 	clk := newClock()
 	q := testQueue(t, d, clk)
-	var g gaveUp
-	q.OnGiveUp(func(kind string, payload json.RawMessage) {
+	var g failures
+	q.OnFailed(func(kind string, payload json.RawMessage, retried bool) {
 		var state string
 		if err := d.QueryRow(`SELECT state FROM jobs WHERE kind = ?`, kind).Scan(&state); err != nil || state != "failed" {
 			t.Errorf("%s: hook ran with state %q (%v)", kind, state, err)
 		}
-		g.hook(kind, payload)
+		g.hook(kind, payload, retried)
 	})
 	q.Register("attempts", func(context.Context, json.RawMessage) error { return errors.New("always") })
 	q.Register("partials", func(context.Context, json.RawMessage) error { return fmt.Errorf("later: %w", ErrRetryLater) })
 	q.Register("permanent", func(context.Context, json.RawMessage) error { return fmt.Errorf("bad: %w", ErrPermanent) })
 	q.Register("ok", func(context.Context, json.RawMessage) error { return nil })
-	enqueue(t, q, "permanent", nil)
+	enqueue(t, q, "permanent", map[string]int{"import_id": 1})
 	enqueue(t, q, "ok", nil)
 	enqueue(t, q, "unknown", nil)
 	enqueue(t, q, "attempts", map[string]int{"item_id": 7})
@@ -45,8 +50,8 @@ func TestGiveUpHook(t *testing.T) {
 		clk.Advance(time.Hour)
 		step(t, q)
 	}
-	if fmt.Sprint(g.kinds) != "[attempts partials]" ||
-		g.payloads[0] != `{"item_id":7}` || g.payloads[1] != `{"item_id":8}` {
+	if fmt.Sprint(g.kinds) != "[permanent! unknown! attempts partials]" || g.payloads[0] != `{"import_id":1}` ||
+		g.payloads[2] != `{"item_id":7}` || g.payloads[3] != `{"item_id":8}` {
 		t.Fatalf("give-ups %v %v", g.kinds, g.payloads)
 	}
 }

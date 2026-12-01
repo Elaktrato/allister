@@ -80,7 +80,7 @@ type Queue struct {
 	mu        sync.Mutex
 	handlers  map[string]Handler
 	lastStart time.Time
-	giveUp    func(kind string, payload json.RawMessage)
+	failed    func(kind string, payload json.RawMessage, retried bool)
 }
 
 // NewQueue returns a queue over db (which must have the migrations applied).
@@ -114,13 +114,13 @@ func (q *Queue) Register(kind string, h Handler) {
 	q.mu.Unlock()
 }
 
-// OnGiveUp sets f to hear of each job that failed for good after
-// exhausting its attempts or its partial runs (not of ErrPermanent or
-// unknown kinds, which fail at once). f runs in the worker after the job
-// row is failed, so it must return quickly.
-func (q *Queue) OnGiveUp(f func(kind string, payload json.RawMessage)) {
+// OnFailed sets f to hear of each job that failed for good: retried is
+// true when it gave up after exhausting its attempts or its partial runs,
+// false when it failed at once (ErrPermanent, an unknown kind). f runs in
+// the worker after the job row is failed, so it must return quickly.
+func (q *Queue) OnFailed(f func(kind string, payload json.RawMessage, retried bool)) {
 	q.mu.Lock()
-	q.giveUp = f
+	q.failed = f
 	q.mu.Unlock()
 }
 
@@ -247,21 +247,38 @@ func (q *Queue) runOnce(ctx context.Context) (bool, error) {
 
 	if h == nil {
 		herr := fmt.Errorf("%w %q", errUnknownKind, kind)
-		_, err = q.finish(id, kind, attempts, partials, herr, false)
+		end, err := q.finish(id, kind, attempts, partials, herr, false)
+		q.report(end, kind, payload)
 		return true, err
 	}
 	herr := q.call(ctx, h, json.RawMessage(payload))
-	gaveUp, err := q.finish(id, kind, attempts, partials, herr, ctx.Err() != nil)
-	if gaveUp {
-		q.mu.Lock()
-		f := q.giveUp
-		q.mu.Unlock()
-		if f != nil {
-			f(kind, json.RawMessage(payload))
-		}
-	}
+	end, err := q.finish(id, kind, attempts, partials, herr, ctx.Err() != nil)
+	q.report(end, kind, payload)
 	return true, err
 }
+
+// report hands a job that failed for good to the OnFailed hook.
+func (q *Queue) report(end ending, kind, payload string) {
+	if end == notFailed {
+		return
+	}
+	q.mu.Lock()
+	f := q.failed
+	q.mu.Unlock()
+	if f != nil {
+		f(kind, json.RawMessage(payload), end == gaveUp)
+	}
+}
+
+// ending is how finish left a job: still alive (or done), failed at once,
+// or given up after its retries.
+type ending int
+
+const (
+	notFailed ending = iota
+	failedAtOnce
+	gaveUp
+)
 
 // pluginIDSQL is a job row's plugin_id, NULL when the payload is not valid
 // JSON: json_extract raises an error on malformed JSON, and one such row
@@ -317,9 +334,9 @@ func (q *Queue) call(ctx context.Context, h Handler, payload json.RawMessage) (e
 // context is already cancelled. Unknown kinds and ErrPermanent fail at
 // once; when shutdown interrupted a handler the job goes back to pending
 // without counting an attempt; ErrPaused also goes back to pending without
-// counting anything or waiting (the plugin gate holds the job). gaveUp
-// reports a job failed for good after its last attempt or partial run.
-func (q *Queue) finish(id int64, kind string, attempts, partials int, herr error, interrupted bool) (gaveUp bool, err error) {
+// counting anything or waiting (the plugin gate holds the job). end says
+// whether the job failed for good, and how.
+func (q *Queue) finish(id int64, kind string, attempts, partials int, herr error, interrupted bool) (end ending, err error) {
 	ctx := context.Background()
 	now := q.now()
 	fin := q.stamp(now)
@@ -327,6 +344,7 @@ func (q *Queue) finish(id int64, kind string, attempts, partials int, herr error
 	case herr == nil:
 		_, err = q.db.ExecContext(ctx, `UPDATE jobs SET state='done', last_error='', finished_at=? WHERE id=?`, fin, id)
 	case errors.Is(herr, errUnknownKind), errors.Is(herr, ErrPermanent):
+		end = failedAtOnce
 		_, err = q.db.ExecContext(ctx, `UPDATE jobs SET state='failed', last_error=?, finished_at=? WHERE id=?`, herr.Error(), fin, id)
 	case interrupted:
 		// interrupted by shutdown: run again after restart, no attempt used
@@ -338,7 +356,7 @@ func (q *Queue) finish(id int64, kind string, attempts, partials int, herr error
 	case errors.Is(herr, ErrRetryLater):
 		partials++
 		if partials >= maxPartials {
-			gaveUp = true
+			end = gaveUp
 			_, err = q.db.ExecContext(ctx, `UPDATE jobs SET state='failed', partials=?, last_error=?, finished_at=? WHERE id=?`,
 				partials, fmt.Sprintf("gave up after %d partial runs: %v", partials, herr), fin, id)
 		} else {
@@ -348,7 +366,7 @@ func (q *Queue) finish(id int64, kind string, attempts, partials int, herr error
 	default:
 		attempts++
 		if attempts >= maxAttempts {
-			gaveUp = true
+			end = gaveUp
 			_, err = q.db.ExecContext(ctx, `UPDATE jobs SET state='failed', attempts=?, last_error=?, finished_at=? WHERE id=?`,
 				attempts, herr.Error(), fin, id)
 		} else {
@@ -357,9 +375,9 @@ func (q *Queue) finish(id int64, kind string, attempts, partials int, herr error
 		}
 	}
 	if err != nil {
-		return false, fmt.Errorf("finish job %d (%s): %w", id, kind, err)
+		return notFailed, fmt.Errorf("finish job %d (%s): %w", id, kind, err)
 	}
-	return gaveUp, nil
+	return end, nil
 }
 
 // SyncGiveUpItem returns the item of a job that gave up when it is one of

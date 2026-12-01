@@ -447,7 +447,8 @@ func (r *Runner) notifyFailedIDs(ctx context.Context, ids []int64) {
 	}
 }
 
-// notifyDone reports a finished import with its counts.
+// notifyDone reports a finished import with its counts, unless it
+// imported, updated and failed nothing.
 func (r *Runner) notifyDone(ctx context.Context, id int64) {
 	if r.d.Notify == nil {
 		return
@@ -456,6 +457,9 @@ func (r *Runner) notifyDone(ctx context.Context, id int64) {
 	if err != nil || rep == nil {
 		r.logf("import %d: notify: %v", id, err)
 		return
+	}
+	if rep.Imported+rep.Unmatched == 0 && rep.Updated == 0 && rep.Failed == 0 {
+		return // nothing changed: every row was skipped
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Imported %d", rep.Imported+rep.Unmatched)
@@ -467,10 +471,12 @@ func (r *Runner) notifyDone(ctx context.Context, id int64) {
 }
 
 // SubmitFailed reports a scheduled account import that could not start
-// (the account is unknown, the source is down, another import is active).
-// An account with nothing to import (ErrNoRows) says nothing.
+// (the account is unknown, the source is down). An account with nothing
+// to import (ErrNoRows) and a round skipped because another import is
+// active say nothing.
 func (r *Runner) SubmitFailed(pluginID string, err error) {
-	if err == nil || errors.Is(err, ErrNoRows) {
+	var active *ActiveError
+	if err == nil || errors.Is(err, ErrNoRows) || errors.As(err, &active) {
 		return
 	}
 	r.notifyFailed(pluginID, err.Error())

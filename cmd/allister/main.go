@@ -151,14 +151,15 @@ func run() error {
 		// a round that could not start notifies (not one with nothing to import)
 		Failed: imports.SubmitFailed,
 	}))
-	// Syncs that gave up for good are collected for an hour and sent as one
-	// digest; an import whose job gave up is failed (and notified) at once.
+	// Syncs that gave up after their retries are collected for an hour and
+	// sent as one digest; an import whose job failed for good (given up or
+	// permanent) is failed, and notified, at once.
 	syncDigest := notify.NewSyncDigest(notify.SyncDigestDeps{
 		Titles: notify.LibraryTitles{Library: lib, Settings: settingsStore, Plugins: registry},
 		Out:    notifier,
 	})
-	queue.OnGiveUp(func(kind string, payload json.RawMessage) {
-		if id, ok := jobs.SyncGiveUpItem(kind, payload); ok {
+	queue.OnFailed(func(kind string, payload json.RawMessage, retried bool) {
+		if id, ok := jobs.SyncGiveUpItem(kind, payload); ok && retried {
 			syncDigest.Failed(id)
 		}
 		if kind == importer.KindRun {

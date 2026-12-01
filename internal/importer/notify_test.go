@@ -151,6 +151,32 @@ func TestEnqueueFailureNotifies(t *testing.T) {
 	if got := n.take(); fmt.Sprint(got) != "["+want+"]" {
 		t.Fatalf("got %q, want %q", got, want)
 	}
+	if r := e.report(); r.State != "failed" || r.Note != "Stopped: could not queue the job: queue full" {
+		t.Fatalf("report: %+v", r)
+	}
+}
+
+// An import that imported, updated and failed nothing (every row skipped)
+// finishes quietly.
+func TestImportWithNothingDoneIsQuiet(t *testing.T) {
+	e, n := notifyEnv(t)
+	e.bookImp.Result = plugin.ParseResult{Entries: []plugin.ParsedEntry{bookEntry("1", "One", plugin.Planned, 0)}}
+	id := e.submit("book", "books-csv")
+	if err := e.run("book", id); err != nil {
+		t.Fatal(err)
+	}
+	n.take()
+	// the same row again: already in the list, skipped
+	id = e.submit("book", "books-csv")
+	if err := e.run("book", id); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.report(); r.State != "done" || r.Skipped != 1 {
+		t.Fatalf("report: %+v", r)
+	}
+	if got := n.take(); len(got) != 0 {
+		t.Fatalf("notified %q", got)
+	}
 }
 
 // SubmitFailed reports a scheduled round that could not start; one whose
@@ -158,6 +184,7 @@ func TestEnqueueFailureNotifies(t *testing.T) {
 func TestSubmitFailedNotifies(t *testing.T) {
 	e, n := notifyEnv(t)
 	e.im.SubmitFailed("book", &NoRowsError{What: "books"})
+	e.im.SubmitFailed("book", fmt.Errorf("round: %w", &ActiveError{ID: 1}))
 	e.im.SubmitFailed("book", fmt.Errorf("import: %w", plugin.ErrUnavailable))
 	e.im.SubmitFailed("book", &BadFileError{Reason: "no such user"})
 	got := n.take()
