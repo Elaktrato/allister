@@ -1,4 +1,4 @@
-# Year in review and goals (design, 2026-12-01)
+# Year in review and goals (design, 2026-12-01, approved)
 
 Issue #36. Builds on the statistics engine (`internal/stats`, runs: a
 rewatch counts in the year it finished).

@@ -1,4 +1,4 @@
-# Notifications (design, 2026-12-01)
+# Notifications (design, 2026-12-01, approved)
 
 Part 1c of issue #37 ("Running it"). Builds on automatic backups (1a) and
 image cleanup (1b). Sequel alerts (#38) will reuse this delivery later.
