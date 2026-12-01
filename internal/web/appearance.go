@@ -25,6 +25,7 @@ func (s *server) mountAppearance(mux *http.ServeMux) {
 	mux.HandleFunc("POST /settings/appearance/palette/reset", s.postAppearancePaletteReset)
 	mux.HandleFunc("POST /settings/appearance/font", s.postAppearanceFont)
 	s.mountFonts(mux)
+	s.mountIcons(mux)
 }
 
 // appearanceLink is the render-blocking link to the current stylesheet. Its
@@ -32,7 +33,7 @@ func (s *server) mountAppearance(mux *http.ServeMux) {
 // the next page and the file itself can be cached forever.
 func (s *server) appearanceLink(ctx context.Context) []byte {
 	_, v := s.appearance.Stylesheet(ctx)
-	return []byte(`<link rel="stylesheet" href="/appearance.css?v=` + template.HTMLEscapeString(v) + `">`)
+	return append([]byte(`<link rel="stylesheet" href="/appearance.css?v=`+template.HTMLEscapeString(v)+`">`+"\n  "), s.iconLinks(ctx, v)...)
 }
 
 // getAppearanceCSS serves the generated stylesheet. The current version

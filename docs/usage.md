@@ -340,6 +340,7 @@ The universal backup includes these settings and the uploaded fonts. A restore s
 | `POST /settings/tags/{id}`, `POST /settings/tags/{id}/delete` | Rename an own tag (`name`; a name that differs from another tag's only by case merges the two: the entries of both keep one tag, the existing one) or delete it from every entry. Tag names are one line of 1 to 40 characters, unique regardless of case, and keep the spelling first typed |
 | `/settings/plugins/{id}` | A plugin's settings: title language, home view and status, table columns and, for Games, the inactivity cutoff (see [Plugin settings](#plugin-settings)) |
 | `/appearance.css?v=...` | The generated stylesheet of the appearance settings (linked by every page) |
+| `/manifest.webmanifest`, `/icon.svg`, `/favicon.svg`, `/favicon.ico`, `/icon-{180,192,512}.png`, `/icon-maskable-512.png` | The web app manifest and the logo in the accent colours of the appearance (ETag per appearance version; public) |
 | `/fonts/{file}` | An uploaded font file (only fonts listed on the Appearance page) |
 | `/healthz` | Answers `ok`, for monitoring |
 | `/calendar` | The month or week view of upcoming releases (see [Calendar](#calendar)). `view=week` with `week=YYYY-MM-DD` (any day of the week) shows one week; `month=YYYY-MM` the month; `plugin=<id>` narrows both to one plugin |
