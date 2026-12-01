@@ -98,7 +98,7 @@ func TestGoalsPageCRUD(t *testing.T) {
 		t.Fatalf("edited %+v, %v", g, err)
 	}
 	li = goalHTML(t, e.get("/goals?year=2027").Body.String(), ids[0])
-	mustContain(t, li, "300 pages", "Books")
+	mustContain(t, li, "300 Pages", "Books")
 
 	rec = e.do("POST", "/goals/"+strconv.FormatInt(ids[0], 10)+"/delete", url.Values{}, false)
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/goals?year=2027" {
@@ -314,4 +314,58 @@ func TestGoalBacklogUsesItemCreation(t *testing.T) {
 	if p := goalProgress(t, goalHTML(t, e.get("/goals?year=2026").Body.String(), g.ID)); p != "1 of 3" {
 		t.Fatalf("backlog progress %q", p)
 	}
+}
+
+// TestGoalTitle: a units goal uses the plugin's labels as they are, the
+// singular one for a target of 1 when the plugin has one.
+func TestGoalTitle(t *testing.T) {
+	for _, c := range []struct {
+		g         library.Goal
+		unit, one string
+		want      string
+	}{
+		{library.Goal{Metric: library.GoalUnits, Target: 300}, "Pages", "Page", "300 Pages"},
+		{library.Goal{Metric: library.GoalUnits, Target: 1}, "Pages", "Page", "1 Page"},
+		{library.Goal{Metric: library.GoalUnits, Target: 1}, "Seiten", "", "1 Seiten"},
+		{library.Goal{Metric: library.GoalFinished, Target: 1}, "", "", "1 finished entry"},
+		{library.Goal{Metric: library.GoalHours, Target: 2}, "", "", "2 hours"},
+		{library.Goal{Metric: library.GoalUnits, Target: 1, Label: "Mine"}, "Pages", "Page", "Mine"},
+	} {
+		if got := goalTitle(c.g, c.unit, c.one); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.g, got, c.want)
+		}
+	}
+}
+
+// TestGoalEditKeepsUnavailableChoice: a stored goal whose scope no longer
+// offers its metric is edited with that choice selected and marked, so the
+// form does not silently switch to another; saving it unchanged is refused.
+func TestGoalEditKeepsUnavailableChoice(t *testing.T) {
+	e := goalsEnv(t)
+	res, err := e.d.Exec(`INSERT INTO goals(year, plugin_id, metric, target, label, created_at) VALUES (2026, 'book', 'hours', 5, '', '2026-01-01T00:00:00Z')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := strconv.FormatInt(id, 10)
+	b := e.get("/goals?year=2026&edit=" + ids).Body.String()
+	mustContain(t, b, `<option value="hours:book" selected>Hours (not available)</option>`)
+	if n := strings.Count(b, " selected>"); n != 1 {
+		t.Fatalf("%d selected options", n)
+	}
+	rec := e.postGoal(url.Values{"id": {ids}, "year": {"2026"}, "what": {"hours:book"}, "target": {"5"}})
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("unavailable choice saved: %d", rec.Code)
+	}
+	mustContain(t, rec.Body.String(), `<option value="hours:book" selected>Hours (not available)</option>`)
+	// an offered choice saves
+	rec = e.postGoal(url.Values{"id": {ids}, "year": {"2026"}, "what": {"finished:book"}, "target": {"5"}})
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("edit: %d %s", rec.Code, rec.Body.String())
+	}
+	// the new goal form offers no unavailable choice
+	mustNotContain(t, e.get("/goals?year=2026").Body.String(), "(not available)")
 }

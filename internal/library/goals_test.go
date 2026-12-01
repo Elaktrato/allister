@@ -136,6 +136,16 @@ func TestGoalMetrics(t *testing.T) {
 	if got := e.lib.GoalUnitLabel("timed"); got != "" {
 		t.Errorf("unit label of timed %q", got)
 	}
+	// the singular is the label of the progress track the units count
+	if got := e.lib.GoalUnitSingular("paged"); got != "Page" {
+		t.Errorf("singular unit label %q", got)
+	}
+	if got := e.lib.GoalUnitSingular("timed"); got != "" {
+		t.Errorf("singular unit label of timed %q", got)
+	}
+	if got := e.lib.GoalUnitSingular(""); got != "" {
+		t.Errorf("singular unit label of everything %q", got)
+	}
 	// without any kind measuring time, everything has no hours
 	if err := e.reg.SetEnabled(context.Background(), "timed", false); err != nil {
 		t.Fatal(err)

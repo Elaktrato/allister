@@ -17,6 +17,7 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -109,8 +110,10 @@ func goalMetricName(metric, unit string) string {
 	return metric
 }
 
-// goalTitle is the goal's label, or a description from its target and metric.
-func goalTitle(g library.Goal, unit string) string {
+// goalTitle is the goal's label, or a description from its target and
+// metric. unit and one are the plugin's plural and singular unit labels,
+// used as the plugin wrote them (one "" when it has none).
+func goalTitle(g library.Goal, unit, one string) string {
 	if g.Label != "" {
 		return g.Label
 	}
@@ -127,7 +130,10 @@ func goalTitle(g library.Goal, unit string) string {
 		}
 		return n + " hours"
 	case library.GoalUnits:
-		return n + " " + strings.ToLower(unit)
+		if g.Target == 1 && one != "" {
+			return n + " " + one
+		}
+		return n + " " + unit
 	case library.GoalBacklog:
 		return n + " finished from the backlog"
 	}
@@ -146,7 +152,10 @@ func (s *server) goalScope(pluginID string) string {
 }
 
 // goalChoices groups the metrics each scope offers: everything first, then
-// every enabled plugin in registry order. selected is the chosen value.
+// every enabled plugin in registry order. selected is the chosen value; when
+// it is a metric no scope offers (a stored goal its plugin no longer
+// supports), it is added, selected and marked, so saving the form never
+// silently changes it (the save still refuses it).
 func (s *server) goalChoices(selected string) []goalGroup {
 	group := func(label, pluginID string) goalGroup {
 		g := goalGroup{Label: label}
@@ -158,14 +167,36 @@ func (s *server) goalChoices(selected string) []goalGroup {
 		return g
 	}
 	out := []goalGroup{group("Everything", "")}
+	ids := []string{""}
 	for _, m := range s.enabledManifests() {
 		name := m.Name
 		if name == "" {
 			name = m.ID
 		}
 		out = append(out, group(name, m.ID))
+		ids = append(ids, m.ID)
 	}
-	return out
+	for _, g := range out {
+		for _, c := range g.Choices {
+			if c.Selected {
+				return out
+			}
+		}
+	}
+	metric, pluginID, ok := strings.Cut(selected, ":")
+	if !ok || !slices.Contains([]string{library.GoalFinished, library.GoalHours, library.GoalUnits, library.GoalBacklog}, metric) {
+		return out
+	}
+	name := goalMetricName(metric, s.deps.Library.GoalUnitLabel(pluginID))
+	if name == "" {
+		name = "Units"
+	}
+	missing := goalChoice{Value: selected, Label: name + " (not available)", Selected: true}
+	if i := slices.Index(ids, pluginID); i >= 0 {
+		out[i].Choices = append(out[i].Choices, missing)
+		return out
+	}
+	return append(out, goalGroup{Label: s.goalScope(pluginID), Choices: []goalChoice{missing}})
 }
 
 // goalInputs loads the statistics inputs of the enabled kinds the goals
@@ -243,7 +274,7 @@ func (s *server) goalList(ctx context.Context, year int, keep func(library.Goal)
 // covers, unfiltered).
 func (s *server) goalView(g library.Goal, inputs []stats.Input, year int, loc *time.Location, progress bool) goalView {
 	id := strconv.FormatInt(g.ID, 10)
-	v := goalView{ID: g.ID, Title: goalTitle(g, s.deps.Library.GoalUnitLabel(g.PluginID)), Scope: s.goalScope(g.PluginID),
+	v := goalView{ID: g.ID, Title: goalTitle(g, s.deps.Library.GoalUnitLabel(g.PluginID), s.deps.Library.GoalUnitSingular(g.PluginID)), Scope: s.goalScope(g.PluginID),
 		EditURL: goalsURL(year) + "&edit=" + id + "#goal-form", DeleteURL: "/goals/" + id + "/delete"}
 	if progress {
 		p, reached := stats.GoalProgress(g, inputs, year, loc)

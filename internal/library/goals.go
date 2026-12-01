@@ -120,6 +120,32 @@ func (l *Library) GoalUnitLabel(pluginID string) string {
 	return unitLabel(kinds)
 }
 
+// GoalUnitSingular is the singular of a plugin's unit label: the label of
+// the progress track its units count, "" when the plugin offers no units
+// goal or its kinds' singulars differ.
+func (l *Library) GoalUnitSingular(pluginID string) string {
+	if l.GoalUnitLabel(pluginID) == "" {
+		return ""
+	}
+	kinds, _ := l.goalKinds(pluginID)
+	one := ""
+	for _, k := range kinds {
+		if k.Stats == nil || k.Stats.Units == nil {
+			continue
+		}
+		i := slices.IndexFunc(k.Progress.Eligible, func(d plugin.ProgressDef) bool { return d.Key == k.Stats.Units.Key })
+		if i < 0 {
+			return ""
+		}
+		label := k.Progress.Eligible[i].Label
+		if label == "" || (one != "" && label != one) {
+			return ""
+		}
+		one = label
+	}
+	return one
+}
+
 // validGoal checks and normalises g (the label is trimmed).
 func (l *Library) validGoal(g Goal) (Goal, error) {
 	if g.Year < 1 || g.Year > 9999 {
