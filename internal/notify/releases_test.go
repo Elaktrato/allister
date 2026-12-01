@@ -330,3 +330,28 @@ func TestReleaseRunSchedule(t *testing.T) {
 		t.Fatalf("logs %q", logs)
 	}
 }
+
+// TestReleaseCheckFirstCheckFromSince: with no watermark yet, a target saved
+// before the first check counts releases from the moment it was saved.
+func TestReleaseCheckFirstCheckFromSince(t *testing.T) {
+	ctx := context.Background()
+	e := newReleaseEnv(t)
+	e.show("a", "Alpha", at(-time.Minute, 1), at(-10*time.Second, 2))
+	e.configure(true, t0.Add(-30*time.Second))
+	if got := e.check(e.checker()); len(got) != 1 || got[0].Message != "Alpha: episode 2 is out" {
+		t.Fatalf("%+v", got)
+	}
+	// an unreadable watermark still starts over from now
+	e = newReleaseEnv(t)
+	e.show("b", "Beta", at(-10*time.Second, 1))
+	e.configure(true, t0.Add(-30*time.Second))
+	if err := e.st.Set(ctx, "notify.release_watermark", "broken"); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.check(e.checker()); len(got) != 0 {
+		t.Fatalf("broken watermark sent %+v", got)
+	}
+	if w, ok, err := e.st.ReleaseWatermark(ctx); !ok || err != nil || !w.Equal(t0) {
+		t.Fatalf("watermark %v %v %v", w, ok, err)
+	}
+}

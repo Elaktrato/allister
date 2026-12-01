@@ -100,9 +100,11 @@ func (c *ReleaseChecker) Run(ctx context.Context) {
 }
 
 // Check covers the time from the watermark (the last check, never before
-// the moment releases were switched on) to now. The first check ever only
-// sets the watermark, and while releases are off or no target is set the
-// watermark still advances, so an off period is never replayed. A release
+// the moment releases were switched on) to now. The first check ever
+// starts from that moment, or only sets the watermark when releases were
+// never switched on (or the stored watermark is unreadable). While
+// releases are off or no target is set the watermark still advances, so an
+// off period is never replayed. A release
 // is notified once per (item, season, number); the watermark moves only
 // when the check succeeded.
 func (c *ReleaseChecker) Check(ctx context.Context) error {
@@ -111,14 +113,17 @@ func (c *ReleaseChecker) Check(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	wm, ok, err := c.d.Settings.ReleaseWatermark(ctx)
-	if err != nil {
+	from, ok, err := c.d.Settings.ReleaseWatermark(ctx)
+	switch {
+	case err != nil:
 		// a broken value starts over from now rather than blocking forever
 		c.d.Logf("release check: %v (starting from now)", err)
 		ok = false
+	case !ok && !cfg.ReleaseSince.IsZero():
+		// no check yet, but releases were switched on: count from then
+		from, ok = cfg.ReleaseSince, true
 	}
 	if ok && cfg.Target != "" && cfg.Release {
-		from := wm
 		if cfg.ReleaseSince.After(from) {
 			from = cfg.ReleaseSince
 		}
