@@ -36,13 +36,13 @@ func TestSettingsConfigEnabled(t *testing.T) {
 		t.Error("enabled without a target")
 	}
 	st.cfg.Target = settings.NotifyTargetWebhook
-	for _, typ := range []string{Release, Import, Sync, Backup, Test} {
+	for _, typ := range []string{Release, Import, Sync, Backup, Sequel, Test} {
 		if !c.Enabled(ctx, typ) {
 			t.Errorf("%s off by default", typ)
 		}
 	}
-	st.cfg.Release, st.cfg.Import, st.cfg.Sync, st.cfg.Backup = false, false, true, false
-	for typ, want := range map[string]bool{Release: false, Import: false, Sync: true, Backup: false, Test: true, "other": false} {
+	st.cfg.Release, st.cfg.Import, st.cfg.Sync, st.cfg.Backup, st.cfg.Sequel = false, false, true, false, false
+	for typ, want := range map[string]bool{Release: false, Import: false, Sync: true, Backup: false, Sequel: false, Test: true, "other": false} {
 		if got := c.Enabled(ctx, typ); got != want {
 			t.Errorf("Enabled(%s) = %v, want %v", typ, got, want)
 		}

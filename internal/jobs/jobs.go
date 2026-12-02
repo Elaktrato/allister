@@ -124,6 +124,17 @@ func (q *Queue) OnFailed(f func(kind string, payload json.RawMessage, retried bo
 	q.mu.Unlock()
 }
 
+// Active returns the number of pending and running jobs of kind (jobs
+// paused by the plugin gate count: they are still to be done).
+func (q *Queue) Active(ctx context.Context, kind string) (int, error) {
+	var n int
+	err := q.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs WHERE kind = ? AND state IN ('pending','running')`, kind).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("count %s jobs: %w", kind, err)
+	}
+	return n, nil
+}
+
 // Enqueue stores a pending job; payload is JSON-encoded.
 func (q *Queue) Enqueue(ctx context.Context, kind string, payload any) error {
 	b, err := json.Marshal(payload)

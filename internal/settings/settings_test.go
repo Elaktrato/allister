@@ -722,7 +722,7 @@ func TestNotifyConfigDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	// no target yet; every type switched on, so a first target sends all
-	want := NotifyConfig{Release: true, Import: true, Sync: true, Backup: true}
+	want := NotifyConfig{Release: true, Import: true, Sync: true, Backup: true, Sequel: true}
 	if c != want {
 		t.Fatalf("defaults = %+v, want %+v", c, want)
 	}

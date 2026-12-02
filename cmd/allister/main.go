@@ -139,6 +139,8 @@ func run() error {
 		kind, payload := jobs.CoverJobFor(pluginID)(itemID)
 		return queue.Enqueue(ctx, kind, payload)
 	}))
+	// the weekly sequel check asks each chain end once and only fills relations
+	queue.Register(jobs.KindSequelCheck, jobs.SequelCheck(syncDeps))
 	queue.Register(jobs.KindSchedule, jobs.Schedule(jobs.ScheduleDeps{Library: lib, Registry: registry}))
 	syncJobsByPlugin := syncJobs(registry)
 	imports := importer.New(importer.Deps{
@@ -208,8 +210,19 @@ func run() error {
 	releases := notify.NewReleaseChecker(notify.ReleaseDeps{
 		Library: lib, Settings: settingsStore, Plugins: registry, Out: notifier, Logf: log.Printf,
 	})
+	// Finished entries' sequels are checked every 7 days (the first run ten
+	// minutes after start) through the job queue's pace.
+	sequels := notify.NewSequelChecker(notify.SequelDeps{
+		Library: lib, Settings: settingsStore, Plugins: registry, Out: notifier, Logf: log.Printf,
+		Enqueue: queue.Enqueue,
+		Pending: func(ctx context.Context) (int, error) { return queue.Active(ctx, jobs.KindSequelCheck) },
+	})
 	var wg sync.WaitGroup
-	wg.Add(5)
+	wg.Add(6)
+	go func() {
+		defer wg.Done()
+		sequels.Run(workerCtx)
+	}()
 	go func() {
 		defer wg.Done()
 		notifier.Run(workerCtx)

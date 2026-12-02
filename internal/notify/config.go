@@ -44,6 +44,8 @@ func (c *settingsConfig) Enabled(ctx context.Context, typ string) bool {
 		return cfg.Sync
 	case Backup:
 		return cfg.Backup
+	case Sequel:
+		return cfg.Sequel
 	case Test:
 		return true
 	}

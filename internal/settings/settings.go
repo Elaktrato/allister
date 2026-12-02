@@ -884,7 +884,7 @@ type NotifyConfig struct {
 	WebhookURL     string
 	AllowHTTP      bool // permit http:// to a private or loopback address
 	// the type switches
-	Release, Import, Sync, Backup bool
+	Release, Import, Sync, Backup, Sequel bool
 	// ReleaseSince is when releases started to count: the first saved
 	// target, or the Release switch turned on.
 	ReleaseSince time.Time
@@ -893,7 +893,7 @@ type NotifyConfig struct {
 // DefaultNotifyConfig is the configuration when none is stored: no target,
 // every type switched on (so a first target sends them all).
 func DefaultNotifyConfig() NotifyConfig {
-	return NotifyConfig{Release: true, Import: true, Sync: true, Backup: true}
+	return NotifyConfig{Release: true, Import: true, Sync: true, Backup: true, Sequel: true}
 }
 
 // NotifyConfig returns the stored notification configuration, or

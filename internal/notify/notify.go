@@ -19,6 +19,7 @@ const (
 	Import  = "import"  // an import finished or failed
 	Sync    = "sync"    // background jobs that gave up
 	Backup  = "backup"  // a backup run or upload failed
+	Sequel  = "sequel"  // a sequel of a finished entry that is not in the library
 	Test    = "test"    // the settings page's test button
 )
 

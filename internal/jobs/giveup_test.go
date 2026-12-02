@@ -69,6 +69,7 @@ func TestSyncGiveUpItem(t *testing.T) {
 		{KindRefreshItem, `{"run_id":1,"item_id":5,"plugin_id":"p"}`, 5, true},
 		{KindScheduledImport, `{"plugin_id":"p","importer_id":"i"}`, 0, false},
 		{"import_run", `{"import_id":1,"plugin_id":"p"}`, 0, false},
+		{KindSequelCheck, `{"item_id":6,"plugin_id":"p"}`, 0, false},
 		{KindSyncItem, `not json`, 0, false},
 		{KindSyncItem, `{"item_id":0}`, 0, false},
 	} {
