@@ -128,3 +128,37 @@ func TestSummariesCarryTheAdultFlag(t *testing.T) {
 		t.Errorf("recommendations = %+v", recs)
 	}
 }
+
+// TestRelationCarriesStatusAndStart: a relation summary carries the
+// related item's release status and start the way the item's own fields do.
+func TestRelationCarriesStatusAndStart(t *testing.T) {
+	y := 2027
+	m := anilist.Media{SearchResult: anilist.SearchResult{Source: anilist.AniList, ID: "5"},
+		Relations: []anilist.Relation{{Kind: "sequel", Source: anilist.AniList, ID: "6", Type: "MANGA", MediaType: "MANGA",
+			Status: "NOT_YET_RELEASED", StartYear: &y}}}
+	f := ItemData(m).Relations[0].Item.Fields
+	if f["release_status"].Text != "upcoming" || f["year"].Num == nil || *f["year"].Num != 2027 || f["type"].Text != "MANGA" {
+		t.Errorf("fields = %+v", f)
+	}
+	if _, ok := f["started_on"]; ok {
+		t.Errorf("a year-only start must not set started_on: %+v", f)
+	}
+}
+
+// TestMangaKeepsSequels: a manga's sequel and prequel relations are kept
+// with the other relations, from the AniList query through the mapping.
+func TestMangaKeepsSequels(t *testing.T) {
+	d := ItemData(anilist.Media{SearchResult: anilist.SearchResult{Source: anilist.AniList, ID: "5"},
+		Relations: []anilist.Relation{
+			{Kind: "sequel", Source: anilist.AniList, ID: "6", MediaType: "MANGA"},
+			{Kind: "prequel", Source: anilist.AniList, ID: "7", MediaType: "MANGA"},
+			{Kind: "other", Source: anilist.AniList, ID: "8", MediaType: "MANGA"},
+		}})
+	var kinds []string
+	for _, r := range d.Relations {
+		kinds = append(kinds, r.Kind)
+	}
+	if !slices.Equal(kinds, []string{"sequel", "prequel", "other"}) {
+		t.Fatalf("relation kinds = %v", kinds)
+	}
+}

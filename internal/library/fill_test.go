@@ -407,3 +407,47 @@ func TestFillRefreshesSourceStatistics(t *testing.T) {
 		t.Fatalf("stat = %v, want 82 kept", *it.Fields["stat"].Num)
 	}
 }
+
+// TestFillRelationGainsMissingFields: an existing relation (same kind,
+// source and id) gains the Fields keys it lacks; its stored values, titles
+// and every other relation stay as they are.
+func TestFillRelationGainsMissingFields(t *testing.T) {
+	e := fillEnv(t)
+	d := fillData("rf1")
+	d.Relations = []plugin.Relation{
+		{Kind: "sequel", Item: plugin.ItemSummary{Source: "books", ID: "s1", Kind: "book",
+			Titles: []plugin.Title{{Lang: "en", Text: "Stored title"}},
+			Fields: map[string]plugin.FieldValue{"author": {Text: "Kept"}}}},
+		{Kind: "prequel", Item: plugin.ItemSummary{Source: "books", ID: "p1", Kind: "book",
+			Titles: []plugin.Title{{Lang: "en", Text: "Prequel"}}}},
+	}
+	id := fillItem(t, e, d)
+	setItemStamp(t, e, id, "2000-01-01T00:00:00Z")
+	in := plugin.ItemData{Relations: []plugin.Relation{
+		{Kind: "sequel", Item: plugin.ItemSummary{Source: "books", ID: "s1", Kind: "book",
+			Titles: []plugin.Title{{Lang: "en", Text: "Changed title"}},
+			Fields: map[string]plugin.FieldValue{"author": {Text: "Other"}, "pages": {Num: fp(300)}}}},
+	}}
+	applied, err := e.lib.FillFromSource(ctx, id, in, nil, false)
+	if err != nil || !slices.Equal(applied, []string{"relations"}) {
+		t.Fatalf("FillFromSource = %v, %v; want [relations], nil", applied, err)
+	}
+	it := mustItem(t, e.lib, id)
+	if len(it.Relations) != 2 || it.Relations[0].Item.ID != "s1" || it.Relations[1].Item.ID != "p1" {
+		t.Fatalf("relations = %+v", it.Relations)
+	}
+	s := it.Relations[0].Item
+	if s.Titles[0].Text != "Stored title" || s.Fields["author"].Text != "Kept" ||
+		s.Fields["pages"].Num == nil || *s.Fields["pages"].Num != 300 {
+		t.Fatalf("sequel = %+v", s)
+	}
+	// the same answer again changes nothing
+	setItemStamp(t, e, id, "2000-01-01T00:00:00Z")
+	applied, err = e.lib.FillFromSource(ctx, id, in, nil, false)
+	if err != nil || len(applied) != 0 {
+		t.Fatalf("second FillFromSource = %v, %v; want none, nil", applied, err)
+	}
+	if got := itemStamp(t, e, id); got != "2000-01-01T00:00:00Z" {
+		t.Fatalf("updated_at = %q, want unchanged", got)
+	}
+}

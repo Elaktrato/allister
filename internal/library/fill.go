@@ -18,7 +18,8 @@ import (
 // the item has none in that language, an alternative title
 // (plugin.AltTitleLang) when its text is missing; list field and genre
 // values match by value, tags by name (a stored tag keeps its rank), links
-// by URL, relations by kind, source and id, and credits by role, detail,
+// by URL, relations by kind, source and id (a stored relation also gains
+// the Fields keys it lacks), and credits by role, detail,
 // the people's ids and the counterpart role (never by a person's name);
 // credits only when withCredits is set, and a person already stored keeps
 // its name and URL. An append stops at the list's stored maximum without
@@ -123,9 +124,60 @@ func fillMerged(def plugin.KindDef, it *Item, in plugin.ItemData) plugin.ItemDat
 	}
 	// stored relations the rules no longer accept are left alone
 	if _, err := normalizeRelations(it.Relations); err == nil {
-		out.Relations = appendMissing(it.Relations, in.Relations, maxRelations, func(r plugin.Relation) string {
-			return strings.Join([]string{r.Kind, r.Item.Source, r.Item.ID}, "\x00")
-		})
+		out.Relations = fillRelations(it.Relations, in.Relations)
+	}
+	return out
+}
+
+// relationKey is a relation's identity in a fill: kind, source and id.
+func relationKey(r plugin.Relation) string {
+	return strings.Join([]string{r.Kind, r.Item.Source, r.Item.ID}, "\x00")
+}
+
+// fillRelations is the stored relations with the incoming ones it lacks
+// appended (up to maxRelations) and each stored relation that the source
+// still lists given the Fields keys it lacks; a stored value, title or
+// other part stays as it is and nothing is removed. nil when nothing is
+// added.
+func fillRelations(stored, in []plugin.Relation) []plugin.Relation {
+	incoming := make(map[string]plugin.Relation, len(in))
+	for _, r := range in {
+		if _, ok := incoming[relationKey(r)]; !ok {
+			incoming[relationKey(r)] = r
+		}
+	}
+	out := make([]plugin.Relation, len(stored))
+	changed := false
+	for i, r := range stored {
+		out[i] = r
+		n, ok := incoming[relationKey(r)]
+		if !ok {
+			continue
+		}
+		var fields map[string]plugin.FieldValue
+		for k, v := range n.Item.Fields {
+			if _, has := r.Item.Fields[k]; has {
+				continue
+			}
+			if fields == nil {
+				fields = make(map[string]plugin.FieldValue, len(r.Item.Fields)+1)
+				for sk, sv := range r.Item.Fields {
+					fields[sk] = sv
+				}
+			}
+			fields[k] = v
+		}
+		if fields != nil {
+			out[i].Item.Fields = fields
+			changed = true
+		}
+	}
+	if added := appendMissing(stored, in, maxRelations, relationKey); added != nil {
+		out = append(out[:len(stored)], added[len(stored):]...)
+		changed = true
+	}
+	if !changed {
+		return nil
 	}
 	return out
 }

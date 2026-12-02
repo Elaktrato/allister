@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/allister/allister/internal/plugin"
 	"github.com/allister/allister/internal/plugins/anilist"
@@ -268,5 +269,36 @@ func TestSummariesCarryTheAdultFlag(t *testing.T) {
 	recs := toRecommendations([]anilist.Recommendation{{Source: anilist.AniList, ID: "8", Adult: true}, {Source: anilist.AniList, ID: "9"}})
 	if len(recs) != 2 || recs[0].Fields["adult"].Text != "yes" || recs[1].Fields["adult"].Text != "no" {
 		t.Errorf("recommendations = %+v", recs)
+	}
+}
+
+// TestRelationCarriesStatusAndStart: a relation summary carries the
+// related item's release status and start the way the item's own fields do.
+func TestRelationCarriesStatusAndStart(t *testing.T) {
+	y := 2027
+	day := time.Date(2020, 1, 2, 0, 0, 0, 0, time.UTC)
+	y2 := 2020
+	a := anilist.Media{SearchResult: anilist.SearchResult{Source: anilist.AniList, ID: "1"}}
+	a.Relations = []anilist.Relation{
+		{Kind: "sequel", Source: anilist.AniList, ID: "2", Type: "TV", MediaType: "ANIME", Status: "NOT_YET_RELEASED", StartYear: &y},
+		{Kind: "prequel", Source: anilist.AniList, ID: "3", MediaType: "ANIME", Status: "FINISHED", StartYear: &y2, StartDate: &day},
+		{Kind: "other", Source: anilist.AniList, ID: "4", MediaType: "ANIME"},
+	}
+	rs := ItemData(a).Relations
+	f := rs[0].Item.Fields
+	if f["release_status"].Text != "upcoming" || f["year"].Num == nil || *f["year"].Num != 2027 ||
+		f["type"].Text != "TV" || f["adult"].Text != "no" {
+		t.Errorf("sequel fields = %+v", f)
+	}
+	if _, ok := f["started_on"]; ok {
+		t.Errorf("a year-only start must not set started_on: %+v", f)
+	}
+	g := rs[1].Item.Fields
+	if g["release_status"].Text != "finished" || g["started_on"].Date == nil || g["started_on"].Date.Format("2006-01-02") != "2020-01-02" {
+		t.Errorf("prequel fields = %+v", g)
+	}
+	h := rs[2].Item.Fields
+	if _, ok := h["release_status"]; ok || h["year"].Num != nil {
+		t.Errorf("a relation without status or start gets neither: %+v", h)
 	}
 }

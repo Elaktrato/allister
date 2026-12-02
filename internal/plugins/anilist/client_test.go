@@ -849,3 +849,34 @@ func TestAdultFlagOnSummaries(t *testing.T) {
 		}
 	}
 }
+
+// TestRelationNodeCarriesStatusAndStart: a relation keeps the node's release
+// status, its start year and, when the date is complete, its start day.
+func TestRelationNodeCarriesStatusAndStart(t *testing.T) {
+	var req string
+	body := `{"data":{"Media":{"id":5,"relations":{"edges":[
+	 {"relationType":"SEQUEL","node":{"id":6,"type":"ANIME","status":"NOT_YET_RELEASED","startDate":{"year":2027,"month":4,"day":null}}},
+	 {"relationType":"PREQUEL","node":{"id":7,"type":"ANIME","status":"FINISHED","startDate":{"year":2020,"month":1,"day":2}}},
+	 {"relationType":"OTHER","node":{"id":8,"type":"ANIME"}}]}}}}`
+	m, err := serve(t, 200, []byte(body), &req).Media(context.Background(), TypeAnime, "5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Relations) != 3 {
+		t.Fatalf("relations = %+v", m.Relations)
+	}
+	s, p, o := m.Relations[0], m.Relations[1], m.Relations[2]
+	if s.Status != "NOT_YET_RELEASED" || s.StartYear == nil || *s.StartYear != 2027 || s.StartDate != nil {
+		t.Errorf("sequel = %+v", s)
+	}
+	if p.Status != "FINISHED" || p.StartYear == nil || *p.StartYear != 2020 || p.StartDate == nil ||
+		p.StartDate.Format("2006-01-02") != "2020-01-02" {
+		t.Errorf("prequel = %+v", p)
+	}
+	if o.Status != "" || o.StartYear != nil || o.StartDate != nil {
+		t.Errorf("other = %+v", o)
+	}
+	if !strings.Contains(req, "status startDate { year month day } } } }") {
+		t.Error("relation node query lacks status and startDate")
+	}
+}

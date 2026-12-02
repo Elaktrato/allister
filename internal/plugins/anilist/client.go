@@ -69,7 +69,7 @@ const mediaFields = `id idMal ` + titleFields + ` format episodes duration chapt
     studios { edges { isMain node { name isAnimationStudio } } } siteUrl
     staff(perPage: 10) { edges { role node { name { full } image { medium } siteUrl } } }
     genres tags { name rank isMediaSpoiler }
-    relations { edges { relationType node { id type format isAdult ` + titleFields + ` } } }
+    relations { edges { relationType node { id type format isAdult ` + titleFields + ` status startDate { year month day } } } }
     recommendations(perPage: $recs, sort: RATING_DESC) {
       nodes { mediaRecommendation { id isAdult ` + titleFields + ` coverImage { large } } }
     }`
@@ -338,11 +338,13 @@ type apiMedia struct {
 		Edges []struct {
 			RelationType string `json:"relationType"`
 			Node         struct {
-				ID      int      `json:"id"`
-				Type    string   `json:"type"`
-				Format  string   `json:"format"`
-				IsAdult bool     `json:"isAdult"`
-				Title   apiTitle `json:"title"`
+				ID        int      `json:"id"`
+				Type      string   `json:"type"`
+				Format    string   `json:"format"`
+				IsAdult   bool     `json:"isAdult"`
+				Title     apiTitle `json:"title"`
+				Status    string   `json:"status"`
+				StartDate apiDate  `json:"startDate"`
 			} `json:"node"`
 		} `json:"edges"`
 	} `json:"relations"`
@@ -455,10 +457,10 @@ func parseID(id string) (int, error) {
 }
 
 // relationKind maps an AniList relation to a provider kind. The second result
-// is false when the relation must be dropped: anime relations are all kept,
-// manga/novels only as the source work. AniList labels the manga an anime was
-// adapted from as ADAPTATION (and SOURCE in the reverse direction), so both
-// count as source for non-anime nodes.
+// is false when the relation must be dropped (one without a relation type). Every
+// related media type is kept, sequels and prequels of manga and novels
+// included. AniList labels the manga an anime was adapted from as ADAPTATION
+// (and SOURCE in the reverse direction); both are kept as their own kinds.
 func relationKind(relType string) (string, bool) {
 	switch relType {
 	case "SOURCE":
@@ -653,6 +655,9 @@ func (m *apiMedia) media() Media {
 			Type:      e.Node.Format,
 			MediaType: e.Node.Type,
 			Adult:     e.Node.IsAdult,
+			Status:    e.Node.Status,
+			StartYear: e.Node.StartDate.Year,
+			StartDate: e.Node.StartDate.time(),
 		})
 	}
 	for _, r := range m.Recommendations.Nodes {
