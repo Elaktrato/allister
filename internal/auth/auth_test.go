@@ -1,9 +1,11 @@
 package auth
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -35,6 +37,23 @@ func TestHashAndCheck(t *testing.T) {
 	} {
 		if CheckPassword(bad, "correct horse") {
 			t.Errorf("%s: tampered encoding accepted", name)
+		}
+	}
+	if _, err := HashPassword("short"); err == nil {
+		t.Error("short password accepted")
+	}
+	if _, err := HashPassword(strings.Repeat("x", 1025)); err == nil {
+		t.Error("overlong password accepted")
+	}
+	if CheckPassword(enc, strings.Repeat("x", 1025)) {
+		t.Error("overlong check accepted")
+	}
+	if CheckPassword(enc, "") {
+		t.Error("empty password accepted")
+	}
+	for _, it := range []string{"99999", "10000001"} {
+		if CheckPassword(parts[0]+"$"+it+"$"+parts[2]+"$"+parts[3], "correct horse") {
+			t.Errorf("iterations %s accepted", it)
 		}
 	}
 	other, _ := HashPassword("correct horse")
@@ -118,10 +137,13 @@ func TestParseTrustedProxies(t *testing.T) {
 	if p[1].String() != "192.168.1.5/32" || p[2].String() != "::1/128" {
 		t.Errorf("prefixes = %v", p)
 	}
+	if p, err := ParseTrustedProxies("::ffff:10.0.0.0/104"); err != nil || len(p) != 1 || p[0].String() != "10.0.0.0/8" {
+		t.Errorf("mapped prefix: %v %v", p, err)
+	}
 	if p, err := ParseTrustedProxies(""); err != nil || len(p) != 0 {
 		t.Errorf("empty: %v %v", p, err)
 	}
-	for _, bad := range []string{"nope", "10.0.0.0/33", "1.2.3.4,xyz", "10.0.0.1/"} {
+	for _, bad := range []string{"0.0.0.0/0", "::/0", "::ffff:0.0.0.0/96", "nope", "10.0.0.0/33", "1.2.3.4,xyz", "10.0.0.1/"} {
 		if _, err := ParseTrustedProxies(bad); err == nil {
 			t.Errorf("%q: want error", bad)
 		}
@@ -142,6 +164,21 @@ func TestClientAddr(t *testing.T) {
 		{"trusted bad xff", req("10.1.2.3:80", "X-Forwarded-For", "garbage"), "10.1.2.3"},
 		{"ipv6 direct", req("[2001:db8::1]:443"), "2001:db8::1"},
 		{"ipv6 trusted proxy", req("[fd00::2]:443", "X-Forwarded-For", "2001:db8::7"), "2001:db8::7"},
+		{"spoofed left hop", req("10.1.2.3:80", "X-Forwarded-For", "6.6.6.6, 198.51.100.7"), "198.51.100.7"},
+		{"two trusted hops", req("10.1.2.3:80", "X-Forwarded-For", "198.51.100.7, 10.9.9.9"), "198.51.100.7"},
+		{"all trusted leftmost", req("10.1.2.3:80", "X-Forwarded-For", "10.5.5.5, 10.9.9.9"), "10.5.5.5"},
+		{"multiple lines", func() *http.Request {
+			r := req("10.1.2.3:80")
+			r.Header.Add("X-Forwarded-For", "6.6.6.6")
+			r.Header.Add("X-Forwarded-For", "198.51.100.7, 10.9.9.9")
+			return r
+		}(), "198.51.100.7"},
+		{"garbage stops", req("10.1.2.3:80", "X-Forwarded-For", "6.6.6.6, junk, 10.9.9.9"), "10.9.9.9"},
+		{"v4 port", req("10.1.2.3:80", "X-Forwarded-For", "198.51.100.7:4711"), "198.51.100.7"},
+		{"v6 port", req("10.1.2.3:80", "X-Forwarded-For", "[2001:db8::7]:80"), "2001:db8::7"},
+		{"v6 bracket", req("10.1.2.3:80", "X-Forwarded-For", "[2001:db8::7]"), "2001:db8::7"},
+		{"zone", req("10.1.2.3:80", "X-Forwarded-For", "fe80::1%eth0"), "fe80::1"},
+		{"conn zone", req("[fe80::1%eth0]:80"), "fe80::1"},
 		{"ipv4 mapped", req("[::ffff:10.0.0.4]:80", "X-Forwarded-For", "198.51.100.1"), "198.51.100.1"},
 	}
 	for _, c := range cases {
@@ -191,4 +228,73 @@ func TestSafeNext(t *testing.T) {
 			t.Errorf("SafeNext(%q) = %q, want %q", in, got, want)
 		}
 	}
+}
+
+func TestThrottleMemory(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	th := NewThrottle(3, 15*time.Minute, func() time.Time { return now })
+	for i := 0; i < 20; i++ {
+		th.Fail(fmt.Sprintf("10.0.0.%d", i))
+	}
+	for i := 0; i < 10; i++ {
+		th.Fail("9.9.9.9")
+	}
+	if n := len(th.fails["9.9.9.9"]); n != 3 {
+		t.Errorf("list not capped: %d", n)
+	}
+	now = now.Add(16 * time.Minute)
+	th.Wait("anyone")
+	if len(th.fails) != 0 {
+		t.Errorf("expired entries kept: %d", len(th.fails))
+	}
+	// key cap, evicting the oldest last failure
+	for i := 0; i < maxKeys+5; i++ {
+		now = now.Add(time.Millisecond)
+		th.Fail(fmt.Sprintf("k%d", i))
+	}
+	if len(th.fails) > maxKeys {
+		t.Errorf("keys = %d", len(th.fails))
+	}
+	if _, ok := th.fails["k0"]; ok {
+		t.Error("oldest entry not evicted")
+	}
+	if _, ok := th.fails[fmt.Sprintf("k%d", maxKeys+4)]; !ok {
+		t.Error("newest entry missing")
+	}
+	if NewThrottle(0, time.Minute, nil).max != 1 {
+		t.Error("max not clamped")
+	}
+}
+
+func TestThrottleIPv6Prefix(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	th := NewThrottle(2, time.Minute, func() time.Time { return now })
+	th.Fail("2001:db8:1:2::1")
+	th.Fail("2001:db8:1:2:ffff::9")
+	if th.Wait("2001:db8:1:2::77") == 0 {
+		t.Error("same /64 not shared")
+	}
+	if th.Wait("2001:db8:1:3::1") != 0 {
+		t.Error("other /64 affected")
+	}
+}
+
+func TestThrottleConcurrent(t *testing.T) {
+	th := NewThrottle(5, time.Minute, nil)
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			for i := 0; i < 200; i++ {
+				a := fmt.Sprintf("10.0.%d.%d", g, i%7)
+				th.Fail(a)
+				th.Wait(a)
+				if i%50 == 0 {
+					th.Reset(a)
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
 }

@@ -22,6 +22,12 @@ func ParseTrustedProxies(s string) ([]netip.Prefix, error) {
 			if err != nil {
 				return nil, fmt.Errorf("trusted proxy %q: %w", part, err)
 			}
+			if p.Addr().Is4In6() && p.Bits() >= 96 {
+				p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+			}
+			if p.Bits() == 0 {
+				return nil, fmt.Errorf("trusted proxy %q: trusting every address is not allowed", part)
+			}
 			out = append(out, p.Masked())
 			continue
 		}
@@ -35,16 +41,27 @@ func ParseTrustedProxies(s string) ([]netip.Prefix, error) {
 	return out, nil
 }
 
+// parseHop parses one address that may carry a port ("1.2.3.4:80",
+// "[::1]:80", "[::1]") or an IPv6 zone. The result is unmapped and zone free.
+func parseHop(raw string) (netip.Addr, bool) {
+	raw = strings.TrimSpace(raw)
+	if ap, err := netip.ParseAddrPort(raw); err == nil {
+		return ap.Addr().WithZone("").Unmap(), true
+	}
+	raw = strings.TrimSuffix(strings.TrimPrefix(raw, "["), "]")
+	a, err := netip.ParseAddr(raw)
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return a.WithZone("").Unmap(), true
+}
+
 func connAddr(r *http.Request) (netip.Addr, bool) {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
-	a, err := netip.ParseAddr(host)
-	if err != nil {
-		return netip.Addr{}, false
-	}
-	return a.Unmap(), true
+	return parseHop(host)
 }
 
 func isTrusted(a netip.Addr, trusted []netip.Prefix) bool {
@@ -56,23 +73,36 @@ func isTrusted(a netip.Addr, trusted []netip.Prefix) bool {
 	return false
 }
 
-// ClientAddr returns the address used for throttling: the connection address,
-// or the first X-Forwarded-For hop when the connection comes from a trusted
-// proxy and that hop is a valid IP.
+// ClientAddr returns the address used for throttling and logs. It starts at the
+// connection address; while that address is a trusted proxy it walks the
+// X-Forwarded-For entries (all header lines) from right to left and returns the
+// first address that is not trusted. Entries further left are client controlled
+// and are only used when every hop is trusted (then the leftmost). An
+// unparsable entry stops the walk at the last address checked.
 func ClientAddr(r *http.Request, trusted []netip.Prefix) string {
 	conn, ok := connAddr(r)
 	if !ok {
 		return r.RemoteAddr
 	}
-	if isTrusted(conn, trusted) {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			first, _, _ := strings.Cut(xff, ",")
-			if a, err := netip.ParseAddr(strings.TrimSpace(first)); err == nil {
-				return a.Unmap().String()
-			}
+	cur := conn
+	if !isTrusted(cur, trusted) {
+		return cur.String()
+	}
+	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	if len(hops) == 1 && strings.TrimSpace(hops[0]) == "" {
+		return cur.String()
+	}
+	for i := len(hops) - 1; i >= 0; i-- {
+		a, ok := parseHop(hops[i])
+		if !ok {
+			return cur.String()
+		}
+		cur = a
+		if !isTrusted(cur, trusted) {
+			break
 		}
 	}
-	return conn.String()
+	return cur.String()
 }
 
 // ForwardedUntrusted reports whether the request carries proxy headers although

@@ -24,11 +24,15 @@ const (
 	maxIter    = 10000000
 	saltLen    = 16
 	keyLen     = 32
+	maxPwLen   = 1024 // bytes; bounds the work an attacker can request
 )
 
 // HashPassword returns "pbkdf2-sha256$<iterations>$<salt b64>$<hash b64>"
 // with a fresh random salt.
 func HashPassword(pw string) (string, error) {
+	if len(pw) < MinPasswordLen || len(pw) > maxPwLen {
+		return "", fmt.Errorf("auth: password must be %d to %d bytes", MinPasswordLen, maxPwLen)
+	}
 	salt := make([]byte, saltLen)
 	if _, err := rand.Read(salt); err != nil {
 		return "", fmt.Errorf("auth: salt: %w", err)
@@ -44,6 +48,9 @@ func HashPassword(pw string) (string, error) {
 // CheckPassword reports whether pw matches the encoded hash. Any malformed or
 // out-of-range encoding is simply false. The comparison is constant time.
 func CheckPassword(encoded, pw string) bool {
+	if len(pw) > maxPwLen {
+		return false
+	}
 	parts := strings.Split(encoded, "$")
 	if len(parts) != 4 || parts[0] != algorithm {
 		return false
