@@ -1,0 +1,424 @@
+[
+ {
+  "Kinds": [
+   {
+    "PluginID": "p1",
+    "Kind": "movie",
+    "Totals": {
+     "Entries": 1,
+     "Completed": 1,
+     "Rated": 1,
+     "RatingSum": 8,
+     "TimeEntries": 1,
+     "MissingTime": 0,
+     "UnitEntries": 0,
+     "UndatedCompleted": 0,
+     "Statuses": {
+      "active": 0,
+      "completed": 1,
+      "dropped": 0,
+      "paused": 0,
+      "planned": 0
+     },
+     "RatingAverage": 8,
+     "RatingDistribution": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0
+     ],
+     "TimeSeconds": 7200,
+     "Units": 0,
+     "TimeLabel": "Watchtime",
+     "UnitLabel": ""
+    },
+    "TopGenres": [
+     {
+      "Name": "Fantasy",
+      "Count": 1,
+      "Seconds": 7200,
+      "Share": 1,
+      "Rank": 1,
+      "PrevRank": 0
+     },
+     {
+      "Name": "Sci-Fi",
+      "Count": 1,
+      "Seconds": 7200,
+      "Share": 1,
+      "Rank": 2,
+      "PrevRank": 0
+     }
+    ],
+    "Climber": null,
+    "Months": [
+     7200,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "MonthsUnit": "time",
+    "TopEntries": [
+     {
+      "ItemID": 1,
+      "Title": "",
+      "Rating": 8,
+      "FinishedOn": "2024-01-01T00:00:00Z",
+      "Cover": ""
+     }
+    ],
+    "Ratings": [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     1,
+     0,
+     0
+    ],
+    "RatingAvg": 8,
+    "Rated": 1,
+    "Finished": 1,
+    "Rewatches": 0,
+    "MostRepeated": null,
+    "MostRepeatedTimes": 0
+   }
+  ],
+  "All": {
+   "TimeByPlugin": [
+    {
+     "PluginID": "p1",
+     "Seconds": 7200
+    }
+   ],
+   "MostFinishedPlugin": "p1",
+   "TopGenre": "Fantasy"
+  }
+ },
+ {
+  "Kinds": [
+   {
+    "PluginID": "p1",
+    "Kind": "movie",
+    "Totals": {
+     "Entries": 3,
+     "Completed": 2,
+     "Rated": 3,
+     "RatingSum": 9,
+     "TimeEntries": 2,
+     "MissingTime": 1,
+     "UnitEntries": 0,
+     "UndatedCompleted": 0,
+     "Statuses": {
+      "active": 0,
+      "completed": 2,
+      "dropped": 1,
+      "paused": 0,
+      "planned": 0
+     },
+     "RatingAverage": 3,
+     "RatingDistribution": [
+      1,
+      0,
+      0,
+      1,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0
+     ],
+     "TimeSeconds": 17400,
+     "Units": 0,
+     "TimeLabel": "Watchtime",
+     "UnitLabel": ""
+    },
+    "TopGenres": [
+     {
+      "Name": "Drama",
+      "Count": 2,
+      "Seconds": 17400,
+      "Share": 1,
+      "Rank": 1,
+      "PrevRank": 0
+     }
+    ],
+    "Climber": null,
+    "Months": [
+     0,
+     0,
+     5400,
+     0,
+     6000,
+     0,
+     0,
+     0,
+     0,
+     0,
+     6000,
+     0
+    ],
+    "MonthsUnit": "time",
+    "TopEntries": [
+     {
+      "ItemID": 7,
+      "Title": "",
+      "Rating": 6,
+      "FinishedOn": "2025-11-02T00:00:00Z",
+      "Cover": ""
+     },
+     {
+      "ItemID": 2,
+      "Title": "",
+      "Rating": 0,
+      "FinishedOn": "2025-03-09T00:00:00Z",
+      "Cover": ""
+     }
+    ],
+    "Ratings": [
+     1,
+     0,
+     0,
+     1,
+     0,
+     0,
+     1,
+     0,
+     0,
+     0,
+     0
+    ],
+    "RatingAvg": 3,
+    "Rated": 3,
+    "Finished": 2,
+    "Rewatches": 2,
+    "MostRepeated": {
+     "ItemID": 7,
+     "Title": "",
+     "Rating": 6,
+     "FinishedOn": "2025-11-02T00:00:00Z",
+     "Cover": ""
+    },
+    "MostRepeatedTimes": 2
+   },
+   {
+    "PluginID": "p2",
+    "Kind": "show",
+    "Totals": {
+     "Entries": 1,
+     "Completed": 1,
+     "Rated": 1,
+     "RatingSum": 9,
+     "TimeEntries": 1,
+     "MissingTime": 0,
+     "UnitEntries": 1,
+     "UndatedCompleted": 0,
+     "Statuses": {
+      "active": 0,
+      "completed": 1,
+      "dropped": 0,
+      "paused": 0,
+      "planned": 0
+     },
+     "RatingAverage": 9,
+     "RatingDistribution": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0
+     ],
+     "TimeSeconds": 17280,
+     "Units": 12,
+     "TimeLabel": "Watchtime",
+     "UnitLabel": "Episodes"
+    },
+    "TopGenres": [
+     {
+      "Name": "Fantasy",
+      "Count": 1,
+      "Seconds": 17280,
+      "Share": 1,
+      "Rank": 1,
+      "PrevRank": 0
+     }
+    ],
+    "Climber": null,
+    "Months": [
+     0,
+     17280,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "MonthsUnit": "time",
+    "TopEntries": [
+     {
+      "ItemID": 10,
+      "Title": "",
+      "Rating": 9,
+      "FinishedOn": "2025-02-01T00:00:00Z",
+      "Cover": ""
+     }
+    ],
+    "Ratings": [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     1,
+     0
+    ],
+    "RatingAvg": 9,
+    "Rated": 1,
+    "Finished": 1,
+    "Rewatches": 0,
+    "MostRepeated": null,
+    "MostRepeatedTimes": 0
+   }
+  ],
+  "All": {
+   "TimeByPlugin": [
+    {
+     "PluginID": "p1",
+     "Seconds": 17400
+    },
+    {
+     "PluginID": "p2",
+     "Seconds": 17280
+    }
+   ],
+   "MostFinishedPlugin": "p1",
+   "TopGenre": "Drama"
+  }
+ },
+ {
+  "Kinds": [
+   {
+    "PluginID": "p2",
+    "Kind": "show",
+    "Totals": {
+     "Entries": 1,
+     "Completed": 0,
+     "Rated": 0,
+     "RatingSum": 0,
+     "TimeEntries": 1,
+     "MissingTime": 0,
+     "UnitEntries": 1,
+     "UndatedCompleted": 0,
+     "Statuses": {
+      "active": 0,
+      "completed": 0,
+      "dropped": 0,
+      "paused": 1,
+      "planned": 0
+     },
+     "RatingAverage": 0,
+     "RatingDistribution": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "TimeSeconds": 9000,
+     "Units": 5,
+     "TimeLabel": "Watchtime",
+     "UnitLabel": "Episodes"
+    },
+    "TopGenres": null,
+    "Climber": null,
+    "Months": [
+     9000,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "MonthsUnit": "time",
+    "TopEntries": null,
+    "Ratings": [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "RatingAvg": 0,
+    "Rated": 0,
+    "Finished": 0,
+    "Rewatches": 0,
+    "MostRepeated": null,
+    "MostRepeatedTimes": 0
+   }
+  ],
+  "All": {
+   "TimeByPlugin": [
+    {
+     "PluginID": "p2",
+     "Seconds": 9000
+    }
+   ],
+   "MostFinishedPlugin": "",
+   "TopGenre": ""
+  }
+ }
+]

@@ -7,6 +7,8 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"log"
 	"net/http"
@@ -33,6 +35,12 @@ const (
 // (the match dialog posts it).
 type searchCard struct {
 	ID, Title, Meta, Text, Cover, Href, Badge string
+	// DomID identifies the result's button (the add response swaps it out
+	// of band); AddURL opens the add dialog over the search ("" when the
+	// search carries a series or list: the item page then adds); InList
+	// marks an item that is already in the list.
+	DomID, AddURL string
+	InList        bool
 }
 
 // choice is one option of a select (source or kind switch).
@@ -331,6 +339,7 @@ func (s *server) runSearch(r *http.Request, m plugin.Manifest, si plugin.SourceI
 	if hideAdult {
 		hidden = s.summaryHider(r.Context(), m, k)
 	}
+	listed := s.listedResults(r, m, k, si, res)
 	for _, it := range res {
 		if len(v.Results) == maxSearchResults {
 			break
@@ -344,7 +353,12 @@ func (s *server) runSearch(r *http.Request, m plugin.Manifest, si plugin.SourceI
 			Cover: covers.Src(httpURL(it.CoverURL)),
 			// the source that was asked (matched against the manifest), not
 			// what the result claims
-			Href: v.carry.on(itemURL(m, si.ID, it.ID, k.Key)),
+			Href:   v.carry.on(itemURL(m, si.ID, it.ID, k.Key)),
+			DomID:  resultDomID(m.ID, si.ID, it.ID),
+			InList: listed[it.ID],
+		}
+		if hideAdult && v.carry == (addCarry{}) {
+			c.AddURL = withFromSearch(addPath(m, si.ID, it.ID, k.Key))
 		}
 		var meta []string
 		for _, fd := range k.Fields {
@@ -364,4 +378,40 @@ func (s *server) runSearch(r *http.Request, m plugin.Manifest, si plugin.SourceI
 		}
 		v.Results = append(v.Results, c)
 	}
+}
+
+// resultDomID is the id of a result's button: result-<plugin>-<source>-<id>
+// with every character outside letters, digits, "_" and "-" replaced by "_"
+// (source ids are free text), then a short hash of the raw values so two
+// results whose cleaned ids are equal ("a.b", "a_b") do not share an id.
+func resultDomID(pluginID, source, id string) string {
+	clean := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if r == '-' || r == '_' || (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+				return r
+			}
+			return '_'
+		}, s)
+	}
+	sum := sha256.Sum256([]byte(pluginID + "\x00" + source + "\x00" + id))
+	return "result-" + clean(pluginID) + "-" + clean(source) + "-" + clean(id) + "-" + hex.EncodeToString(sum[:4])
+}
+
+// listedResults is the set of result ids (of the first maxSearchResults
+// usable results) already in the list, in one query. A failed lookup is
+// logged and counts as none listed: the results are still worth showing (an
+// add of a listed one answers "already in your list").
+func (s *server) listedResults(r *http.Request, m plugin.Manifest, k plugin.KindDef, si plugin.SourceInfo, res []plugin.ItemSummary) map[string]bool {
+	ids := make([]string, 0, len(res))
+	for _, it := range res {
+		if validPathID(it.ID) {
+			ids = append(ids, it.ID)
+		}
+	}
+	listed, err := s.listedLookup(r.Context(), m.ID, k.Key, si.ID, ids)
+	if err != nil {
+		log.Printf("search %s/%s: listed results: %s", logSafe(m.ID), logSafe(si.ID), logSafe(err))
+		return nil
+	}
+	return listed
 }

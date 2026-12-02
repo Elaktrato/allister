@@ -65,6 +65,9 @@ type entryForm struct {
 	// Error is a user-facing message; ExistingURL links the item when it
 	// is already in the list.
 	Error, ExistingURL string
+	// ListedOOB marks the search result as in the list, out of band: set on
+	// the answer "already in your list" to a dialog opened from the search.
+	ListedOOB *searchCard
 }
 
 // progressContext is what the entry form needs of the item: its active
@@ -258,6 +261,25 @@ func addPath(m plugin.Manifest, source, id, kind string) string {
 	return u
 }
 
+// fromSearchParam is the add URL's from= value when the dialog was opened
+// from the search results: the success answer then closes the dialog and
+// updates the result's button instead of redirecting.
+const fromSearchParam = "search"
+
+// withFromSearch adds from=search to u.
+func withFromSearch(u string) string {
+	sep := "?"
+	if strings.Contains(u, "?") {
+		sep = "&"
+	}
+	return u + sep + "from=" + fromSearchParam
+}
+
+// fromSearch reports whether the request came from the search results.
+func fromSearch(r *http.Request) bool {
+	return r.URL.Query().Get("from") == fromSearchParam
+}
+
 // newEntryForm builds the add dialog of an item of kind k from the values v.
 func newEntryForm(m plugin.Manifest, k plugin.KindDef, source, id string, pc progressContext, v entryValues) entryForm {
 	if v.Status == "" {
@@ -327,6 +349,10 @@ type addTarget struct {
 	haveData bool            // data is set (from the cache or the source)
 	// canonical is the source's id when ref is an alias (see setData)
 	canonical string
+	// fromSearch: the dialog belongs to a search result, whose id is
+	// resultID (the URL's, before adoptCanonical).
+	fromSearch bool
+	resultID   string
 }
 
 // keys are the item's active progress keys.
@@ -345,7 +371,11 @@ func (t *addTarget) progress() progressContext {
 }
 
 func (t *addTarget) form(v entryValues) entryForm {
-	return newEntryForm(t.man, t.kind, t.ref.Source, t.ref.ID, t.progress(), v)
+	f := newEntryForm(t.man, t.kind, t.ref.Source, t.ref.ID, t.progress(), v)
+	if t.fromSearch {
+		f.Action = withFromSearch(f.Action)
+	}
+	return f
 }
 
 // addRef validates the request's item reference; it writes the 404 page and
@@ -379,7 +409,7 @@ func (s *server) resolveAdd(ctx context.Context, m plugin.Manifest, ref itemRef)
 		return nil, err
 	}
 	if saved != nil {
-		t := &addTarget{man: m, kind: k, ref: ref, saved: saved}
+		t := &addTarget{man: m, kind: k, ref: ref, saved: saved, resultID: ref.ID}
 		t.ref.Kind = k.Key
 		if t.entry, err = s.deps.Library.Entry(ctx, saved.ID); err != nil {
 			return nil, err
@@ -395,7 +425,7 @@ func (s *server) resolveAdd(ctx context.Context, m plugin.Manifest, ref itemRef)
 		}
 		ref.Kind = m.Kinds[0].Key
 	}
-	t := &addTarget{man: m, kind: kindFor(m, ref), ref: ref}
+	t := &addTarget{man: m, kind: kindFor(m, ref), ref: ref, resultID: ref.ID}
 	if c, ok := s.cache.get(liveKey(m.ID, ref.Source, ref.Kind, ref.ID)); ok {
 		t.setData(c.Data)
 	}
@@ -478,6 +508,9 @@ func (s *server) addFailure(w http.ResponseWriter, r *http.Request, m plugin.Man
 	msg := sourceMessage(m, ref.Source, err)
 	k := kindFor(m, ref)
 	f := newEntryForm(m, k, ref.Source, ref.ID, progressContext{Keys: k.Progress.Defaults}, v)
+	if fromSearch(r) {
+		f.Action = withFromSearch(f.Action)
+	}
 	f.Error = msg
 	s.renderPartialStatus(w, status, "item", "add_dialog", f)
 }
@@ -515,10 +548,12 @@ func (s *server) getAdd(w http.ResponseWriter, r *http.Request, pluginID string)
 		s.addFailure(w, r, m, ref, v, err)
 		return
 	}
+	t.fromSearch = fromSearch(r)
 	f := t.form(v)
 	f.Action = carry.on(f.Action)
 	if t.entry != nil {
 		f.Error, f.ExistingURL = alreadyInList(t.kind), itemURL(m, t.ref.Source, t.ref.ID, t.kind.Key)
+		f.ListedOOB = t.listedCard()
 		s.renderPartialStatus(w, http.StatusConflict, "item", "add_dialog", f)
 		return
 	}
@@ -540,6 +575,7 @@ func (s *server) postAdd(w http.ResponseWriter, r *http.Request, pluginID string
 		s.addFailure(w, r, m, ref, readEntryValues(kindFor(m, ref), r), err)
 		return
 	}
+	t.fromSearch = fromSearch(r)
 	// the target series and list are checked before anything is saved
 	ser, ok := s.addSeries(w, r, t)
 	if !ok {
@@ -634,7 +670,20 @@ func (s *server) attachEntry(w http.ResponseWriter, r *http.Request, t *addTarge
 func (s *server) addConflict(w http.ResponseWriter, r *http.Request, t *addTarget, v entryValues) {
 	f := t.form(v)
 	f.Error, f.ExistingURL = alreadyInList(t.kind), itemURL(t.man, t.ref.Source, t.ref.ID, t.kind.Key)
+	if isPartialRequest(r) {
+		f.ListedOOB = t.listedCard()
+	}
 	s.addDialog(w, r, t, f, http.StatusConflict)
+}
+
+// listedCard is the search result's button as "In your list" (the result the
+// dialog was opened from), nil for a dialog that did not come from the search.
+func (t *addTarget) listedCard() *searchCard {
+	if !t.fromSearch {
+		return nil
+	}
+	return &searchCard{DomID: resultDomID(t.man.ID, t.ref.Source, t.resultID), InList: true,
+		Href: itemURL(t.man, t.ref.Source, t.resultID, t.kind.Key)}
 }
 
 // enqueueSync enqueues the plugin's sync job of a newly saved item, if the

@@ -114,6 +114,9 @@ type rowFacts struct {
 	// runOnly marks a past run: it adds its time and units, but is no entry
 	// (no entry, status or rating count).
 	runOnly bool
+	// displayRating is the rating of the entry's display run, also on a past
+	// run's facts (whose own row carries no rating).
+	displayRating *int
 }
 
 // Build aggregates inputs into a report. Rows are narrowed to the period by
@@ -126,26 +129,7 @@ type rowFacts struct {
 // finished date and by the status filter on its own status.
 func Build(inputs []Input, opts Options) Report {
 	rep := Report{All: newTotals()}
-	facts := make([][]rowFacts, len(inputs))
-	var all []rowFacts
-	for i, in := range inputs {
-		for _, row := range in.Rows {
-			if statusMatches(row.Entry.Status, opts) && inPeriod(row.Entry.FinishedOn, opts) {
-				f := factsFor(in.Kind, row)
-				facts[i] = append(facts[i], f)
-				all = append(all, f)
-			}
-			for _, run := range row.PastRuns {
-				if !statusMatches(run.Status, opts) || !inPeriod(run.FinishedOn, opts) {
-					continue
-				}
-				f := factsFor(in.Kind, runRow(row, run))
-				f.runOnly = true
-				facts[i] = append(facts[i], f)
-				all = append(all, f)
-			}
-		}
-	}
+	facts, all := collectFacts(inputs, opts)
 
 	for i, in := range inputs {
 		kr := KindReport{
@@ -180,16 +164,44 @@ func Build(inputs []Input, opts Options) Report {
 	return rep
 }
 
+// collectFacts selects the rows and past runs of every input that pass the
+// period and the status filter: per input, and all of them in input order.
+func collectFacts(inputs []Input, opts Options) (facts [][]rowFacts, all []rowFacts) {
+	facts = make([][]rowFacts, len(inputs))
+	for i, in := range inputs {
+		for _, row := range in.Rows {
+			if statusMatches(row.Entry.Status, opts) && inPeriod(row.Entry.FinishedOn, opts) {
+				f := factsFor(in.Kind, row)
+				f.displayRating = row.Entry.Rating
+				facts[i] = append(facts[i], f)
+				all = append(all, f)
+			}
+			for _, run := range row.PastRuns {
+				if !statusMatches(run.Status, opts) || !inPeriod(run.FinishedOn, opts) {
+					continue
+				}
+				f := factsFor(in.Kind, runRow(row, run))
+				f.runOnly = true
+				f.displayRating = row.Entry.Rating
+				facts[i] = append(facts[i], f)
+				all = append(all, f)
+			}
+		}
+	}
+	return facts, all
+}
+
 // statusMatches reports whether a run's status passes the status filter.
 func statusMatches(s library.Status, opts Options) bool {
 	return opts.Status == nil || *opts.Status == s
 }
 
 // runRow is the row of one past run: the item with the run's own status,
-// finish date and progress, so the entry rules apply to it unchanged.
+// finish date, number and progress, so the entry rules apply to it unchanged.
 func runRow(row library.Row, run library.Run) library.Row {
 	row.Entry.Status = run.Status
 	row.Entry.Rating = nil
+	row.Entry.RunID, row.Entry.RunNumber = run.ID, run.Number
 	row.Entry.StartedOn, row.Entry.FinishedOn = run.StartedOn, run.FinishedOn
 	row.Entry.Progress = run.Progress
 	row.PastRuns = nil
@@ -276,111 +288,12 @@ func factsFor(kind plugin.KindDef, row library.Row) rowFacts {
 	}
 	if td := kind.Stats.Time; td != nil {
 		f.timeMetric = true
-		f.seconds, f.hasTime = resolveTime(kind, row)
+		f.seconds, f.hasTime = library.StatsTime(kind, row)
 	}
 	if ud := kind.Stats.Units; ud != nil {
-		f.units, f.hasUnits = trackValue(kind, row, ud.Key)
+		f.units, f.hasUnits = library.StatsTrackValue(kind, row, ud.Key)
 	}
 	return f
-}
-
-// resolveTime applies the documented order: a completed entry's completed
-// field in minutes, then the active duration track in seconds (capped by the
-// completed field), then the active units track times the per-unit field in
-// minutes. The second result is false when the time is UNKNOWN rather than a
-// known zero: a zero without any positive completed value has no data, and so
-// has a units count without a positive total or per-unit field.
-func resolveTime(kind plugin.KindDef, row library.Row) (float64, bool) {
-	td := kind.Stats.Time
-	completed := row.Entry.Status == library.Completed
-	if completed && td.CompletedField != "" {
-		if v, ok := fieldNum(row, td.CompletedField); ok && v > 0 {
-			return v * 60, true
-		}
-	}
-	if active(row, td.DurationKey) {
-		seconds := row.Entry.Progress[td.DurationKey]
-		if total, ok := fieldNum(row, td.CompletedField); ok && td.CompletedField != "" && total > 0 {
-			if limit := total * 60; seconds > limit {
-				seconds = limit
-			}
-		}
-		// a non-completed entry at zero is a known zero; a completed one
-		// without a positive completed field has nothing to fall back to
-		if seconds > 0 || !completed {
-			return seconds, true
-		}
-		return 0, false
-	}
-	if active(row, td.UnitsKey) && td.PerUnitField != "" {
-		units, _ := trackValue(kind, row, td.UnitsKey)
-		if units > 0 {
-			if per, ok := fieldNum(row, td.PerUnitField); ok && per > 0 {
-				return units * per * 60, true
-			}
-			// units are known, but the per-unit field is not
-			return 0, false
-		}
-		// zero units: known for a non-completed entry; a completed entry
-		// whose bounded-total fallback found nothing stays unknown
-		if completed {
-			return 0, false
-		}
-		return 0, true
-	}
-	return 0, false
-}
-
-// trackValue returns the value of an active progress track. A completed entry
-// at zero falls back to the track's bounded total field, because a completed
-// entry may carry no progress at all.
-func trackValue(kind plugin.KindDef, row library.Row, key string) (float64, bool) {
-	if !active(row, key) {
-		return 0, false
-	}
-	v := row.Entry.Progress[key]
-	if row.Entry.Status == library.Completed && v == 0 {
-		if def, ok := progressDef(kind, key); ok {
-			if total, ok := fieldNum(row, def.TotalField); ok && total > 0 {
-				v = total
-			}
-		}
-	}
-	return v, true
-}
-
-// active reports whether key is one of the item's active progress keys. Only
-// those values are statistics; retired values stay stored but do not count.
-func active(row library.Row, key string) bool {
-	if key == "" {
-		return false
-	}
-	for _, k := range row.Item.ProgressKeys {
-		if k == key {
-			return true
-		}
-	}
-	return false
-}
-
-func progressDef(kind plugin.KindDef, key string) (plugin.ProgressDef, bool) {
-	for _, def := range kind.Progress.Eligible {
-		if def.Key == key {
-			return def, true
-		}
-	}
-	return plugin.ProgressDef{}, false
-}
-
-func fieldNum(row library.Row, key string) (float64, bool) {
-	if key == "" {
-		return 0, false
-	}
-	v, ok := row.Item.Fields[key]
-	if !ok || v.Num == nil {
-		return 0, false
-	}
-	return *v.Num, true
 }
 
 // day returns the calendar day of t in time.UTC, keeping the written day.

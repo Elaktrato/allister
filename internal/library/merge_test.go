@@ -820,3 +820,38 @@ func TestMergeBannerTrailerLinks(t *testing.T) {
 		}
 	}
 }
+
+func TestMergeKeepsTheOtherItemsDismissedAttention(t *testing.T) {
+	e := newEnv(t)
+	keep := mergeBook(t, e, "books", "k", "Dune", nil, true, "")
+	other := mergeBook(t, e, "books", "o", "Dune", nil, true, "")
+	for _, d := range []struct {
+		id  int64
+		typ string
+	}{{keep, "rating"}, {other, "rating"}, {other, "year"}} {
+		if err := e.lib.DismissAttention(bg, d.id, d.typ); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.lib.MergeItems(bg, keep, other, nil); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := e.db.Query(`SELECT item_id, problem FROM dismissed_attention ORDER BY problem`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var id int64
+		var p string
+		if err := rows.Scan(&id, &p); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, fmt.Sprintf("%d:%s", id, p))
+	}
+	want := []string{fmt.Sprintf("%d:rating", keep), fmt.Sprintf("%d:year", keep)}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("dismissed attention = %v, want %v", got, want)
+	}
+}

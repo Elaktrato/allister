@@ -322,7 +322,7 @@ func TestBackupRoundTripsAllPluginsIncludingDisabled(t *testing.T) {
 	}
 	data := a.archive()
 	d, files := open(t, data)
-	if d.Format != "allister.backup" || d.FormatVersion != 5 || d.CreatedAt != "2026-11-10T09:30:00Z" || len(d.Plugins) != 1 {
+	if d.Format != "allister.backup" || d.FormatVersion != 7 || d.CreatedAt != "2026-11-10T09:30:00Z" || len(d.Plugins) != 1 {
 		t.Fatalf("header = %+v", d)
 	}
 	if len(d.Items) != 454 {
@@ -505,7 +505,7 @@ func TestBackupIncludesEveryItemCover(t *testing.T) {
 func TestBackupRefusesNewerFormat(t *testing.T) {
 	item, _ := json.Marshal(bookItem("1"))
 	for _, tc := range []struct{ name, json, want string }{
-		{"newer", header("6") + string(item) + "]}", "format version 6"},
+		{"newer", header("8") + string(item) + "]}", "format version 8"},
 		{"zero", header("0") + string(item) + "]}", "format version 0"},
 		{"negative", header("-1") + string(item) + "]}", "format version -1"},
 		{"fraction", header("1.5") + string(item) + "]}", "format version"},
@@ -531,12 +531,12 @@ func TestBackupRefusesNewerFormat(t *testing.T) {
 	}
 	// the version message names the supported version too
 	e := newEnv(t)
-	_, err := e.restore(zipOf(t, entry{name: "backup.json", body: []byte(header("7") + "]}")}), Limits{}, nil)
-	if err == nil || !strings.Contains(err.Error(), "7") || !strings.Contains(err.Error(), "versions 1 to 5") {
+	_, err := e.restore(zipOf(t, entry{name: "backup.json", body: []byte(header("8") + "]}")}), Limits{}, nil)
+	if err == nil || !strings.Contains(err.Error(), "8") || !strings.Contains(err.Error(), "versions 1 to 7") {
 		t.Fatalf("err = %v", err)
 	}
 	// every older format still restores
-	for _, v := range []string{"2", "3", "4", "5"} {
+	for _, v := range []string{"2", "3", "4", "5", "6", "7"} {
 		e := newEnv(t)
 		rep := mustRestore(t, e, zipOf(t, entry{name: "backup.json", body: []byte(header(v) + string(item) + "]}")}))
 		if rep.Created != 1 {
@@ -577,7 +577,7 @@ func TestBackupRoundTripBannerTrailerLinks(t *testing.T) {
 	})
 	data := a.archive()
 	d, files := open(t, data)
-	if d.FormatVersion != 5 {
+	if d.FormatVersion != 7 {
 		t.Fatalf("format version = %d", d.FormatVersion)
 	}
 	want := []string{"backup.json", "covers/" + banner, "covers/" + thumb}

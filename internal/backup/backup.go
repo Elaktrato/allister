@@ -4,9 +4,9 @@
 // for every local item cover, banner and trailer thumbnail and every local
 // series cover.
 //
-// Archive format (format "allister.backup", format_version 5):
+// Archive format (format "allister.backup", format_version 7):
 //
-//	backup.json  {"format": "allister.backup", "format_version": 5,
+//	backup.json  {"format": "allister.backup", "format_version": 7,
 //	              "created_at": "<RFC 3339 UTC>",
 //	              "plugins": [{"id": ..., "version": ...}],   (informational)
 //	              "appearance": {...},                        (optional)
@@ -18,7 +18,10 @@
 //	              "series": [library.BackupSeries, ...],      (optional, after items)
 //	              "lists": [library.BackupList, ...],         (optional, after items)
 //	              "aliases": [library.BackupAlias, ...],      (optional, after items)
-//	              "dismissed_duplicates": [library.BackupDismissedPair, ...]}
+//	              "dismissed_duplicates": [library.BackupDismissedPair, ...],
+//	                                                          (optional, after items)
+//	              "goals": [library.BackupGoal, ...],         (optional, after items)
+//	              "dismissed_attention": [library.BackupAttentionDismissal, ...]}
 //	                                                          (optional, after items)
 //	covers/<name>  every local image file: item covers, banners and trailer
 //	               thumbnails, and series covers (each file once)
@@ -67,9 +70,25 @@
 // to 5; a text value of a field that the kind now declares as a list (an
 // older backup) restores as a one-element list.
 //
+// Format 6 carries the yearly goals ("goals": year, plugin_id ("" for
+// everything), metric, target and label), also those of plugins that are
+// disabled or not installed. An older Allister would silently drop them, so
+// it refuses the format. A restore reads formats 1 to 6; it skips a goal
+// whose year, plugin, metric, target and label exist already, and restores
+// the goals of plugins that are not installed (they stay hidden). A replace
+// restore replaces the goals too.
+//
+// Format 7 carries the dismissed needs-attention problems
+// ("dismissed_attention": the item by identity, the problem type and when).
+// An older Allister would silently drop them (the problems would show
+// again), so it refuses the format. A restore reads formats 1 to 7; it
+// skips a pair of item and problem that exists already and leaves out one
+// whose item is not in the library. A replace restore replaces them too.
+//
 // In backup.json "format" and "format_version" must come before "items",
-// "series", "lists", "aliases" and "dismissed_duplicates" after it, and each
-// of these seven members (and "progress_upgrades") appears once; a restore
+// "series", "lists", "aliases", "dismissed_duplicates", "goals" and
+// "dismissed_attention" after it, and each of these nine members (and
+// "progress_upgrades") appears once; a restore
 // refuses anything else (before restoring an item where it can be detected
 // that early). One item's JSON is limited to Limits.MaxItemBytes.
 //
@@ -80,7 +99,8 @@
 //
 // A restore MERGES (see library.RestoreItem): existing items are skipped
 // (their cover, banner, trailer and links included), nothing is overwritten
-// or deleted. Only backup.json and covers/<name>
+// or deleted. Options.Replace replaces the library instead, all or nothing
+// (see replace.go). Only backup.json and covers/<name>
 // entries are read; names must satisfy library.ValidFileName. Nothing is
 // ever extracted by its archive name: cover bytes go through covers.Save,
 // which sniffs the type and stores them under their content hash (cover,
@@ -116,7 +136,7 @@ const (
 	Format = "allister.backup"
 	// FormatVersion is the backup format version this code writes. A
 	// restore reads it and every older version (MinFormatVersion on).
-	FormatVersion = 5
+	FormatVersion = 7
 	// MinFormatVersion is the oldest format version a restore reads.
 	MinFormatVersion = 1
 	// MaxListed caps every row list of a Report.
@@ -335,6 +355,40 @@ func Write(ctx context.Context, w io.Writer, lib *library.Library, plugins []Plu
 	if err != nil {
 		return fmt.Errorf("backup: %w", err)
 	}
+	_, _ = bw.WriteString(`],"goals":[`)
+	first = true
+	err = lib.BackupGoals(ctx, func(bg library.BackupGoal) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !first {
+			if _, err := bw.WriteString(","); err != nil {
+				return err
+			}
+		}
+		first = false
+		return enc.Encode(bg)
+	})
+	if err != nil {
+		return fmt.Errorf("backup: %w", err)
+	}
+	_, _ = bw.WriteString(`],"dismissed_attention":[`)
+	first = true
+	err = lib.BackupAttentionDismissals(ctx, func(bd library.BackupAttentionDismissal) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !first {
+			if _, err := bw.WriteString(","); err != nil {
+				return err
+			}
+		}
+		first = false
+		return enc.Encode(bd)
+	})
+	if err != nil {
+		return fmt.Errorf("backup: %w", err)
+	}
 	_, _ = bw.WriteString("]}\n") // sticky, reported by Flush
 	if err := bw.Flush(); err != nil {
 		return fmt.Errorf("backup: %w", err)
@@ -416,6 +470,9 @@ type Options struct {
 	TimeZone TimeZoneStore
 	// ListPaging restores the list paging setting; when nil it is skipped.
 	ListPaging ListPagingStore
+	// Replace replaces the library with the backup instead of merging it
+	// (see replace.go): nothing changes unless the whole backup restores.
+	Replace bool
 }
 
 // Settings are the General settings a backup carries ("" for one not set).
@@ -475,8 +532,15 @@ type Report struct {
 	// DismissedSkipped those present already, DismissedLeftOut those whose
 	// items are not both in the library (or are one item).
 	Dismissed, DismissedSkipped, DismissedLeftOut int
-	Ignored                                       int
-	Aborted                                       string
+	// DismissedAttention counts the dismissed needs-attention problems that
+	// were added; DismissedAttentionSkipped those present already,
+	// DismissedAttentionLeftOut those whose item is not in the library.
+	DismissedAttention, DismissedAttentionSkipped, DismissedAttentionLeftOut int
+	// Goals counts the yearly goals of the backup that were added;
+	// GoalsSkipped those present already.
+	Goals, GoalsSkipped int
+	Ignored             int
+	Aborted             string
 	// Appearance notes what the appearance member restored or skipped
 	// (cleaned like the rows).
 	Appearance []string
@@ -547,6 +611,10 @@ type restorer struct {
 	limiter *itemLimiter
 	// upgrades are the progress upgrades the backup lists as applied
 	upgrades []library.BackupProgressUpgrade
+	// general holds the General settings of the backup and queued the
+	// created items to sync: a replace applies both after its commit
+	general Settings
+	queued  []queuedSync
 }
 
 // itemLimiter bounds the bytes the decoder may read while one item is being
@@ -576,7 +644,8 @@ func (l *itemLimiter) Read(p []byte) (int, error) {
 
 type coverResult struct{ stored, note string }
 
-// Restore merges the backup archive in ra (size bytes) into the library.
+// Restore merges the backup archive in ra (size bytes) into the library
+// (or replaces the library with it: Options.Replace, see replace.go).
 // It returns a *RejectError when the archive is refused before anything was
 // restored (not a zip, too many entries, no backup.json, wrong format or
 // format version). A damaged or oversized backup.json found part way stops
@@ -586,40 +655,62 @@ type coverResult struct{ stored, note string }
 func Restore(ctx context.Context, ra io.ReaderAt, size int64, opts Options) (*Report, error) {
 	rs := &restorer{opts: opts, lim: opts.Limits.withDefaults(), done: map[string]coverResult{}, rep: &Report{}}
 	rs.budget = &budget{left: rs.lim.MaxTotalBytes}
-	walked, declared, err := scanDirectory(ra, size, rs.lim.MaxEntries)
-	switch {
-	case errors.Is(err, errNotZip):
-		return rs.rep, reject("%s (it is not a zip archive).", notBackup)
-	case errors.Is(err, errPrefix):
-		return rs.rep, reject("This file is not an Allister backup archive (unexpected data before the zip directory). Only archives written by Allister are accepted.")
-	case err != nil:
-		return rs.rep, err
-	case walked > uint64(rs.lim.MaxEntries): //nolint:gosec // G115: MaxEntries is a positive limit
-		return rs.rep, reject("The archive holds more than %d files: it is not an Allister backup.", rs.lim.MaxEntries)
-	case walked != declared:
-		return rs.rep, reject("The archive's file directory does not match its end record (%d entries, %d declared): it is not an Allister backup.", walked, declared)
-	}
-	zr, err := zip.NewReader(ra, size)
-	if err != nil && !(errors.Is(err, zip.ErrInsecurePath) && zr != nil) {
-		return rs.rep, reject("%s (it is not a zip archive).", notBackup)
-	}
-	if len(zr.File) > rs.lim.MaxEntries {
-		return rs.rep, reject("The archive holds more than %d files: it is not an Allister backup.", rs.lim.MaxEntries)
-	}
-	jsonFile := rs.index(zr)
-	if jsonFile == nil {
-		return rs.rep, reject("%s: the archive has no backup.json.", notBackup)
-	}
-	rc, err := jsonFile.Open()
+	jsonFile, err := rs.open(ra, size)
 	if err != nil {
-		return rs.rep, reject("%s: backup.json cannot be read.", notBackup)
+		var rej *RejectError
+		if opts.Replace && errors.As(err, &rej) {
+			err = replaceRefused(rej)
+		}
+		return rs.rep, err
 	}
-	defer rc.Close()
-	rs.limiter = &itemLimiter{r: &capReader{r: budgetReader{r: rc, b: rs.budget}, left: rs.lim.MaxJSONBytes}, limit: -1}
-	if err := rs.decode(ctx, json.NewDecoder(rs.limiter)); err != nil && !errors.Is(err, errStopped) {
+	if opts.Replace {
+		return rs.replace(ctx, jsonFile)
+	}
+	if err := rs.run(ctx, jsonFile); err != nil && !errors.Is(err, errStopped) {
 		return rs.rep, err
 	}
 	return rs.rep, nil
+}
+
+// open checks the archive's directory and returns its backup.json (a
+// *RejectError when the archive is refused).
+func (rs *restorer) open(ra io.ReaderAt, size int64) (*zip.File, error) {
+	walked, declared, err := scanDirectory(ra, size, rs.lim.MaxEntries)
+	switch {
+	case errors.Is(err, errNotZip):
+		return nil, reject("%s (it is not a zip archive).", notBackup)
+	case errors.Is(err, errPrefix):
+		return nil, reject("This file is not an Allister backup archive (unexpected data before the zip directory). Only archives written by Allister are accepted.")
+	case err != nil:
+		return nil, err
+	case walked > uint64(rs.lim.MaxEntries): //nolint:gosec // G115: MaxEntries is a positive limit
+		return nil, reject("The archive holds more than %d files: it is not an Allister backup.", rs.lim.MaxEntries)
+	case walked != declared:
+		return nil, reject("The archive's file directory does not match its end record (%d entries, %d declared): it is not an Allister backup.", walked, declared)
+	}
+	zr, err := zip.NewReader(ra, size)
+	if err != nil && !(errors.Is(err, zip.ErrInsecurePath) && zr != nil) {
+		return nil, reject("%s (it is not a zip archive).", notBackup)
+	}
+	if len(zr.File) > rs.lim.MaxEntries {
+		return nil, reject("The archive holds more than %d files: it is not an Allister backup.", rs.lim.MaxEntries)
+	}
+	jsonFile := rs.index(zr)
+	if jsonFile == nil {
+		return nil, reject("%s: the archive has no backup.json.", notBackup)
+	}
+	return jsonFile, nil
+}
+
+// run decodes backup.json and restores what it holds.
+func (rs *restorer) run(ctx context.Context, jsonFile *zip.File) error {
+	rc, err := jsonFile.Open()
+	if err != nil {
+		return reject("%s: backup.json cannot be read.", notBackup)
+	}
+	defer rc.Close()
+	rs.limiter = &itemLimiter{r: &capReader{r: budgetReader{r: rc, b: rs.budget}, left: rs.lim.MaxJSONBytes}, limit: -1}
+	return rs.decode(ctx, json.NewDecoder(rs.limiter))
 }
 
 // index maps the readable entries: the first regular backup.json, the
@@ -649,10 +740,10 @@ func (rs *restorer) index(zr *zip.Reader) *zip.File {
 }
 
 // decode reads backup.json token by token: "format" and "format_version"
-// must come before "items", "series", "lists", "aliases" and
-// "dismissed_duplicates" after it (as Write puts them), and each of the
-// seven (and "progress_upgrades") may appear once; items are decoded one by
-// one.
+// must come before "items", "series", "lists", "aliases",
+// "dismissed_duplicates", "goals" and "dismissed_attention" after it (as
+// Write puts them), and each of these nine members (and "progress_upgrades")
+// may appear once; items are decoded one by one.
 func (rs *restorer) decode(ctx context.Context, dec *json.Decoder) error {
 	dec.UseNumber()
 	tok, err := dec.Token()
@@ -713,7 +804,7 @@ func (rs *restorer) decode(ctx context.Context, dec *json.Decoder) error {
 		}
 		key, _ := tok.(string)
 		switch key {
-		case "format", "format_version", "items", "series", "lists", "aliases", "dismissed_duplicates", "progress_upgrades":
+		case "format", "format_version", "items", "series", "lists", "aliases", "dismissed_duplicates", "goals", "dismissed_attention", "progress_upgrades":
 			if seen[key] {
 				msg := fmt.Sprintf("backup.json has more than one %q member", key)
 				if !seen["items"] {
@@ -771,12 +862,19 @@ func (rs *restorer) decode(ctx context.Context, dec *json.Decoder) error {
 			if err := rs.lists(ctx, dec); err != nil {
 				return err
 			}
-		case "aliases", "dismissed_duplicates":
+		case "aliases", "dismissed_duplicates", "dismissed_attention":
 			// they refer to restored items by identity: they come after "items"
 			if !seen["items"] {
 				return reject(`%s: %q must come after "items".`, notBackup, key)
 			}
 			if err := rs.merges(ctx, dec, key); err != nil {
+				return err
+			}
+		case "goals":
+			if !seen["items"] {
+				return reject(`%s: "goals" must come after "items".`, notBackup)
+			}
+			if err := rs.goals(ctx, dec); err != nil {
 				return err
 			}
 		case "progress_upgrades":
@@ -1081,7 +1179,7 @@ func (rs *restorer) lists(ctx context.Context, dec *json.Decoder) error {
 	return nil
 }
 
-// merges restores the aliases or dismissed_duplicates array (after all
+// merges restores the aliases, dismissed_duplicates or dismissed_attention array (after all
 // items); the decoder stands before '['. One row is one transaction.
 func (rs *restorer) merges(ctx context.Context, dec *json.Decoder, key string) error {
 	tok, err := dec.Token()
@@ -1092,8 +1190,11 @@ func (rs *restorer) merges(ctx context.Context, dec *json.Decoder, key string) e
 		return rs.abort(fmt.Sprintf("backup.json is damaged: %q is not a list", key))
 	}
 	what, added, skipped, leftOut := "alias", &rs.rep.Aliases, &rs.rep.AliasesSkipped, &rs.rep.AliasesLeftOut
-	if key == "dismissed_duplicates" {
+	switch key {
+	case "dismissed_duplicates":
 		what, added, skipped, leftOut = "dismissed duplicate pair", &rs.rep.Dismissed, &rs.rep.DismissedSkipped, &rs.rep.DismissedLeftOut
+	case "dismissed_attention":
+		what, added, skipped, leftOut = "dismissed problem", &rs.rep.DismissedAttention, &rs.rep.DismissedAttentionSkipped, &rs.rep.DismissedAttentionLeftOut
 	}
 	n := 0
 	for dec.More() {
@@ -1111,13 +1212,20 @@ func (rs *restorer) merges(ctx context.Context, dec *json.Decoder, key string) e
 		var outcome library.RestoreMerge
 		var row Row
 		var readErr error
-		if key == "aliases" {
+		switch key {
+		case "aliases":
 			var ba library.BackupAlias
 			if readErr = json.Unmarshal(raw, &ba); readErr == nil {
 				row = refRow(n, ba.Alias)
 				outcome, err = rs.opts.Library.RestoreAlias(ctx, ba)
 			}
-		} else {
+		case "dismissed_attention":
+			var bd library.BackupAttentionDismissal
+			if readErr = json.Unmarshal(raw, &bd); readErr == nil {
+				row = refRow(n, bd.Item)
+				outcome, err = rs.opts.Library.RestoreAttentionDismissal(ctx, bd)
+			}
+		default:
 			var bp library.BackupDismissedPair
 			if readErr = json.Unmarshal(raw, &bp); readErr == nil {
 				row = refRow(n, bp.A)
@@ -1138,6 +1246,58 @@ func (rs *restorer) merges(ctx context.Context, dec *json.Decoder, key string) e
 			*skipped++
 		default:
 			*leftOut++
+		}
+	}
+	if _, err := dec.Token(); err != nil {
+		return rs.syntax(err)
+	}
+	return nil
+}
+
+// goals restores the goals array (after all items); the decoder stands
+// before '['. One row is one transaction.
+func (rs *restorer) goals(ctx context.Context, dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return rs.syntax(err)
+	}
+	if tok != json.Delim('[') {
+		return rs.abort(`backup.json is damaged: "goals" is not a list`)
+	}
+	n := 0
+	for dec.More() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var raw json.RawMessage
+		if err := rs.decodeCapped(dec, &raw, rs.lim.MaxItemBytes, errItemTooLarge); err != nil {
+			return rs.syntax(err)
+		}
+		if int64(len(raw)) > rs.lim.MaxItemBytes {
+			return rs.abort(rs.limitMessage(errItemTooLarge))
+		}
+		n++
+		var bg library.BackupGoal
+		var outcome library.RestoreMerge
+		readErr := json.Unmarshal(raw, &bg)
+		if readErr == nil {
+			outcome, err = rs.opts.Library.RestoreGoal(ctx, bg)
+		}
+		row := Row{Index: n, PluginID: clip(bg.PluginID, 60)}
+		switch {
+		case readErr != nil:
+			row.PluginID = ""
+			row.Reason = clip("the goal cannot be read: "+readErr.Error(), 300)
+			addRow(&rs.rep.Notes, &rs.rep.MoreNotes, row)
+		case errors.Is(err, library.ErrInvalid):
+			row.Reason = clip("the goal is not valid: "+err.Error(), 300)
+			addRow(&rs.rep.Notes, &rs.rep.MoreNotes, row)
+		case err != nil:
+			return err
+		case outcome == library.MergeAdded:
+			rs.rep.Goals++
+		default:
+			rs.rep.GoalsSkipped++
 		}
 	}
 	if _, err := dec.Token(); err != nil {
@@ -1216,7 +1376,11 @@ func (rs *restorer) item(ctx context.Context, index int, raw json.RawMessage) er
 			addRow(&rs.rep.Notes, &rs.rep.MoreNotes, r)
 		}
 		if res.SyncPending && rs.opts.Enqueue != nil {
-			rs.opts.Enqueue(ctx, res.ItemID, res.PluginID)
+			if rs.opts.Replace {
+				rs.queued = append(rs.queued, queuedSync{res.ItemID, res.PluginID})
+			} else {
+				rs.opts.Enqueue(ctx, res.ItemID, res.PluginID)
+			}
 		}
 	case library.RestoreSkipped:
 		rs.rep.Skipped++
@@ -1291,7 +1455,9 @@ func (rs *restorer) resolver() func(ctx context.Context, name string) (string, s
 // content under the same content-hash name and reference it; that file
 // would then be removed. For a single-user app this window is accepted.
 func (rs *restorer) release(_ context.Context, stored string) {
-	if rs.opts.CoversDir == "" || !library.ValidFileName(stored) {
+	// a replace keeps every file: the transaction may roll back to a library
+	// that uses it
+	if rs.opts.Replace || rs.opts.CoversDir == "" || !library.ValidFileName(stored) {
 		return
 	}
 	if err := os.Remove(filepath.Join(rs.opts.CoversDir, stored)); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -1364,6 +1530,10 @@ func (rs *restorer) syntax(err error) error {
 
 // abort records why the restore stopped and what was done before.
 func (rs *restorer) abort(msg string) error {
+	if rs.opts.Replace {
+		rs.rep.Aborted = msg
+		return errStopped
+	}
 	n := rs.rep.Created + rs.rep.Skipped + rs.rep.Failed + rs.rep.UnknownPlugin
 	rs.rep.Aborted = fmt.Sprintf("The restore stopped: %s. It stopped after %d item(s); every item before that point was handled on its own (created ones stay), nothing after it was read.", msg, n)
 	return errStopped

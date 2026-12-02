@@ -131,6 +131,12 @@ type statsPage struct {
 	Chart   *timeChartView
 	Ratings []ratingRow
 	Heatmap heatmapView
+	// Goals are the selected calendar year's goals (nil without a year or
+	// goals).
+	Goals *goalList
+	// ReviewYears are the years with a finished entry up to the current
+	// one, newest first, each linked to its year in review.
+	ReviewYears []int
 }
 
 // statsScope lists the enabled media kinds in registry order.
@@ -157,6 +163,16 @@ func (s *server) getStats(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, library.ErrTooManyRows):
 		v = s.statsOverflowPage(r.Context(), scope, q)
 	case err != nil:
+		s.internalError(w, r, err)
+		return
+	}
+	if !v.TooMany {
+		if v.Goals, err = s.statsGoals(r.Context(), q); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+	}
+	if v.ReviewYears, err = s.reviewYears(r.Context(), scope); err != nil {
 		s.internalError(w, r, err)
 		return
 	}

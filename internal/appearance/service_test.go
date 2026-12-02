@@ -159,3 +159,23 @@ func TestServiceDoesNotCacheAfterAReadError(t *testing.T) {
 		t.Error("a healthy stylesheet was not cached")
 	}
 }
+
+// TestSnapshotMatchesTheStylesheet: the resolved appearance and the version
+// come from one state (also when served from the cache).
+func TestSnapshotMatchesTheStylesheet(t *testing.T) {
+	ctx := context.Background()
+	st := &mapStore{m: map[string]string{KeyPreset: "paper"}}
+	s := NewService(st, nil)
+	for i := 0; i < 2; i++ { // computed, then cached
+		res, v := s.Snapshot(ctx)
+		_, want := s.Stylesheet(ctx)
+		if res.Preset != "paper" || v != want {
+			t.Fatalf("round %d: %q %s, want paper %s", i, res.Preset, v, want)
+		}
+	}
+	st.m[KeyPreset] = "forest"
+	s.Invalidate()
+	if res, _ := s.Snapshot(ctx); res.Preset != "forest" {
+		t.Fatalf("after a change: %q", res.Preset)
+	}
+}

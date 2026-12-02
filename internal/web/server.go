@@ -10,15 +10,19 @@ import (
 	"log"
 	"math/rand/v2"
 	"net/http"
+	"net/netip"
 	"os"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/allister/allister/internal/appearance"
+	"github.com/allister/allister/internal/auth"
+	"github.com/allister/allister/internal/autobackup"
 	"github.com/allister/allister/internal/backup"
 	"github.com/allister/allister/internal/importer"
 	"github.com/allister/allister/internal/library"
+	"github.com/allister/allister/internal/notify"
 	"github.com/allister/allister/internal/plugin"
 	"github.com/allister/allister/internal/settings"
 )
@@ -65,6 +69,22 @@ type Deps struct {
 	// DataDir is DATA_DIR: a backup restore spools its upload to
 	// DATA_DIR/tmp. When empty the restore form is not offered.
 	DataDir string
+	// SafetyBackup writes a backup of the current library to the backup
+	// folder before a replace restore changes anything and returns its file
+	// name (cmd/allister: the automatic backups' WriteLocal with the suffix
+	// "-before-replace"). When nil a replace restore is refused.
+	SafetyBackup func(ctx context.Context) (string, error)
+	// Backups runs the automatic backups (Settings > Backup: schedule, "Back
+	// up now"); when nil the page says automatic backups are not available
+	// and their routes answer 404.
+	Backups BackupRunner
+	// RestoreLock is shared with the image sweeper: a restore and a sweep never
+	// overlap. When nil the server uses a lock of its own.
+	RestoreLock *sync.Mutex
+	// BackupTarget builds the remote target from the saved settings for the
+	// test button (autobackup.TargetUploader.ConfiguredTarget); when nil the
+	// test route answers 404.
+	BackupTarget func(ctx context.Context) (autobackup.Target, error)
 	// Imports runs the imports of every plugin's importers (/settings/import);
 	// when nil the import pages answer 404.
 	Imports *importer.Runner
@@ -86,6 +106,47 @@ type Deps struct {
 	// source (settings key source.<id>.<field>): the stored value, or one the
 	// environment supplies. When nil, Settings.SourceKeyField answers.
 	SourceKeyField func(ctx context.Context, sourceID, field string) (string, error)
+	// Notifier sends the test notification and reports the last delivery
+	// (Settings > Notifications; notify.Notifier). When nil the page has no
+	// test button and the test route answers 404.
+	Notifier Notifier
+	// SequelChecks runs and reports the sequel check (notify.SequelChecker).
+	// When nil the page shows no status line or Check now button and the
+	// route answers 404.
+	SequelChecks SequelChecks
+	// Access holds the access mode, the password and the sessions (the
+	// optional password lock). When nil the server is always open (tests of
+	// other features); cmd/allister always sets it.
+	Access *auth.Store
+	// Throttle limits failed logins per client address; when nil (tests) the
+	// server builds the production one (5 per 15 minutes).
+	Throttle *auth.Throttle
+	// TrustedProxies are the proxies whose X-Forwarded-For and
+	// X-Forwarded-Proto are believed (TRUSTED_PROXIES).
+	TrustedProxies []netip.Prefix
+	// AccessReset is true while ALLISTER_RESET_ACCESS is set: the instance
+	// was reopened at start and must not be locked again (Settings >
+	// Security).
+	AccessReset bool
+}
+
+// SequelChecks is what Settings > Notifications needs from the sequel
+// checker.
+type SequelChecks interface {
+	// CheckNow starts a run at once; notify.ErrSequelOff and
+	// notify.ErrSequelRunning say why it did not.
+	CheckNow(ctx context.Context) error
+	// Status is the last completed run and whether one is active.
+	Status(ctx context.Context) notify.SequelStatus
+}
+
+// Notifier is what Settings > Notifications needs from notify.Notifier.
+type Notifier interface {
+	// SendTest sends one test message to the saved target at once.
+	SendTest(ctx context.Context) error
+	// LastDelivery is when the last delivery ended and its error ("" when
+	// it succeeded); zero before the first.
+	LastDelivery() (time.Time, string)
 }
 
 // JobQueue is the part of jobs.Queue the web layer needs.
@@ -96,9 +157,19 @@ type JobQueue interface {
 }
 
 type server struct {
-	deps  Deps
-	pages map[string]*template.Template
-	cache *detailCache
+	deps Deps
+	// mux is the router with every registered pattern recorded (tests walk
+	// them); throttle is Deps.Throttle or the default one.
+	mux      *routeMux
+	throttle *auth.Throttle
+	// settingsThrottle counts wrong current passwords on Settings >
+	// Security per client address, apart from the login page's count but
+	// with the same limits.
+	settingsThrottle *auth.Throttle
+	// refusals logs a throttled address once per wait period.
+	refusals refusalLog
+	pages    map[string]*template.Template
+	cache    *detailCache
 	// recs caches recommendation results; recTimeout bounds one source
 	// call (tests shorten it).
 	recs       *recCache
@@ -114,11 +185,19 @@ type server struct {
 	pickCap int
 	// restoreMu allows one backup restore at a time; maxBackupBody caps its
 	// upload; spoolHook (tests) sees the spooled temp file.
-	restoreMu     sync.Mutex
+	restoreMu     *sync.Mutex
 	maxBackupBody int64
 	spoolHook     func(path string)
 	// backupWrite produces the download (backup.Write; tests replace it).
 	backupWrite func(ctx context.Context, w io.Writer, lib *library.Library, plugins []backup.PluginVersion, coversDir string, app *appearance.Service, general backup.Settings, now time.Time) error
+	// listedLookup tells which source ids are in the list (the library's
+	// ListedSourceIDs; tests replace it).
+	listedLookup func(ctx context.Context, pluginID, kind, source string, ids []string) (map[string]bool, error)
+	// flashes hold the one-time notices of the automatic backup forms.
+	flashes flashStore
+	// backupSecret reads a stored backup secret (Settings.BackupSecret;
+	// tests replace it).
+	backupSecret func(ctx context.Context, field string) (string, error)
 	// appearance is Deps.Appearance (or the default one).
 	appearance *appearance.Service
 	// rand returns a uniform number in [0, n) for n > 0 (the randomiser's
@@ -128,20 +207,22 @@ type server struct {
 
 // pageNames lists every page template (templates/<name>.html). Add a page by
 // dropping its file in templates/ and listing it here.
-var pageNames = []string{"calendar", "stats", "settings", "settings_appearance", "settings_plugins_page", "settings_plugin", "search", "item", "list", "series", "person", "manual_form", "details_form", "import", "error", "recommendations", "backup", "home", "settings_tags", "lists", "list_page", "changes", "bulk_confirm", "duplicates", "merge_pick"}
+var pageNames = []string{"calendar", "stats", "settings", "settings_appearance", "settings_plugins_page", "settings_plugin", "search", "item", "list", "series", "person", "manual_form", "details_form", "import", "error", "recommendations", "backup", "home", "settings_tags", "lists", "list_page", "changes", "bulk_confirm", "duplicates", "attention", "merge_pick", "settings_notify", "settings_security", "goals", "review"}
 
 // pagePartials lists extra template files a page needs (also rendered alone
 // for htmx requests).
 var pagePartials = map[string][]string{
-	"search":                {"templates/search_panel.html", "templates/search_results.html"},
+	"search":                {"templates/search_panel.html", "templates/search_results.html", "templates/search_added.html"},
 	"settings_plugins_page": {"templates/settings_plugins.html"},
-	"item":                  {"templates/sections.html", "templates/add_dialog.html", "templates/progress_inputs.html", "templates/match_dialog.html", "templates/run_history.html", "templates/timeline.html", "templates/list_picker.html"},
+	"item":                  {"templates/search_added.html", "templates/sections.html", "templates/add_dialog.html", "templates/progress_inputs.html", "templates/match_dialog.html", "templates/run_history.html", "templates/timeline.html", "templates/list_picker.html"},
 	"series":                {"templates/series_candidates.html", "templates/series_edit.html", "templates/item_inputs.html"},
 	"list":                  {"templates/list_row.html", "templates/list_cards.html", "templates/series_rows.html", "templates/filter_bar.html", "templates/entry_dialog.html", "templates/progress_inputs.html", "templates/bulk_bar.html", "templates/pick_result.html"},
 	"manual_form":           {"templates/item_inputs.html", "templates/progress_inputs.html"},
 	"details_form":          {"templates/item_inputs.html"},
-	"stats":                 {"templates/filter_bar.html"},
-	"home":                  {"templates/list_cards.html"},
+	"stats":                 {"templates/filter_bar.html", "templates/goal_list.html"},
+	"home":                  {"templates/list_cards.html", "templates/goal_list.html"},
+	"goals":                 {"templates/goal_list.html"},
+	"attention":             {"templates/item_inputs.html"},
 	"list_page":             {"templates/list_cards.html"},
 	"bulk_confirm":          {"templates/bulk_bar.html"},
 }
@@ -177,15 +258,29 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 		deps.Appearance = appearance.NewService(st, nil)
 	}
 	s := &server{deps: deps, pages: parsePages(), cache: newDetailCache(now, cacheMaxEntries, cacheTTL),
-		recs: newRecCache(now, recCacheMaxEntries, cacheTTL), recTimeout: recTimeout, now: now, pickCap: defaultPickCap, rand: rand.IntN, maxBackupBody: maxBackupBody, backupWrite: backup.Write,
+		recs: newRecCache(now, recCacheMaxEntries, cacheTTL), recTimeout: recTimeout, now: now, pickCap: defaultPickCap, rand: rand.IntN, maxBackupBody: maxBackupBody, backupWrite: backup.Write, restoreMu: deps.RestoreLock,
 		appearance: deps.Appearance}
-	mux := http.NewServeMux()
+	if deps.Library != nil {
+		s.listedLookup = deps.Library.ListedSourceIDs
+	}
+	if s.restoreMu == nil {
+		s.restoreMu = new(sync.Mutex)
+	}
+	s.throttle = deps.Throttle
+	if s.throttle == nil {
+		s.throttle = auth.NewThrottle(loginMaxFailures, loginWindow, nil)
+	}
+	s.settingsThrottle = auth.NewThrottle(loginMaxFailures, loginWindow, now)
+	mux := &routeMux{ServeMux: http.NewServeMux()}
+	s.mux = mux
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("ok"))
 	})
 	mux.HandleFunc("GET /calendar.ics", s.getCalendar)
 	mux.HandleFunc("GET /calendar", s.getCalendarPage)
 	mux.HandleFunc("GET /stats", s.getStats)
+	mux.HandleFunc("GET /review/{year}", s.getReview)
+	mux.HandleFunc("GET /review/{year}/share/{name}", s.getReviewShare)
 	mux.HandleFunc("GET /version", getVersion)
 	mux.Handle("GET /static/", staticHandler())
 	if deps.CoversDir != "" {
@@ -217,10 +312,42 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 	mux.HandleFunc("GET /settings/backup", s.getBackup)
 	mux.HandleFunc("GET /settings/backup/download", s.getBackupDownload)
 	mux.HandleFunc("POST /settings/backup/restore", s.postBackupRestore)
+	mux.HandleFunc("POST /settings/backup/restore/replace", s.postBackupReplace)
+	mux.HandleFunc("POST /settings/backup/schedule", s.postBackupSchedule)
+	mux.HandleFunc("POST /settings/backup/target", s.postBackupTarget)
+	mux.HandleFunc("POST /settings/backup/password", s.postBackupPassword)
+	mux.HandleFunc("POST /settings/backup/now", s.postBackupNow)
+	mux.HandleFunc("POST /settings/backup/cleanup", s.postBackupCleanup)
+	mux.HandleFunc("POST /settings/backup/test", s.postBackupTest)
+	mux.HandleFunc("GET /settings/notify", s.getNotify)
+	mux.HandleFunc("POST /settings/notify/target", s.postNotifyTarget)
+	mux.HandleFunc("POST /settings/notify/types", s.postNotifyTypes)
+	mux.HandleFunc("POST /settings/notify/sequels/check", s.postNotifySequelCheck)
+	mux.HandleFunc("POST /settings/notify/test", s.postNotifyTest)
+	mux.HandleFunc("POST /settings/notify/clear", s.postNotifyClear)
 	s.mountLists(mux)
+	s.mountGoals(mux)
 	s.mountPlugins(mux)
 	s.mountAppearance(mux)
-	return s, refuseCrossOrigin(mux)
+	s.mountAccess(mux)
+	s.mountSecurity(mux)
+	return s, refuseCrossOrigin(s.guard(mux))
+}
+
+// routeMux is the server's router. It records every pattern registered on it,
+// so the tests can prove that each one sits behind the access guard.
+type routeMux struct {
+	*http.ServeMux
+	patterns []string
+}
+
+func (m *routeMux) Handle(pattern string, h http.Handler) {
+	m.patterns = append(m.patterns, pattern)
+	m.ServeMux.Handle(pattern, h)
+}
+
+func (m *routeMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Request)) {
+	m.Handle(pattern, http.HandlerFunc(h))
 }
 
 // isPartialRequest reports whether r is an htmx request that wants only a

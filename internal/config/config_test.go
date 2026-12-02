@@ -58,3 +58,14 @@ func TestLoadMALClientID(t *testing.T) {
 		t.Fatalf("got %+v", c)
 	}
 }
+
+func TestLoadBackupDir(t *testing.T) {
+	t.Setenv("BACKUP_DIR", "")
+	if c := Load(); c.BackupDir != "/backups" {
+		t.Fatalf("default BackupDir = %q, want /backups", c.BackupDir)
+	}
+	t.Setenv("BACKUP_DIR", "/mnt/nas/allister")
+	if c := Load(); c.BackupDir != "/mnt/nas/allister" {
+		t.Fatalf("BackupDir = %q", c.BackupDir)
+	}
+}

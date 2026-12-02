@@ -30,6 +30,7 @@ func richBook(opts ...plugintest.Option) *plugintest.Plugin {
 		plugin.FieldDef{Key: "score", Label: "Score", Type: plugin.FieldNumber, Min: fp(0), Max: fp(10), Editable: true, Filterable: true, Sortable: true},
 	)
 	k.Fields[1].Sortable = true // pages
+	k.Sections = append(k.Sections, plugin.SectionDef{Type: plugin.SectionRelated, Label: "Related"})
 	return p
 }
 

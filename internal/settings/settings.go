@@ -9,11 +9,15 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"net"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 type Store struct{ db *sql.DB }
@@ -523,4 +527,506 @@ func (s *Store) SetListPaging(ctx context.Context, v string) error {
 		return fmt.Errorf("settings: %q is not a list paging", v)
 	}
 	return s.Set(ctx, KeyListPaging, v)
+}
+
+// Backup targets accepted by BackupConfig.Target ("" is local only).
+const (
+	BackupTargetWebDAV = "webdav"
+	BackupTargetS3     = "s3"
+)
+
+// Backup upload states of BackupState.Upload ("" is none yet).
+const (
+	BackupUploadOK      = "ok"
+	BackupUploadFailed  = "failed"
+	BackupUploadPending = "pending"
+)
+
+const (
+	// DefaultBackupKeep is how many backups are kept when nothing is set.
+	DefaultBackupKeep = 7
+	// MaxBackupKeep is the largest accepted retention count.
+	MaxBackupKeep = 365
+
+	keyBackupConfig = "backup.config"
+	keyBackupState  = "backup.state"
+	maxBackupText   = 512
+)
+
+// BackupConfig is the schedule, retention and upload target of the automatic
+// backups. Secrets (target passwords, the S3 secret key, the encryption
+// password) are not part of it; see BackupSecret.
+type BackupConfig struct {
+	Enabled     bool
+	Weekly      bool // false: daily
+	Weekday     time.Weekday
+	Hour        int
+	Minute      int
+	Keep        int
+	Target      string // "", "webdav" or "s3"
+	WebDAVURL   string
+	WebDAVUser  string
+	S3Endpoint  string
+	S3Region    string
+	S3Bucket    string
+	S3Prefix    string
+	S3AccessKey string
+	S3PathStyle bool
+	AllowHTTP   bool // permit http:// to a private or loopback address
+}
+
+// BackupState is what the last automatic backup run left behind.
+type BackupState struct {
+	LastRun       time.Time
+	LastFile      string
+	LastSize      int64
+	LastError     string
+	Upload        string // "", "ok", "failed" or "pending"
+	UploadError   string
+	PendingUpload string
+}
+
+// BackupConfig returns the stored backup configuration, or the defaults (off,
+// keep 7) when none is stored. A stored value that cannot be read is an error.
+func (s *Store) BackupConfig(ctx context.Context) (BackupConfig, error) {
+	c := BackupConfig{Keep: DefaultBackupKeep}
+	v, ok, err := s.Get(ctx, keyBackupConfig)
+	if err != nil {
+		return c, err
+	}
+	if !ok {
+		return c, nil
+	}
+	if err := json.Unmarshal([]byte(v), &c); err != nil {
+		return BackupConfig{Keep: DefaultBackupKeep}, fmt.Errorf("settings: read backup config: %w", err)
+	}
+	return c, nil
+}
+
+// SetBackupConfig validates and stores c. Refused: a Keep outside 1 to 365, an
+// Hour outside 0 to 23, a Minute outside 0 to 59, a Weekday outside Sunday to
+// Saturday, an unknown Target, text with control characters or newlines, and
+// a WebDAV or S3 URL that is not https. A plain http:// URL is accepted only
+// with AllowHTTP and only when its host is private: a loopback, private or
+// link-local IP literal, or a name that is "localhost" or ends in ".local",
+// ".lan" or ".home.arpa". Names are not resolved.
+func (s *Store) SetBackupConfig(ctx context.Context, c BackupConfig) error {
+	if err := validateBackupConfig(c); err != nil {
+		return err
+	}
+	b, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	return s.Set(ctx, keyBackupConfig, string(b))
+}
+
+func validateBackupConfig(c BackupConfig) error {
+	switch {
+	case c.Keep < 1 || c.Keep > MaxBackupKeep:
+		return fmt.Errorf("settings: backup keep %d outside 1 to %d", c.Keep, MaxBackupKeep)
+	case c.Hour < 0 || c.Hour > 23:
+		return fmt.Errorf("settings: backup hour %d outside 0 to 23", c.Hour)
+	case c.Minute < 0 || c.Minute > 59:
+		return fmt.Errorf("settings: backup minute %d outside 0 to 59", c.Minute)
+	case c.Weekday < time.Sunday || c.Weekday > time.Saturday:
+		return fmt.Errorf("settings: backup weekday %d invalid", int(c.Weekday))
+	}
+	switch c.Target {
+	case "", BackupTargetWebDAV, BackupTargetS3:
+	default:
+		return fmt.Errorf("settings: unknown backup target %q", c.Target)
+	}
+	for name, v := range map[string]string{
+		"webdav user": c.WebDAVUser, "s3 region": c.S3Region, "s3 bucket": c.S3Bucket,
+		"s3 prefix": c.S3Prefix, "s3 access key": c.S3AccessKey,
+	} {
+		if err := backupText(name, v); err != nil {
+			return err
+		}
+	}
+	for name, v := range map[string]string{"webdav url": c.WebDAVURL, "s3 endpoint": c.S3Endpoint} {
+		if err := backupURL(name, v, c.AllowHTTP); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// backupText refuses text that is too long, not valid UTF-8, or contains a
+// control character (a newline included).
+func backupText(name, v string) error {
+	if len(v) > maxBackupText || !utf8.ValidString(v) {
+		return fmt.Errorf("settings: backup %s is invalid", name)
+	}
+	for _, r := range v {
+		if unicode.IsControl(r) {
+			return fmt.Errorf("settings: backup %s contains a control character", name)
+		}
+	}
+	return nil
+}
+
+// ValidBackupURL reports whether SetBackupConfig accepts v as a WebDAV URL
+// or S3 endpoint with the given AllowHTTP ("" is accepted: not set).
+func ValidBackupURL(v string, allowHTTP bool) bool {
+	return backupURL("url", v, allowHTTP) == nil
+}
+
+func backupURL(name, v string, allowHTTP bool) error {
+	if v == "" {
+		return nil
+	}
+	if err := backupText(name, v); err != nil {
+		return err
+	}
+	u, err := url.Parse(v)
+	if err != nil || u.Hostname() == "" || u.User != nil {
+		return fmt.Errorf("settings: backup %s is not a valid URL without credentials", name)
+	}
+	switch u.Scheme {
+	case "https":
+		return nil
+	case "http":
+		if allowHTTP && privateHost(u.Hostname()) {
+			return nil
+		}
+		return fmt.Errorf("settings: backup %s must be https (http only to a private address with plain http allowed)", name)
+	}
+	return fmt.Errorf("settings: backup %s must be https", name)
+}
+
+// privateHost reports whether host is a loopback, private or link-local IP
+// literal, or a name that is "localhost" or ends in ".local", ".lan" or
+// ".home.arpa".
+func privateHost(host string) bool {
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
+	}
+	h := strings.ToLower(strings.TrimSuffix(host, "."))
+	return h == "localhost" || strings.HasSuffix(h, ".local") ||
+		strings.HasSuffix(h, ".lan") || strings.HasSuffix(h, ".home.arpa")
+}
+
+// backupSecretKey is the settings key of a backup secret; field must be one of
+// "webdav_password", "s3_secret_key" or "password".
+func backupSecretKey(field string) (string, error) {
+	switch field {
+	case "webdav_password", "s3_secret_key", "password":
+		return "backup.secret." + field, nil
+	}
+	return "", fmt.Errorf("settings: unknown backup secret %q", field)
+}
+
+// BackupSecret returns the stored backup secret field, "" when unset.
+func (s *Store) BackupSecret(ctx context.Context, field string) (string, error) {
+	k, err := backupSecretKey(field)
+	if err != nil {
+		return "", err
+	}
+	v, _, err := s.Get(ctx, k)
+	return v, err
+}
+
+// SetBackupSecret stores the backup secret field without surrounding white
+// space.
+func (s *Store) SetBackupSecret(ctx context.Context, field, value string) error {
+	k, err := backupSecretKey(field)
+	if err != nil {
+		return err
+	}
+	return s.Set(ctx, k, strings.TrimSpace(value))
+}
+
+// SetBackupTarget validates and stores c together with the non-empty
+// secrets (field name -> value, each stored without surrounding white space;
+// an empty value keeps the stored secret) in one transaction: either all are
+// saved or, on a failure, none and the old values stay. A target never gets
+// a new host with the old secret, or a new secret with the old host.
+func (s *Store) SetBackupTarget(ctx context.Context, c BackupConfig, secrets map[string]string) error {
+	if err := validateBackupConfig(c); err != nil {
+		return err
+	}
+	b, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	return s.setWithSecrets(ctx, keyBackupConfig, string(b), secrets, backupSecretKey)
+}
+
+// setWithSecrets stores value under key together with the non-empty secrets
+// (field name -> value, keyed by secretKey, each without surrounding white
+// space) in one transaction: all or, on a failure, none.
+func (s *Store) setWithSecrets(ctx context.Context, key, value string, secrets map[string]string, secretKey func(string) (string, error)) error {
+	rows := map[string]string{key: value}
+	for field, v := range secrets {
+		k, err := secretKey(field)
+		if err != nil {
+			return err
+		}
+		if v = strings.TrimSpace(v); v != "" {
+			rows[k] = v
+		}
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, k := range slices.Sorted(maps.Keys(rows)) {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO settings(key, value) VALUES(?, ?)
+			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, k, rows[k]); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// ClearBackupSecret removes the backup secret field.
+func (s *Store) ClearBackupSecret(ctx context.Context, field string) error {
+	k, err := backupSecretKey(field)
+	if err != nil {
+		return err
+	}
+	return s.remove(ctx, k)
+}
+
+// remove deletes key.
+func (s *Store) remove(ctx context.Context, key string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, key)
+	return err
+}
+
+// BackupState returns the stored state of the last backup run (zero when none).
+func (s *Store) BackupState(ctx context.Context) (BackupState, error) {
+	var st BackupState
+	v, ok, err := s.Get(ctx, keyBackupState)
+	if err != nil || !ok {
+		return st, err
+	}
+	if err := json.Unmarshal([]byte(v), &st); err != nil {
+		return BackupState{}, fmt.Errorf("settings: read backup state: %w", err)
+	}
+	return st, nil
+}
+
+// SetBackupState stores st.
+func (s *Store) SetBackupState(ctx context.Context, st BackupState) error {
+	b, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	return s.Set(ctx, keyBackupState, string(b))
+}
+
+const keyCoverSweep = "covers.sweep"
+
+// CoverSweepState is the result of the last sweep of unused images.
+type CoverSweepState struct {
+	At      time.Time
+	Removed int
+	Bytes   int64
+	Error   string
+}
+
+// CoverSweep returns the stored result of the last sweep (zero when none).
+func (s *Store) CoverSweep(ctx context.Context) (CoverSweepState, error) {
+	var st CoverSweepState
+	v, ok, err := s.Get(ctx, keyCoverSweep)
+	if err != nil || !ok {
+		return st, err
+	}
+	if err := json.Unmarshal([]byte(v), &st); err != nil {
+		return CoverSweepState{}, fmt.Errorf("settings: read image sweep state: %w", err)
+	}
+	return st, nil
+}
+
+// SetCoverSweep stores st.
+func (s *Store) SetCoverSweep(ctx context.Context, st CoverSweepState) error {
+	b, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	return s.Set(ctx, keyCoverSweep, string(b))
+}
+
+// Notification targets accepted by NotifyConfig.Target ("" is none).
+const (
+	NotifyTargetGotify  = "gotify"
+	NotifyTargetNtfy    = "ntfy"
+	NotifyTargetWebhook = "webhook"
+)
+
+const (
+	// MaxGotifyPriority is the highest Gotify priority (0 is the
+	// application's default).
+	MaxGotifyPriority = 10
+	// MaxNtfyPriority is the highest ntfy priority (0 is the server's
+	// default).
+	MaxNtfyPriority = 5
+
+	keyNotifyConfig = "notify.config"
+)
+
+// NotifyConfig is the notification target and the type switches. Each
+// target type keeps its own fields, so switching the type keeps the other
+// type's values. Secrets (the Gotify and ntfy tokens, the webhook secret)
+// are not part of it; see NotifySecret.
+type NotifyConfig struct {
+	Target         string // "", "gotify", "ntfy" or "webhook"
+	GotifyURL      string
+	GotifyPriority int // 0 (default) to 10
+	NtfyURL        string
+	NtfyTopic      string
+	NtfyPriority   int // 0 (default) to 5
+	WebhookURL     string
+	AllowHTTP      bool // permit http:// to a private or loopback address
+	// the type switches
+	Release, Import, Sync, Backup, Sequel bool
+	// ReleaseSince is when releases started to count: the first saved
+	// target, or the Release switch turned on.
+	ReleaseSince time.Time
+}
+
+// DefaultNotifyConfig is the configuration when none is stored: no target,
+// every type switched on (so a first target sends them all).
+func DefaultNotifyConfig() NotifyConfig {
+	return NotifyConfig{Release: true, Import: true, Sync: true, Backup: true, Sequel: true}
+}
+
+// NotifyConfig returns the stored notification configuration, or
+// DefaultNotifyConfig when none is stored. A stored value that cannot be
+// read is an error.
+func (s *Store) NotifyConfig(ctx context.Context) (NotifyConfig, error) {
+	c := DefaultNotifyConfig()
+	v, ok, err := s.Get(ctx, keyNotifyConfig)
+	if err != nil || !ok {
+		return c, err
+	}
+	if err := json.Unmarshal([]byte(v), &c); err != nil {
+		return DefaultNotifyConfig(), fmt.Errorf("settings: read notification config: %w", err)
+	}
+	return c, nil
+}
+
+// SetNotifyConfig validates and stores c. Refused: an unknown Target, a
+// priority out of range, an ntfy topic other than 1 to 64 letters, digits,
+// "-" or "_", and URLs refused by ValidBackupURL (https only; http only to a
+// private address with AllowHTTP).
+func (s *Store) SetNotifyConfig(ctx context.Context, c NotifyConfig) error {
+	b, err := marshalNotifyConfig(c)
+	if err != nil {
+		return err
+	}
+	return s.Set(ctx, keyNotifyConfig, b)
+}
+
+// SetNotifyTarget validates and stores c together with the non-empty
+// secrets (field name -> value, each without surrounding white space; an
+// empty value keeps the stored secret) in one transaction, as
+// SetBackupTarget: a target never gets a new host with the old secret.
+func (s *Store) SetNotifyTarget(ctx context.Context, c NotifyConfig, secrets map[string]string) error {
+	b, err := marshalNotifyConfig(c)
+	if err != nil {
+		return err
+	}
+	return s.setWithSecrets(ctx, keyNotifyConfig, b, secrets, notifySecretKey)
+}
+
+func marshalNotifyConfig(c NotifyConfig) (string, error) {
+	if err := validateNotifyConfig(c); err != nil {
+		return "", err
+	}
+	b, err := json.Marshal(c)
+	return string(b), err
+}
+
+func validateNotifyConfig(c NotifyConfig) error {
+	switch c.Target {
+	case "", NotifyTargetGotify, NotifyTargetNtfy, NotifyTargetWebhook:
+	default:
+		return fmt.Errorf("settings: unknown notification target %q", c.Target)
+	}
+	switch {
+	case c.GotifyPriority < 0 || c.GotifyPriority > MaxGotifyPriority:
+		return fmt.Errorf("settings: Gotify priority %d outside 0 to %d", c.GotifyPriority, MaxGotifyPriority)
+	case c.NtfyPriority < 0 || c.NtfyPriority > MaxNtfyPriority:
+		return fmt.Errorf("settings: ntfy priority %d outside 0 to %d", c.NtfyPriority, MaxNtfyPriority)
+	case c.NtfyTopic != "" && !ValidNtfyTopic(c.NtfyTopic):
+		return errors.New("settings: invalid ntfy topic")
+	}
+	for name, v := range map[string]string{"Gotify url": c.GotifyURL, "ntfy url": c.NtfyURL, "webhook url": c.WebhookURL} {
+		if !ValidBackupURL(v, c.AllowHTTP) {
+			return fmt.Errorf("settings: notification %s must be https (http only to a private address with plain http allowed)", name)
+		}
+	}
+	return nil
+}
+
+// ValidNtfyTopic reports whether v is an ntfy topic name: 1 to 64 ASCII
+// letters, digits, "-" or "_".
+func ValidNtfyTopic(v string) bool {
+	if v == "" || len(v) > 64 {
+		return false
+	}
+	for _, r := range v {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// keyReleaseWatermark holds the time of the last release check. It is kept
+// apart from notify.config, which the settings forms rewrite as a whole.
+const keyReleaseWatermark = "notify.release_watermark"
+
+// ReleaseWatermark returns the time of the last release check; ok is false
+// before the first check. An unreadable stored value is an error.
+func (s *Store) ReleaseWatermark(ctx context.Context) (t time.Time, ok bool, err error) {
+	v, ok, err := s.Get(ctx, keyReleaseWatermark)
+	if err != nil || !ok {
+		return time.Time{}, false, err
+	}
+	t, err = time.Parse(time.RFC3339Nano, v)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("settings: read release watermark: %w", err)
+	}
+	return t, true, nil
+}
+
+// SetReleaseWatermark stores the time of the last release check.
+func (s *Store) SetReleaseWatermark(ctx context.Context, t time.Time) error {
+	return s.Set(ctx, keyReleaseWatermark, t.UTC().Format(time.RFC3339Nano))
+}
+
+// notifySecretKey is the settings key of a notification secret; field must
+// be "gotify_token", "ntfy_token" or "webhook_secret".
+func notifySecretKey(field string) (string, error) {
+	switch field {
+	case "gotify_token", "ntfy_token", "webhook_secret":
+		return "notify.secret." + field, nil
+	}
+	return "", fmt.Errorf("settings: unknown notification secret %q", field)
+}
+
+// NotifySecret returns the stored notification secret field, "" when unset.
+func (s *Store) NotifySecret(ctx context.Context, field string) (string, error) {
+	k, err := notifySecretKey(field)
+	if err != nil {
+		return "", err
+	}
+	v, _, err := s.Get(ctx, k)
+	return v, err
+}
+
+// ClearNotifySecret removes the notification secret field.
+func (s *Store) ClearNotifySecret(ctx context.Context, field string) error {
+	k, err := notifySecretKey(field)
+	if err != nil {
+		return err
+	}
+	return s.remove(ctx, k)
 }

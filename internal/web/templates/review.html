@@ -1,0 +1,333 @@
+{{define "title"}}{{.Year}} in review - Allister{{end}}
+{{define "content"}}
+{{/* the glows behind the cards: one radial gradient per hue of the rotation;
+     the stops take currentColor from the gradient's theme class */}}
+<svg aria-hidden="true" focusable="false" class="absolute h-0 w-0 overflow-hidden">
+  <defs>
+    <radialGradient id="review-glow-0" cx="1" cy="0" r="1.1" class="text-indigo-400"><stop offset="0" stop-color="currentColor" stop-opacity="0.32"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></radialGradient>
+    <radialGradient id="review-glow-1" cx="1" cy="0" r="1.1" class="text-emerald-400"><stop offset="0" stop-color="currentColor" stop-opacity="0.28"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></radialGradient>
+    <radialGradient id="review-glow-2" cx="1" cy="0" r="1.1" class="text-sky-300"><stop offset="0" stop-color="currentColor" stop-opacity="0.28"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></radialGradient>
+    <radialGradient id="review-glow-3" cx="1" cy="0" r="1.1" class="text-amber-300"><stop offset="0" stop-color="currentColor" stop-opacity="0.26"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></radialGradient>
+  </defs>
+</svg>
+
+<div class="mb-6 flex flex-wrap items-end gap-x-6 gap-y-3">
+  <div>
+    <p class="text-sm font-medium uppercase tracking-widest text-indigo-300">Year in review</p>
+    <h1 class="text-4xl font-bold tracking-tight text-white sm:text-5xl">Your {{.Year}}</h1>
+    <p class="mt-1 text-sm text-slate-400">Everything you finished from 1 January to 31 December. <a class="text-indigo-300 underline" href="{{.StatsURL}}">Statistics for {{.Year}}</a></p>
+  </div>
+  <nav aria-label="Years" class="ml-auto flex gap-4 text-sm">
+    {{with .PrevURL}}<a href="{{.}}" class="flex items-center gap-1 text-indigo-300 hover:underline"><span class="icon text-[1.1rem]" aria-hidden="true">chevron_left</span>{{$.Prev}}</a>{{end}}
+    {{with .NextURL}}<a href="{{.}}" class="flex items-center gap-1 text-indigo-300 hover:underline">{{$.Next}}<span class="icon text-[1.1rem]" aria-hidden="true">chevron_right</span></a>{{end}}
+  </nav>
+</div>
+
+{{if .TooMany}}
+<p role="status" class="rounded border border-amber-800 bg-slate-900 p-3 text-sm text-amber-200">Your library is too large to build a review.</p>
+{{else if .Empty}}
+<p class="rounded-lg border border-slate-800 bg-slate-900 p-4 text-slate-300"><strong class="font-medium text-slate-100">Nothing finished in {{.Year}}.</strong> Entries count here once they are completed with a finished date in the year.</p>
+{{else}}
+{{range $i, $row := .Rows}}{{template "review_row" $row}}{{end}}
+{{with .Compare}}{{template "review_compare" .}}{{end}}
+{{end}}
+{{end}}
+
+{{/* a colour of the rotation as a theme class (Hue 0-3) */}}
+{{define "review_hue"}}{{if eq . 1}}text-emerald-400{{else if eq . 2}}text-sky-300{{else if eq . 3}}text-amber-300{{else}}text-indigo-400{{end}}{{end}}
+
+{{/* the glow of a card (the hue's gradient), behind its content */}}
+{{define "review_glow"}}<svg aria-hidden="true" focusable="false" viewBox="0 0 100 100" preserveAspectRatio="none" class="pointer-events-none absolute inset-0 h-full w-full"><rect width="100" height="100" fill="url(#review-glow-{{.}})"/></svg>{{end}}
+
+{{/* the card heading */}}
+{{define "review_kicker"}}<p class="text-xs font-semibold uppercase tracking-widest text-slate-400">{{.}}</p>{{end}}
+
+{{/* one entry's cover, or a placeholder without a local cover */}}
+{{define "review_cover"}}{{if .Cover}}<img src="{{.Cover}}" alt="" loading="lazy" class="h-full w-full rounded-md object-cover">{{else}}<span class="flex h-full w-full items-center justify-center rounded-md border border-slate-700 bg-slate-800"><span class="icon text-slate-500" aria-hidden="true">image</span></span>{{end}}{{end}}
+
+{{/* an entry's title, linked to its item page */}}
+{{define "review_title"}}{{if .Href}}<a href="{{.Href}}" class="hover:underline">{{.Title}}</a>{{else}}{{.Title}}{{end}}{{end}}
+
+{{/* the cards of one plugin kind: a row that scrolls sideways on wide
+     screens and swipes on phones (CSS scroll snap) */}}
+{{define "review_row"}}
+<section data-review="{{.Key}}" aria-label="{{.Name}}" class="mb-8">
+  <h2 class="mb-3 flex items-center gap-2 text-2xl font-semibold">{{with .Icon}}<span class="icon text-indigo-400" aria-hidden="true">{{.}}</span>{{end}}{{.Name}}</h2>
+  <ol tabindex="0" aria-label="{{.Name}} cards" class="-mx-4 flex snap-x snap-mandatory scroll-px-4 gap-4 overflow-x-auto px-4 pb-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:mx-0 lg:scroll-px-0 lg:px-0">
+    {{with .Total}}
+    <li data-card="total" class="relative w-[85%] max-w-xs shrink-0 snap-start overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:w-72">
+      {{template "review_glow" 0}}
+      <div class="relative">
+        {{template "review_kicker" "Your year"}}
+        {{if .HasTime}}
+        <p class="mt-3 text-4xl font-bold tracking-tight text-white"><span data-time>{{.Time}}</span></p>
+        <p class="text-sm text-slate-300">{{.TimeLabel}}</p>
+        {{with .Days}}<p class="mt-4 text-lg font-semibold text-indigo-300">That is {{.}}</p>{{end}}
+        {{with .Dots}}
+        <svg viewBox="0 0 {{.Width}} {{.Height}}" role="img" aria-label="One dot per full day" class="mt-2 h-auto w-full max-w-[10rem] text-indigo-400">
+          {{range .Dots}}<circle cx="{{.X}}" cy="{{.Y}}" r="4" fill="currentColor" fill-opacity="0.85"/>{{end}}
+        </svg>
+        {{if .More}}<p class="text-xs text-slate-400">and {{.More}} more</p>{{end}}
+        {{end}}
+        {{with .PerWeek}}<p class="mt-2 text-xs text-slate-400">{{.}}</p>{{end}}
+        <dl class="mt-4 grid grid-cols-2 gap-3 border-t border-slate-800 pt-3">
+          <div><dt class="text-xs text-slate-400">Finished</dt><dd class="text-xl font-semibold"><span data-finished>{{.Finished}}</span></dd></div>
+          {{if .HasUnits}}<div><dt class="text-xs text-slate-400">{{.UnitsLabel}}</dt><dd class="text-xl font-semibold"><span data-units>{{.Units}}</span></dd></div>{{end}}
+        </dl>
+        {{else}}
+        <p class="mt-3 text-6xl font-bold tracking-tight text-white"><span data-finished>{{.Finished}}</span></p>
+        <p class="text-sm text-slate-300">{{.FinishedLabel}}</p>
+        {{if .HasUnits}}
+        <p class="mt-5 text-3xl font-semibold text-indigo-300"><span data-units>{{.Units}}</span></p>
+        <p class="text-sm text-slate-300">{{.UnitsLabel}}</p>
+        {{end}}
+        {{end}}
+      </div>
+    </li>
+    {{end}}
+
+    {{with .Genres}}
+    <li data-card="genres" class="relative w-[85%] max-w-xs shrink-0 snap-start overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:w-72">
+      {{template "review_glow" 1}}
+      <div class="relative">
+        {{template "review_kicker" "Top genres"}}
+        <p class="mt-1 text-xs text-slate-500">{{if .ByTime}}by time{{else}}by finished entries{{end}}</p>
+        <ol class="mt-3 space-y-3">
+          {{range .Bars}}
+          <li data-genre="{{.Name}}">
+            <div class="flex items-baseline gap-2 text-sm">
+              <span class="w-6 shrink-0 tabular-nums text-slate-500">#{{.Rank}}</span>
+              <span class="min-w-0 flex-1 truncate{{if eq .Rank 1}} font-semibold text-white{{end}}">{{.Name}}</span>
+              <span class="shrink-0 tabular-nums text-slate-300">{{.Pct}}%</span>
+            </div>
+            <svg viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true" class="mt-1 h-2 w-full">
+              <rect x="0" y="0" width="100" height="6" rx="3" fill="currentColor" fill-opacity="0.15" class="text-slate-500"/>
+              <rect x="0" y="0" width="{{.Pct}}" height="6" rx="3" fill="currentColor" fill-opacity="{{if eq .Rank 1}}1{{else}}0.65{{end}}" class="text-emerald-400"/>
+            </svg>
+            <p class="mt-0.5 text-xs text-slate-500">{{.Detail}}</p>
+          </li>
+          {{end}}
+        </ol>
+        {{with .Climber}}<p class="mt-4 flex items-start gap-1.5 text-sm font-medium text-emerald-400"><span class="icon text-[1.1rem]" aria-hidden="true">trending_up</span><span data-climber>{{.}}</span></p>{{end}}
+      </div>
+    </li>
+    {{end}}
+
+    {{with .When}}{{$chart := .}}
+    <li data-card="when" class="relative w-[85%] max-w-xs shrink-0 snap-start overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:w-72">
+      {{template "review_glow" 2}}
+      <div class="relative">
+        {{template "review_kicker" "When"}}
+        <p class="mt-3 text-sm text-slate-300">Busiest month</p>
+        <p class="text-3xl font-bold tracking-tight text-sky-300"><span data-busiest>{{.Busiest}}</span></p>
+        <p class="text-sm text-slate-400">{{.BusiestValue}}</p>
+        <figure class="mt-4">
+          <svg viewBox="0 0 {{.Width}} {{.Height}}" role="img" aria-label="{{if $.WhenByTime}}Time{{else}}Finished entries{{end}} per month" class="block h-auto w-full">
+            {{range .Bars}}<rect x="{{.X}}" y="{{.Y}}" width="{{.Width}}" height="{{.Height}}" rx="2" fill="currentColor" fill-opacity="{{if .Busiest}}1{{else}}0.55{{end}}" class="{{if .Busiest}}text-sky-300{{else}}text-slate-500{{end}}"><title>{{.Title}}</title></rect>{{end}}
+            {{range .Bars}}<text x="{{.LabelX}}" y="{{$chart.LabelY}}" text-anchor="middle" font-size="9" fill="currentColor" class="{{if .Busiest}}text-sky-300{{else}}text-slate-500{{end}}">{{.Label}}</text>{{end}}
+          </svg>
+        </figure>
+      </div>
+    </li>
+    {{end}}
+
+    {{with .Top}}
+    <li data-card="top" class="relative w-[85%] max-w-xs shrink-0 snap-start overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:w-72">
+      {{template "review_glow" 3}}
+      <div class="relative">
+        {{template "review_kicker" "Top rated"}}
+        <ol class="mt-3 space-y-2">
+          {{range .}}
+          {{if eq .Rank 1}}
+          <li class="flex gap-3 pb-2">
+            <span class="block h-32 w-[5.5rem] shrink-0">{{template "review_cover" .}}</span>
+            <span class="flex min-w-0 flex-col justify-end">
+              <span class="text-4xl font-bold text-amber-300">#1</span>
+              <span class="line-clamp-3 break-words font-semibold text-white">{{template "review_title" .}}</span>
+              <span class="mt-1 flex items-center gap-1 text-sm text-slate-300"><span class="icon text-[1rem] text-amber-300" aria-hidden="true">star</span>{{.Rating}}<span class="sr-only"> rating</span><span class="text-slate-500"> · {{.Finished}}</span></span>
+            </span>
+          </li>
+          {{else}}
+          <li class="flex items-center gap-3 text-sm">
+            <span class="w-5 shrink-0 text-right font-semibold tabular-nums text-slate-500">{{.Rank}}</span>
+            <span class="block h-10 w-7 shrink-0">{{template "review_cover" .}}</span>
+            <span class="min-w-0 flex-1 truncate">{{template "review_title" .}}</span>
+            <span class="flex shrink-0 items-center gap-0.5 tabular-nums text-slate-300"><span class="icon text-[0.9rem] text-amber-300" aria-hidden="true">star</span>{{.Rating}}</span>
+          </li>
+          {{end}}
+          {{end}}
+        </ol>
+      </div>
+    </li>
+    {{end}}
+
+    {{with .Ratings}}
+    <li data-card="ratings" class="relative w-[85%] max-w-xs shrink-0 snap-start overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:w-72">
+      {{template "review_glow" 0}}
+      <div class="relative">
+        {{template "review_kicker" "Ratings"}}
+        <p class="mt-3 flex items-baseline gap-2"><span class="text-5xl font-bold tracking-tight text-white"><span data-avg>{{.Avg}}</span></span><span class="text-sm text-slate-400">average</span></p>
+        <p class="text-sm text-slate-300">from <span data-rated>{{.Rated}}</span> rated</p>
+        {{with .Chart}}{{$chart := .}}
+        <figure class="mt-4">
+          <svg viewBox="0 0 {{.Width}} {{.Height}}" role="img" aria-label="Entries per rating" class="block h-auto w-full">
+            {{range .Cols}}<rect x="{{.X}}" y="{{.Y}}" width="{{.Width}}" height="{{.Height}}" rx="2" fill="currentColor" fill-opacity="{{if .Top}}1{{else}}0.6{{end}}" class="{{if .Top}}text-indigo-300{{else}}text-indigo-400{{end}}"><title>{{.Title}}</title></rect>{{end}}
+            {{range .Cols}}<text x="{{.LabelX}}" y="{{$chart.LabelY}}" text-anchor="middle" font-size="9" fill="currentColor" class="text-slate-500">{{.Label}}</text>{{end}}
+          </svg>
+        </figure>
+        {{end}}
+      </div>
+    </li>
+    {{end}}
+
+    {{with .Rewatch}}
+    <li data-card="rewatches" class="relative w-[85%] max-w-xs shrink-0 snap-start overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:w-72">
+      {{template "review_glow" 1}}
+      <div class="relative">
+        {{template "review_kicker" "Again and again"}}
+        <p class="mt-3 flex items-center gap-3"><span class="icon text-[2.5rem] text-emerald-400" aria-hidden="true">replay</span><span class="text-5xl font-bold tracking-tight text-white"><span data-rewatches>{{.Count}}</span></span></p>
+        <p class="text-sm text-slate-300">{{if eq .Count 1}}repeat finished{{else}}repeats finished{{end}}</p>
+        <p class="mt-5 text-xs uppercase tracking-wide text-slate-400">Most repeated</p>
+        <div class="mt-2 flex items-center gap-3">
+          <span class="block h-20 w-14 shrink-0">{{template "review_cover" .Entry}}</span>
+          <span class="min-w-0">
+            <span class="line-clamp-2 break-words font-semibold text-white">{{template "review_title" .Entry}}</span>
+            <span class="text-sm text-emerald-400">×{{.Times}} this year</span>
+          </span>
+        </div>
+      </div>
+    </li>
+    {{end}}
+
+    {{if .Goals.Goals}}
+    <li data-card="goals" class="relative w-[85%] max-w-xs shrink-0 snap-start overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:w-72">
+      {{template "review_glow" 2}}
+      <div class="relative">
+        {{template "review_kicker" "Goals"}}
+        {{template "review_goals" .Goals}}
+      </div>
+    </li>
+    {{end}}
+    {{with .Share}}{{template "review_share" .}}{{end}}
+  </ol>
+</section>
+{{end}}
+
+{{/* goals as progress rings: reached or short (a reviewGoals; Scoped adds
+     each goal's scope) */}}
+{{define "review_goals"}}
+<ul class="mt-3 space-y-3">
+  {{range .Goals}}
+  <li data-goal="{{.ID}}" data-reached="{{.Reached}}" class="flex items-center gap-3">
+    <svg viewBox="0 0 36 36" aria-hidden="true" class="h-12 w-12 shrink-0 -rotate-90">
+      <circle cx="18" cy="18" r="15.9155" fill="none" stroke="currentColor" stroke-width="3.5" stroke-opacity="0.15" class="text-slate-500"/>
+      {{if .Pct}}<circle cx="18" cy="18" r="15.9155" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="{{.Pct}} 100" class="{{if .Reached}}text-emerald-400{{else}}text-sky-300{{end}}"/>{{end}}
+    </svg>
+    <div class="min-w-0">
+      <p class="flex items-center gap-1 font-medium text-slate-100">{{if .Reached}}<span class="icon text-[1rem] text-emerald-400" aria-hidden="true">check_circle</span>{{else}}<span class="icon text-[1rem] text-slate-400" aria-hidden="true">hourglass_empty</span>{{end}}<span class="min-w-0 break-words">{{.Title}}</span></p>
+      <p class="text-xs text-slate-400">{{if $.Scoped}}{{.Scope}} · {{end}}<span data-progress>{{.Progress}}</span> · {{if .Reached}}reached{{else}}short{{end}}</p>
+    </div>
+  </li>
+  {{end}}
+</ul>
+{{end}}
+
+{{/* the comparison across every plugin */}}
+{{define "review_compare"}}
+<section data-compare aria-labelledby="review-compare" class="mb-8">
+  <h2 id="review-compare" class="mb-3 flex items-center gap-2 text-2xl font-semibold"><span class="icon text-indigo-400" aria-hidden="true">auto_awesome</span>Everything</h2>
+  <ol tabindex="0" aria-label="Comparison cards" class="-mx-4 flex snap-x snap-mandatory scroll-px-4 gap-4 overflow-x-auto px-4 pb-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:mx-0 lg:scroll-px-0 lg:px-0">
+    {{with .Time}}
+    <li data-card="time-by-plugin" class="relative w-[85%] max-w-xs shrink-0 snap-start overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:w-72">
+      {{template "review_glow" 0}}
+      <div class="relative">
+        {{template "review_kicker" "Where the time went"}}
+        {{with index . 0}}<p class="mt-3 text-3xl font-bold tracking-tight text-white">{{.Pct}}% {{.Name}}</p>{{end}}
+        <ul class="mt-4 space-y-3">
+          {{range .}}
+          <li data-plugin-time="{{.Name}}">
+            <div class="flex items-baseline justify-between gap-2 text-sm"><span class="min-w-0 truncate">{{.Name}}</span><span class="shrink-0 tabular-nums text-slate-300">{{.Value}}</span></div>
+            <svg viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true" class="mt-1 h-2.5 w-full">
+              <rect x="0" y="0" width="{{.Width}}" height="8" rx="4" fill="currentColor" class="{{template "review_hue" .Hue}}"/>
+            </svg>
+          </li>
+          {{end}}
+        </ul>
+      </div>
+    </li>
+    {{end}}
+
+    {{if .MostFinished}}
+    <li data-card="most-finished" class="relative w-[85%] max-w-xs shrink-0 snap-start overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:w-72">
+      {{template "review_glow" 1}}
+      <div class="relative">
+        {{template "review_kicker" "Most finished"}}
+        <p class="mt-3 text-3xl font-bold tracking-tight text-white"><span data-most-finished>{{.MostFinished}}</span></p>
+        <p class="text-sm text-slate-300">{{.MostFinishedCount}} finished</p>
+        {{with .Finished}}
+        <svg viewBox="0 0 100 10" preserveAspectRatio="none" role="img" aria-label="Finished entries per plugin" class="mt-5 h-4 w-full">
+          {{range .}}<rect x="{{.XAttr}}" y="0" width="{{.WidthAttr}}" height="10" fill="currentColor" class="{{template "review_hue" .Hue}}"><title>{{.Name}}: {{.Count}}</title></rect>{{end}}
+        </svg>
+        <ul class="mt-3 space-y-1 text-sm">
+          {{range .}}<li class="flex items-center gap-2"><svg viewBox="0 0 10 10" aria-hidden="true" class="h-2.5 w-2.5 shrink-0 {{template "review_hue" .Hue}}"><circle cx="5" cy="5" r="5" fill="currentColor"/></svg><span class="min-w-0 flex-1 truncate">{{.Name}}</span><span class="tabular-nums text-slate-300">{{.Count}}</span></li>{{end}}
+        </ul>
+        {{end}}
+      </div>
+    </li>
+    {{end}}
+
+    {{with .TopGenre}}
+    <li data-card="top-genre" class="relative w-[85%] max-w-xs shrink-0 snap-start overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:w-72">
+      {{template "review_glow" 2}}
+      <div class="relative">
+        {{template "review_kicker" "Top genre everywhere"}}
+        <p class="mt-6 flex items-center gap-2"><span class="icon text-[2rem] text-sky-300" aria-hidden="true">local_fire_department</span><span class="min-w-0 break-words text-4xl font-bold tracking-tight text-white"><span data-top-genre>{{.}}</span></span></p>
+        <p class="mt-2 text-sm text-slate-400">The genre of the most finished entries across every plugin.</p>
+      </div>
+    </li>
+    {{end}}
+
+    {{if .GoalsTotal}}
+    <li data-card="goals-overall" class="relative w-[85%] max-w-xs shrink-0 snap-start overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:w-72">
+      {{template "review_glow" 3}}
+      <div class="relative">
+        {{template "review_kicker" "Goals overall"}}
+        <div class="mt-3 flex items-center gap-4">
+          <svg viewBox="0 0 36 36" aria-hidden="true" class="h-20 w-20 shrink-0 -rotate-90">
+            <circle cx="18" cy="18" r="15.9155" fill="none" stroke="currentColor" stroke-width="4" stroke-opacity="0.15" class="text-slate-500"/>
+            {{if .GoalsPct}}<circle cx="18" cy="18" r="15.9155" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-dasharray="{{.GoalsPct}} 100" class="text-amber-300"/>{{end}}
+          </svg>
+          <p><span class="block text-3xl font-bold tracking-tight text-white"><span data-goals-reached>{{.GoalsReached}} of {{.GoalsTotal}}</span></span><span class="text-sm text-slate-300">reached</span></p>
+        </div>
+        {{if .Goals.Goals}}{{template "review_goals" .Goals}}{{end}}
+      </div>
+    </li>
+    {{end}}
+    {{with .Share}}{{template "review_share" .}}{{end}}
+  </ol>
+</section>
+{{end}}
+
+
+{{/* a share card's role (a palette token) as its theme class */}}
+{{define "share_role"}}{{if eq . "text-strong"}}text-white{{else if eq . "text"}}text-slate-100{{else if eq . "text-secondary"}}text-slate-300{{else if eq . "text-muted"}}text-slate-400{{else if eq . "text-faint"}}text-slate-500{{else if eq . "link"}}text-indigo-300{{else if eq . "accent-icon"}}text-indigo-400{{else if eq . "success"}}text-emerald-400{{else if eq . "info"}}text-sky-300{{else if eq . "warning"}}text-amber-300{{end}}{{end}}
+
+{{/* the share card (a shareCard) as the last card of a row: the same
+     drawing as the downloadable file, in the page's fonts and theme; the
+     button saves it as PNG (app.js), or as SVG without scripts */}}
+{{define "review_share"}}{{$card := .}}
+<li data-card="share" data-share-card="{{.Name}}" class="w-[85%] max-w-xs shrink-0 snap-start sm:w-72">
+  <div class="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900">
+    <svg viewBox="0 0 1080 1350" role="img" aria-label="{{.Label}} share card" class="block h-auto w-full">
+      {{range $i, $e := .Els}}
+      {{if eq .Kind "glow"}}<rect width="1080" height="1350" fill="url(#review-glow-{{.Hue}})"/>
+      {{else if eq .Kind "rect"}}<rect x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}" rx="{{.R}}" fill="currentColor"{{with .Opacity}} fill-opacity="{{.}}"{{end}} class="{{template "share_role" .Role}}"/>
+      {{else if eq .Kind "text"}}<text x="{{.X}}" y="{{.Y}}" font-size="{{.Size}}" font-weight="{{if .Bold}}700{{else}}400{{end}}"{{with .Anchor}} text-anchor="{{.}}"{{end}}{{with .Spacing}} letter-spacing="{{.}}"{{end}} fill="currentColor" class="{{template "share_role" .Role}}">{{.Text}}</text>
+      {{else if eq .Kind "image"}}<clipPath id="share-{{$card.Name}}-{{$i}}"><rect x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}" rx="{{.R}}"/></clipPath><image x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}" preserveAspectRatio="xMidYMid slice" clip-path="url(#share-{{$card.Name}}-{{$i}})" href="{{.Src}}"/>
+      {{end}}
+      {{end}}
+    </svg>
+  </div>
+  <a href="{{.URL}}" download="{{.SVGFile}}" data-share-download data-share-file="{{.File}}" class="mt-3 inline-flex items-center gap-1.5 rounded bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-500"><span class="icon text-[1.1rem]" aria-hidden="true">download</span>Download as image</a>
+</li>
+{{end}}

@@ -17,7 +17,7 @@ import (
 const appearanceMarker = "<!--allister-appearance-->"
 
 // mountAppearance mounts the stylesheet and the appearance settings.
-func (s *server) mountAppearance(mux *http.ServeMux) {
+func (s *server) mountAppearance(mux *routeMux) {
 	mux.HandleFunc("GET /appearance.css", s.getAppearanceCSS)
 	mux.HandleFunc("GET /settings/appearance", s.getAppearance)
 	mux.HandleFunc("POST /settings/appearance/preset", s.postAppearancePreset)
@@ -25,14 +25,15 @@ func (s *server) mountAppearance(mux *http.ServeMux) {
 	mux.HandleFunc("POST /settings/appearance/palette/reset", s.postAppearancePaletteReset)
 	mux.HandleFunc("POST /settings/appearance/font", s.postAppearanceFont)
 	s.mountFonts(mux)
+	s.mountIcons(mux)
 }
 
 // appearanceLink is the render-blocking link to the current stylesheet. Its
 // URL carries the stylesheet's content hash, so a change takes effect on
 // the next page and the file itself can be cached forever.
 func (s *server) appearanceLink(ctx context.Context) []byte {
-	_, v := s.appearance.Stylesheet(ctx)
-	return []byte(`<link rel="stylesheet" href="/appearance.css?v=` + template.HTMLEscapeString(v) + `">`)
+	res, v := s.appearance.Snapshot(ctx) // one state for the stylesheet and the icon colours
+	return append([]byte(`<link rel="stylesheet" href="/appearance.css?v=`+template.HTMLEscapeString(v)+`">`+"\n  "), s.iconLinks(res, v)...)
 }
 
 // getAppearanceCSS serves the generated stylesheet. The current version

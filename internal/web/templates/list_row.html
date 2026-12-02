@@ -22,7 +22,7 @@
       {{if $.CanIncrement}}
       <form method="post" action="{{$.IncrementURL}}" hx-post="{{$.IncrementURL}}" hx-target="closest tr" hx-swap="outerHTML" class="inline">
         <input type="hidden" name="return" value="{{$.Return}}">
-        <button type="submit" class="rounded bg-slate-800 px-2 py-0.5 text-sm hover:bg-slate-700" aria-label="{{$.IncrementLabel}}">+1</button>
+        <button type="submit" class="inline-flex min-h-11 min-w-11 items-center justify-center rounded bg-slate-800 px-2 py-0.5 text-sm hover:bg-slate-700 sm:min-h-0 sm:min-w-0" aria-label="{{$.IncrementLabel}}">+1</button>
       </form>
       {{end}}
       {{with $.NoteURL}}<a href="{{.}}" hx-get="{{.}}" hx-target="#dialog-slot" hx-swap="innerHTML" class="text-xs text-indigo-300 hover:underline">{{$.NoteLabel}}</a>{{end}}

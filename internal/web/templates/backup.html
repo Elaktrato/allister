@@ -27,18 +27,172 @@
       <p>{{.Error}}</p>
     </div>
     {{end}}
+    {{if .Notice}}
+    <div class="mb-4 max-w-2xl rounded border border-emerald-500 bg-slate-900 p-3 text-slate-200" role="status" data-notice>
+      <p>{{.Notice}}</p>
+    </div>
+    {{end}}
+    {{if .Confirm}}
+    <section class="mb-8 max-w-2xl rounded border border-rose-500 bg-slate-900 p-4" data-replace-confirm>
+      <h2 class="mb-3 text-lg font-semibold">Replace your library?</h2>
+      <p class="mb-3 text-sm text-slate-300">Your library is deleted and the backup takes its place.</p>
+      <h3 class="mb-1 text-sm font-medium">Replaced</h3>
+      <ul class="mb-3 list-disc space-y-1 pl-5 text-sm text-slate-300">
+        <li>every item with your list entries: runs, ratings, notes, own tags and the change history</li>
+        <li>series, custom lists, merged identities, dismissed duplicates, dismissed needs-attention problems and yearly goals</li>
+        <li>the time zone and the list paging, when the backup has them</li>
+      </ul>
+      <h3 class="mb-1 text-sm font-medium">Kept</h3>
+      <ul class="mb-3 list-disc space-y-1 pl-5 text-sm text-slate-300">
+        <li>source credentials (API keys) and plugin settings</li>
+        <li>the appearance settings and uploaded fonts</li>
+        <li>the automatic backup settings and passwords</li>
+        <li>image files on disk</li>
+      </ul>
+      <p class="mb-4 text-sm text-slate-300">Before anything changes, a safety backup of your library as it is now is written to the backup folder (allister-backup-YYYYMMDD-HHMMSS-before-replace.zip). It is not uploaded and not deleted automatically. If the backup cannot be read completely, nothing is changed.</p>
+      <form method="post" action="/settings/backup/restore/replace" class="flex flex-wrap items-center gap-3">
+        <input type="hidden" name="token" value="{{.Confirm}}">
+        <button type="submit" class="rounded border border-rose-500 px-4 py-2 font-medium text-red-300 hover:bg-slate-800">Replace my library</button>
+        <a href="/settings/backup" class="text-sm text-slate-400 hover:underline">Cancel</a>
+      </form>
+    </section>
+    {{end}}
     <div class="max-w-2xl space-y-3 text-sm text-slate-300">
       <p>The backup is one .zip file with every item of every plugin (also of disabled plugins): titles, fields, genres and tags, external ids, relations, credits, your list entries with ratings, comments, dates and progress, and the local cover images.</p>
       <p>Your appearance settings and uploaded fonts are included too. Other settings, plugin choices, background jobs and import history are not included. Person photos are not included either: they are downloaded again after a restore.</p>
     </div>
     <p class="mt-4"><a href="/settings/backup/download" class="inline-block rounded bg-indigo-600 px-4 py-2 font-medium hover:bg-indigo-500">Download backup</a></p>
 
+    <section id="automatic" class="mt-10 max-w-2xl">
+      <h2 class="mb-2 text-lg font-semibold">Automatic backups</h2>
+      {{with .Auto}}{{if .Available}}
+      <p class="mb-4 text-sm text-slate-300">Allister writes the same backup file to its backup folder (BACKUP_DIR) on a schedule and keeps the newest ones. It can also upload each one to a WebDAV folder or an S3 bucket, so a copy lives off this machine.</p>
+
+      <h3 class="mb-2 font-medium">Status</h3>
+      <dl class="mb-4 grid grid-cols-1 gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr]" data-backup-status>
+        {{if .Running}}<dt class="text-slate-400">Now</dt><dd class="text-slate-200">A backup is running now.</dd>{{end}}
+        <dt class="text-slate-400">Last run</dt><dd class="break-words text-slate-200">{{if .HasRun}}{{.LastRun}}{{else}}None yet{{end}}</dd>
+        {{if .LastFile}}
+        <dt class="text-slate-400">File</dt><dd class="break-words text-slate-200">{{.LastFile}} ({{.LastSize}})</dd>
+        {{end}}
+        {{if .HasRun}}<dt class="text-slate-400">Upload</dt><dd class="break-words text-slate-200">{{.Upload}}</dd>{{end}}
+        {{if .LastError}}<dt class="text-slate-400">Last error</dt><dd class="break-words text-amber-200">{{.LastError}}</dd>{{end}}
+        <dt class="text-slate-400">Next run</dt><dd class="break-words text-slate-200">{{if .NextRun}}{{.NextRun}}{{else}}Not scheduled{{end}}</dd>
+      </dl>
+      <form method="post" action="/settings/backup/now" class="mb-8">
+        <button type="submit" class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Back up now</button>
+      </form>
+
+      <h3 class="mb-2 font-medium">Schedule</h3>
+      <form method="post" action="/settings/backup/schedule" class="mb-8 flex flex-col gap-3 text-sm">
+        <label class="flex items-center gap-2"><input type="checkbox" name="enabled" value="1"{{if .Enabled}} checked{{end}} class="h-4 w-4 accent-indigo-500"> <span>Back up automatically</span></label>
+        <fieldset class="flex flex-wrap gap-4 text-slate-300">
+          <legend class="mb-1 font-medium">How often</legend>
+          <label class="flex items-center gap-2"><input type="radio" name="frequency" value="daily"{{if not .Weekly}} checked{{end}} class="h-4 w-4 accent-indigo-500"> <span>Daily</span></label>
+          <label class="flex items-center gap-2"><input type="radio" name="frequency" value="weekly"{{if .Weekly}} checked{{end}} class="h-4 w-4 accent-indigo-500"> <span>Weekly on</span></label>
+          <select name="weekday" aria-label="Weekday" class="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+            {{$day := .Weekday}}{{range .Weekdays}}<option value="{{.Value}}"{{if eq .Value $day}} selected{{end}}>{{.Name}}</option>{{end}}
+          </select>
+        </fieldset>
+        <div class="flex flex-wrap gap-4">
+          <label class="flex flex-col gap-1"><span class="font-medium text-slate-300">At (your time zone)</span><input type="time" name="time" value="{{.Time}}" required class="rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+          <label class="flex flex-col gap-1"><span class="font-medium text-slate-300">Keep the newest</span><input type="number" name="keep" value="{{.Keep}}" min="1" max="365" required class="w-28 rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+        </div>
+        <p class="text-slate-400">Retention applies to the backup folder and to the target separately, only after a new backup succeeded there, and only to files Allister named.</p>
+        <button type="submit" class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 self-start">Save schedule</button>
+      </form>
+
+      <h3 class="mb-2 font-medium">Upload target</h3>
+      <form id="backup-clear-webdav" method="post" action="/settings/backup/target"><input type="hidden" name="clear" value="webdav_password"></form>
+      <form id="backup-clear-s3" method="post" action="/settings/backup/target"><input type="hidden" name="clear" value="s3_secret_key"></form>
+      <form method="post" action="/settings/backup/target" class="mb-4 flex flex-col gap-3 text-sm" autocomplete="off">
+        <fieldset class="flex flex-wrap gap-4 text-slate-300">
+          <legend class="mb-1 font-medium">Upload to</legend>
+          <label class="flex items-center gap-2"><input type="radio" name="target" value="none"{{if eq .Target ""}} checked{{end}} class="h-4 w-4 accent-indigo-500"> <span>Nowhere (backup folder only)</span></label>
+          <label class="flex items-center gap-2"><input type="radio" name="target" value="webdav"{{if eq .Target "webdav"}} checked{{end}} class="h-4 w-4 accent-indigo-500"> <span>WebDAV</span></label>
+          <label class="flex items-center gap-2"><input type="radio" name="target" value="s3"{{if eq .Target "s3"}} checked{{end}} class="h-4 w-4 accent-indigo-500"> <span>S3-compatible</span></label>
+        </fieldset>
+        <fieldset class="flex flex-col gap-3 rounded border border-slate-800 p-3">
+          <legend class="px-1 font-medium text-slate-300">WebDAV (Nextcloud, ownCloud, Seafile, Synology, Storage Box)</legend>
+          <label class="flex flex-col gap-1"><span class="text-slate-300">Folder URL</span><input name="webdav_url" value="{{.WebDAVURL}}" placeholder="https://cloud.example.com/remote.php/dav/files/me/backups/" spellcheck="false" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+          <label class="flex flex-col gap-1"><span class="text-slate-300">User name</span><input name="webdav_user" value="{{.WebDAVUser}}" spellcheck="false" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+          <div class="flex flex-col gap-1">
+            <label for="webdav-password" class="text-slate-300">Password{{if .WebDAVPasswordSet}} <span class="text-emerald-400" data-secret-set="webdav_password">set</span>{{end}}</label>
+            <input id="webdav-password" type="password" name="webdav_password" autocomplete="new-password" {{if .WebDAVPasswordSet}}placeholder="Replace (leave empty to keep)" {{end}}class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+            {{if .WebDAVPasswordSet}}<button type="submit" form="backup-clear-webdav" class="rounded-md border border-slate-700 px-3 py-2 text-sm text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 self-start">Clear password</button>{{end}}
+          </div>
+        </fieldset>
+        <fieldset class="flex flex-col gap-3 rounded border border-slate-800 p-3">
+          <legend class="px-1 font-medium text-slate-300">S3-compatible (Backblaze B2, Wasabi, MinIO, AWS)</legend>
+          <label class="flex flex-col gap-1"><span class="text-slate-300">Endpoint</span><input name="s3_endpoint" value="{{.S3Endpoint}}" placeholder="https://s3.eu-central-1.example.com" spellcheck="false" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+          <label class="flex flex-col gap-1"><span class="text-slate-300">Region</span><input name="s3_region" value="{{.S3Region}}" placeholder="us-east-1" spellcheck="false" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+          <label class="flex flex-col gap-1"><span class="text-slate-300">Bucket</span><input name="s3_bucket" value="{{.S3Bucket}}" spellcheck="false" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+          <label class="flex flex-col gap-1"><span class="text-slate-300">Prefix (optional folder in the bucket)</span><input name="s3_prefix" value="{{.S3Prefix}}" spellcheck="false" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+          <label class="flex flex-col gap-1"><span class="text-slate-300">Access key ID</span><input name="s3_access_key" value="{{.S3AccessKey}}" spellcheck="false" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+          <div class="flex flex-col gap-1">
+            <label for="s3-secret-key" class="text-slate-300">Secret key{{if .S3SecretSet}} <span class="text-emerald-400" data-secret-set="s3_secret_key">set</span>{{end}}</label>
+            <input id="s3-secret-key" type="password" name="s3_secret_key" autocomplete="new-password" {{if .S3SecretSet}}placeholder="Replace (leave empty to keep)" {{end}}class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+            {{if .S3SecretSet}}<button type="submit" form="backup-clear-s3" class="rounded-md border border-slate-700 px-3 py-2 text-sm text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 self-start">Clear secret key</button>{{end}}
+          </div>
+          <label class="flex items-center gap-2 text-slate-300"><input type="checkbox" name="s3_path_style" value="1"{{if .S3PathStyle}} checked{{end}} class="h-4 w-4 accent-indigo-500"> <span>Path-style addresses (MinIO and most self-hosted servers)</span></label>
+        </fieldset>
+        <label class="flex items-start gap-2 text-slate-300"><input type="checkbox" name="allow_http" value="1"{{if .AllowHTTP}} checked{{end}} class="mt-1 h-4 w-4 accent-indigo-500"> <span>Allow plain http on my network (only for an http:// address on your own network, such as a NAS; everything else must be https)</span></label>
+        <button type="submit" class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 self-start">Save target</button>
+      </form>
+      {{if .CanTest}}
+      <form method="post" action="/settings/backup/test" class="mb-8">
+        <button type="submit" class="rounded-md border border-slate-700 px-3 py-2 text-sm text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Test the saved target</button>
+        <span class="ml-2 text-sm text-slate-400">Writes a small file there, lists the folder and deletes the file again.</span>
+      </form>
+      {{else}}<div class="mb-8"></div>{{end}}
+
+      <h3 class="mb-2 font-medium">Encryption of uploaded copies</h3>
+      <p class="mb-3 text-sm text-slate-300">With a backup password, uploaded copies are encrypted (.zip.enc); the copies in the backup folder stay plain .zip files. Without the password an encrypted backup cannot be restored, so keep it somewhere safe.</p>
+      {{if .PasswordSet}}
+      <p class="mb-3 text-sm text-slate-300">Backup password: <span class="text-emerald-400" data-secret-set="password">set</span></p>
+      {{end}}
+      <form method="post" action="/settings/backup/password" class="flex flex-col gap-3 text-sm" autocomplete="off">
+        <label class="flex flex-col gap-1"><span class="text-slate-300">{{if .PasswordSet}}Replace the backup password{{else}}Backup password{{end}}</span><input type="password" name="password" autocomplete="new-password" required class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+        <label class="flex flex-col gap-1"><span class="text-slate-300">Repeat it</span><input type="password" name="password_confirm" autocomplete="new-password" required class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+        <button type="submit" class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 self-start">Save password</button>
+      </form>
+      {{if .PasswordSet}}
+      <form method="post" action="/settings/backup/password" class="mt-3">
+        <input type="hidden" name="action" value="clear">
+        <button type="submit" class="rounded-md border border-slate-700 px-3 py-2 text-sm text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Remove the password (upload plain copies)</button>
+      </form>
+      {{end}}
+      {{else}}
+      <p class="text-sm text-slate-300" data-auto-unavailable>Automatic backups are not available: Allister has no backup folder (set BACKUP_DIR and mount a volume there).</p>
+      {{end}}{{end}}
+    </section>
+
+    {{with .Cleanup}}{{if .Available}}
+    <section id="cleanup" class="mt-10 max-w-2xl">
+      <h2 class="mb-2 text-lg font-semibold">Unused images</h2>
+      <p class="mb-4 text-sm text-slate-300">Covers, banners and photos that no item, series or person uses any more (after a removed entry, a new match or a restore) are deleted once a day. Files younger than 24 hours are always kept. A cleanup also waits while a restore runs.</p>
+      <p class="mb-4 text-sm text-slate-300" data-cleanup-status>Last cleanup: {{if .HasRun}}{{.LastRun}}. {{.Last}}{{if .LastError}} <span class="text-amber-200">It stopped on an error: {{.LastError}}</span>{{end}}{{else}}none yet.{{end}}</p>
+      <form method="post" action="/settings/backup/cleanup">
+        <button type="submit" class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Clean up unused images</button>
+      </form>
+    </section>
+    {{end}}{{end}}
+
     {{if .CanRestore}}
     <h2 class="mb-2 mt-10 text-lg font-semibold">Restore</h2>
-    <p class="mb-3 max-w-2xl text-sm text-slate-300">Restoring adds the items of a backup that are not in your library yet. Items you already have are skipped and never overwritten, and nothing is deleted. Restored items are synced again in the background. Uploaded fonts are added; the appearance settings are restored only when this installation has none of its own.</p>
+    <p class="mb-3 max-w-2xl text-sm text-slate-300">By default, restoring adds the items of a backup that are not in your library yet. Items you already have are skipped and never overwritten, and nothing is deleted. Restored items are synced again in the background. Uploaded fonts are added; the appearance settings are restored only when this installation has none of its own.</p>
     <form method="post" action="/settings/backup/restore" enctype="multipart/form-data" class="flex max-w-md flex-col gap-3">
-      <label for="backup-file" class="text-sm font-medium text-slate-300">Backup file (.zip)</label>
-      <input id="backup-file" type="file" name="file" accept=".zip,application/zip" required class="text-sm">
+      <label for="backup-file" class="text-sm font-medium text-slate-300">Backup file (.zip, or .zip.enc when encrypted)</label>
+      <input id="backup-file" type="file" name="file" accept=".zip,.enc,application/zip,application/octet-stream" required class="text-sm">
+      <label for="backup-password" class="text-sm font-medium text-slate-300">Backup password (only for an encrypted backup)</label>
+      <input id="backup-password" type="password" name="password" autocomplete="off" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+      {{if .CanReplace}}
+      <fieldset class="flex flex-col gap-2 text-sm text-slate-300">
+        <legend class="mb-1 font-medium">How to restore</legend>
+        <label class="flex items-start gap-2"><input type="radio" name="mode" value="merge" checked class="mt-1"><span>Add to my library (default)</span></label>
+        <label class="flex items-start gap-2"><input type="radio" name="mode" value="replace" class="mt-1"><span>Replace my library with this backup: everything in your library is deleted first (you confirm on the next page, and a safety backup is written before anything changes)</span></label>
+      </fieldset>
+      {{end}}
       <button type="submit" class="self-start rounded bg-indigo-600 px-4 py-2 font-medium hover:bg-indigo-500">Restore backup</button>
     </form>
     {{end}}
@@ -55,6 +209,8 @@
       {{if or .SeriesCreated .SeriesSkipped}}<p class="mt-2 text-sm text-slate-400" data-series>Series: <span data-count="series-created">{{.SeriesCreated}}</span> created, <span data-count="series-skipped">{{.SeriesSkipped}}</span> skipped (already present, or none of the parts could be restored).</p>{{end}}
       {{if .Lists}}<p class="mt-2 text-sm text-slate-400" data-lists>Lists: <span data-count="lists">{{.Lists}}</span> restored (new, or merged into the list of the same name), <span data-count="list-items-added">{{.ListItemsAdded}}</span> entries added, <span data-count="list-items-left-out">{{.ListItemsLeftOut}}</span> left out (not in the library).</p>{{end}}
       {{if or .Aliases .AliasesSkipped .AliasesLeftOut .Dismissed .DismissedSkipped .DismissedLeftOut}}<p class="mt-2 text-sm text-slate-400" data-merges>Merged identities: <span data-count="aliases">{{.Aliases}}</span> added, <span data-count="aliases-skipped">{{.AliasesSkipped}}</span> already present, <span data-count="aliases-left-out">{{.AliasesLeftOut}}</span> left out. Dismissed duplicates: <span data-count="dismissed">{{.Dismissed}}</span> added, <span data-count="dismissed-skipped">{{.DismissedSkipped}}</span> already present, <span data-count="dismissed-left-out">{{.DismissedLeftOut}}</span> left out (not in the library).</p>{{end}}
+      {{if or .DismissedAttention .DismissedAttentionSkipped .DismissedAttentionLeftOut}}<p class="mt-2 text-sm text-slate-400" data-dismissed-attention>Dismissed needs-attention problems: <span data-count="dismissed-attention">{{.DismissedAttention}}</span> added, <span data-count="dismissed-attention-skipped">{{.DismissedAttentionSkipped}}</span> already present, <span data-count="dismissed-attention-left-out">{{.DismissedAttentionLeftOut}}</span> left out (not in the library).</p>{{end}}
+      {{if or .Goals .GoalsSkipped}}<p class="mt-2 text-sm text-slate-400" data-goals>Yearly goals: <span data-count="goals">{{.Goals}}</span> added, <span data-count="goals-skipped">{{.GoalsSkipped}}</span> already present.</p>{{end}}
       {{if .Ignored}}<p class="mt-2 text-sm text-slate-400" data-ignored>{{.Ignored}} archive entries were ignored (only backup.json, covers/ and fonts/ files are read).</p>{{end}}
       {{with .Appearance}}
       <section class="mt-6">

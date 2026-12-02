@@ -2,13 +2,18 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -16,11 +21,15 @@ import (
 	_ "time/tzdata" // the distroless image has no zone database
 
 	"github.com/allister/allister/internal/appearance"
+	"github.com/allister/allister/internal/auth"
+	"github.com/allister/allister/internal/autobackup"
+	"github.com/allister/allister/internal/backup"
 	"github.com/allister/allister/internal/config"
 	"github.com/allister/allister/internal/db"
 	"github.com/allister/allister/internal/importer"
 	"github.com/allister/allister/internal/jobs"
 	"github.com/allister/allister/internal/library"
+	"github.com/allister/allister/internal/notify"
 	"github.com/allister/allister/internal/plugin"
 	"github.com/allister/allister/internal/plugins/anime"
 	"github.com/allister/allister/internal/plugins/book"
@@ -59,6 +68,17 @@ func run() error {
 	defer stopWorker()
 
 	settingsStore := settings.New(database)
+	// The optional password lock: TRUSTED_PROXIES must parse, and
+	// ALLISTER_RESET_ACCESS reopens a locked instance on every start while set.
+	trusted, err := trustedProxies(cfg.TrustedProxies)
+	if err != nil {
+		return err
+	}
+	access := auth.NewStore(database, settingsStore, time.Now)
+	accessReset, err := applyAccessReset(sigCtx, cfg.ResetAccess, access, log.Printf)
+	if err != nil {
+		return err
+	}
 	// The stored value of a named credential field wins; when none is saved
 	// the environment still supplies one. Resolved per request, so a key saved
 	// in the settings takes effect without a restart. A lookup failure is
@@ -100,6 +120,14 @@ func run() error {
 		log.Printf("startup: %v", err)
 	}
 
+	// Notifications are delivered in their own goroutine from a small queue,
+	// so a slow target never holds up imports, jobs or backups; the target
+	// and the switches are read from the settings at each delivery.
+	notifier := notify.New(notify.FromSettings(settingsStore, nil), log.Printf, time.Now)
+	notifyAs := func(typ string) func(title, message string) {
+		return func(title, message string) { notifier.Notify(notify.Event{Type: typ, Title: title, Message: message}) }
+	}
+
 	// One worker, at least 2s between jobs to respect the sources' rate limits.
 	// Jobs of a disabled plugin stay pending until it is enabled again.
 	queue := jobs.NewQueue(database, jobs.WithMinInterval(2*time.Second),
@@ -126,15 +154,37 @@ func run() error {
 		kind, payload := jobs.CoverJobFor(pluginID)(itemID)
 		return queue.Enqueue(ctx, kind, payload)
 	}))
+	// the weekly sequel check asks each chain end once and only fills relations
+	queue.Register(jobs.KindSequelCheck, jobs.SequelCheck(syncDeps))
 	queue.Register(jobs.KindSchedule, jobs.Schedule(jobs.ScheduleDeps{Library: lib, Registry: registry}))
 	syncJobsByPlugin := syncJobs(registry)
 	imports := importer.New(importer.Deps{
 		DB: database, Library: lib, Registry: registry, Queue: queue, SyncJobs: syncJobsByPlugin, Settings: settingsStore,
+		Notify: notifyAs(notify.Import),
 	})
 	queue.Register(importer.KindRun, imports.Handler())
 	queue.Register(jobs.KindScheduledImport, jobs.ScheduledImport(jobs.ScheduledImportDeps{
 		Imports: imports, Settings: settingsStore, Queue: queue,
+		// a round that could not start notifies (not one with nothing to import)
+		Failed: imports.SubmitFailed,
 	}))
+	// Syncs that gave up after their retries are collected for an hour and
+	// sent as one digest; an import whose job failed for good (given up or
+	// permanent) is failed, and notified, at once.
+	syncDigest := notify.NewSyncDigest(notify.SyncDigestDeps{
+		Titles: notify.LibraryTitles{Library: lib, Settings: settingsStore, Plugins: registry},
+		Out:    notifier,
+	})
+	queue.OnFailed(func(kind string, payload json.RawMessage, retried bool) {
+		if id, ok := jobs.SyncGiveUpItem(kind, payload); ok && retried {
+			syncDigest.Failed(id)
+		}
+		if kind == importer.KindRun {
+			if err := imports.Reconcile(workerCtx); err != nil {
+				log.Printf("import: %v", err)
+			}
+		}
+	})
 	// Reset crashed jobs first, then re-queue items whose sync never finished
 	// (jobs that gave up, or were lost) so the "partially synced" state heals.
 	if err := queue.Recover(workerCtx); err != nil {
@@ -144,17 +194,84 @@ func run() error {
 	} else if n > 0 {
 		log.Printf("startup: queued %d unfinished item syncs", n)
 	}
+	// uploaded fonts live in DATA_DIR/fonts next to the covers
+	appearanceService := appearance.NewService(settingsStore, appearance.NewFontStore(database, filepath.Join(cfg.DataDir, "fonts")))
+	// Automatic backups run beside the job queue (an upload must not hold up
+	// syncs) and stop with it, after the HTTP drain.
+	uploader := autobackup.NewUploader(settingsStore, cfg.BackupDir, nil)
+	backups := autobackup.New(autobackup.Deps{
+		Dir:      cfg.BackupDir,
+		Settings: settingsStore,
+		Write:    backupWriter(registry, lib, settingsStore, coversDir, appearanceService),
+		// each new backup goes to the target in the settings at upload time
+		Upload: uploader,
+		// every failed run or upload notifies
+		Notify: notifyAs(notify.Backup),
+	})
+	// a replace restore writes this safety backup before it changes anything
+	var safetyBackup func(context.Context) (string, error)
+	// Settings > Backup: schedule, "Back up now" and the target test
+	var backupRunner web.BackupRunner
+	var backupTarget func(context.Context) (autobackup.Target, error)
+	if cfg.BackupDir != "" {
+		backupRunner, backupTarget = backups, uploader.ConfiguredTarget
+		safetyBackup = func(ctx context.Context) (string, error) {
+			name, _, err := backups.WriteLocal(ctx, "-before-replace")
+			return name, err
+		}
+	}
+	// Releases of active entries are checked every 15 minutes (the first a
+	// minute after start) and handed to the notifier.
+	releases := notify.NewReleaseChecker(notify.ReleaseDeps{
+		Library: lib, Settings: settingsStore, Plugins: registry, Out: notifier, Logf: log.Printf,
+	})
+	// Finished entries' sequels are checked every 7 days (the first run ten
+	// minutes after start) through the job queue's pace.
+	sequels := notify.NewSequelChecker(notify.SequelDeps{
+		Library: lib, Settings: settingsStore, Plugins: registry, Out: notifier, Logf: log.Printf,
+		EnqueueAt: queue.EnqueueAt,
+		Queued: func(ctx context.Context) ([]jobs.SequelCheckPayload, error) {
+			return jobs.QueuedSequelChecks(ctx, queue)
+		},
+	})
 	var wg sync.WaitGroup
-	wg.Add(1)
+	wg.Add(7)
+	go func() {
+		defer wg.Done()
+		pruneSessionsLoop(workerCtx, access)
+	}()
+	go func() {
+		defer wg.Done()
+		sequels.Run(workerCtx)
+	}()
+	go func() {
+		defer wg.Done()
+		notifier.Run(workerCtx)
+	}()
+	go func() {
+		defer wg.Done()
+		releases.Run(workerCtx)
+	}()
 	go func() {
 		defer wg.Done()
 		queue.Run(workerCtx)
+	}()
+	go func() {
+		defer wg.Done()
+		backups.Run(workerCtx)
+	}()
+	// Unused images are swept daily; a restore holds the same lock, so the two
+	// never overlap.
+	restoreLock := new(sync.Mutex)
+	go func() {
+		defer wg.Done()
+		sweepLoop(workerCtx, restoreLock, lib, settingsStore, coversDir)
 	}()
 
 	// No Read/WriteTimeout: uploads and slow responses must not be cut off.
 	srv := &http.Server{
 		Addr: ":" + cfg.Port,
-		Handler: web.NewServer(web.Deps{
+		Handler: web.NewServer(accessDeps(web.Deps{
 			Settings: settingsStore,
 			Registry: registry,
 			Jobs:     queue,
@@ -169,26 +286,147 @@ func run() error {
 			ScheduleImport: func(pluginID, importerID string) (string, any) {
 				return jobs.KindScheduledImport, jobs.ScheduledImportPayload{PluginID: pluginID, ImporterID: importerID}
 			},
-			CoversDir: coversDir,
-			DataDir:   cfg.DataDir,
-			Imports:   imports,
-			Library:   lib,
+			CoversDir:    coversDir,
+			DataDir:      cfg.DataDir,
+			SafetyBackup: safetyBackup,
+			RestoreLock:  restoreLock,
+			Backups:      backupRunner,
+			BackupTarget: backupTarget,
+			Imports:      imports,
+			Library:      lib,
 			// the same resolver the plugins use: stored key, else the environment
 			SourceKey: sourceKey,
 			// named credential fields (IGDB's Client ID/Secret) resolve the same way
 			SourceKeyField: credential,
-			// uploaded fonts live in DATA_DIR/fonts next to the covers
-			Appearance: appearance.NewService(settingsStore, appearance.NewFontStore(database, filepath.Join(cfg.DataDir, "fonts"))),
-		}),
+			Appearance:     appearanceService,
+			// Settings > Notifications: the test button and the last delivery
+			Notifier:     notifier,
+			SequelChecks: sequels,
+		}, access, trusted, accessReset)),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
-	log.Printf("listening on %s (data dir %s)", srv.Addr, cfg.DataDir)
+	log.Printf("listening on %s (data dir %s, backup dir %s)", srv.Addr, cfg.DataDir, cfg.BackupDir)
 	err = serve(sigCtx, srv, 10*time.Second)
 	// HTTP is drained (or failed to start): now stop the worker, then the DB closes.
 	stopWorker()
 	wg.Wait()
+	// a pending sync digest is dropped (the jobs page shows the failures)
+	syncDigest.Stop()
 	return err
+}
+
+// accessDeps sets the password lock's fields of d: the store (off by
+// default), the trusted proxies and whether ALLISTER_RESET_ACCESS is active.
+// The login throttle is the web layer's default (5 failures per address per
+// 15 minutes).
+func accessDeps(d web.Deps, st *auth.Store, trusted []netip.Prefix, reset bool) web.Deps {
+	d.Access, d.TrustedProxies, d.AccessReset = st, trusted, reset
+	return d
+}
+
+// trustedProxies parses TRUSTED_PROXIES; a bad value stops the start.
+func trustedProxies(v string) ([]netip.Prefix, error) {
+	p, err := auth.ParseTrustedProxies(v)
+	if err != nil {
+		return nil, fmt.Errorf("TRUSTED_PROXIES: %w", err)
+	}
+	return p, nil
+}
+
+// applyAccessReset applies ALLISTER_RESET_ACCESS (value v): when set to a
+// true value, the password lock is switched off (open mode, no password, no
+// sessions, no calendar token) and a warning is logged, on every start while
+// it is set. It reports whether the reset is active; Settings > Security then
+// refuses to lock again. A value that is not a boolean stops the start.
+func applyAccessReset(ctx context.Context, v string, st *auth.Store, logf func(string, ...any)) (bool, error) {
+	if v == "" {
+		return false, nil
+	}
+	on, err := strconv.ParseBool(v)
+	if err != nil {
+		return false, fmt.Errorf("ALLISTER_RESET_ACCESS: %q is not 1 or 0", v)
+	}
+	if !on {
+		return false, nil
+	}
+	if err := st.Reset(ctx); err != nil {
+		return false, fmt.Errorf("ALLISTER_RESET_ACCESS: %w", err)
+	}
+	logf("WARNING: ALLISTER_RESET_ACCESS is set: the password lock is off and every session has ended. Remove the variable and restart to be able to lock Allister again.")
+	return true, nil
+}
+
+// sessionPruneEvery is how often expired sessions are deleted.
+const sessionPruneEvery = time.Hour
+
+// pruneSessionsLoop deletes expired sessions hourly until ctx ends (a lookup
+// refuses them anyway; this only keeps the table small).
+func pruneSessionsLoop(ctx context.Context, st *auth.Store) {
+	t := time.NewTicker(sessionPruneEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		if err := st.PruneExpired(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("sessions: prune: %v", err)
+		}
+	}
+}
+
+// Image sweep schedule: the first sweep shortly after start, then daily.
+const (
+	sweepFirst = 10 * time.Minute
+	sweepEvery = 24 * time.Hour
+)
+
+// sweepLoop removes the unused images of coversDir until ctx ends. A round
+// that finds a restore running is skipped.
+func sweepLoop(ctx context.Context, lock *sync.Mutex, lib *library.Library, st *settings.Store, coversDir string) {
+	wait := sweepFirst
+	for {
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+		wait = sweepEvery
+		res, err := web.SweepImages(ctx, lock, lib, st, coversDir, time.Now())
+		switch {
+		case errors.Is(err, web.ErrSweepBusy):
+			log.Printf("image sweep: skipped, a restore is running")
+		case err != nil:
+			log.Printf("image sweep: %v", err)
+		case res.Removed > 0:
+			log.Printf("image sweep: removed %d files (%d bytes)", res.Removed, res.Bytes)
+		}
+	}
+}
+
+// backupWriter adapts backup.Write for the automatic backups: the same file as
+// the download in Settings > Backup (installed plugins and the stored General
+// settings, read at each run).
+func backupWriter(reg *plugin.Registry, lib *library.Library, st *settings.Store, coversDir string, app *appearance.Service) func(context.Context, io.Writer, time.Time) error {
+	return func(ctx context.Context, w io.Writer, now time.Time) error {
+		var plugins []backup.PluginVersion
+		for _, m := range reg.Manifests() {
+			plugins = append(plugins, backup.PluginVersion{ID: m.ID, Version: m.Version})
+		}
+		var general backup.Settings
+		var err error
+		if general.TimeZone, err = st.StoredTimeZone(ctx); err != nil {
+			return err
+		}
+		if general.ListPaging, err = st.StoredListPaging(ctx); err != nil {
+			return err
+		}
+		return backup.Write(ctx, w, lib, plugins, coversDir, app, general, now)
+	}
 }
 
 // sourceKeyFallback maps source id and credential field to the environment

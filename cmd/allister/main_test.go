@@ -1,18 +1,28 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/allister/allister/internal/appearance"
+	"github.com/allister/allister/internal/auth"
+	"github.com/allister/allister/internal/backup"
 	"github.com/allister/allister/internal/config"
+	"github.com/allister/allister/internal/db"
 	"github.com/allister/allister/internal/jobs"
+	"github.com/allister/allister/internal/library"
 	"github.com/allister/allister/internal/plugin"
 	"github.com/allister/allister/internal/plugin/plugintest"
 	"github.com/allister/allister/internal/plugins/anime"
@@ -21,6 +31,8 @@ import (
 	"github.com/allister/allister/internal/plugins/manga"
 	"github.com/allister/allister/internal/plugins/movie"
 	"github.com/allister/allister/internal/plugins/tv"
+	"github.com/allister/allister/internal/settings"
+	"github.com/allister/allister/internal/web"
 )
 
 func TestServeDrainsInFlightRequestsOnShutdown(t *testing.T) {
@@ -265,5 +277,136 @@ func TestShippedKindsDeclareRepeat(t *testing.T) {
 				t.Errorf("%s/%s: no repeat labels", m.ID, k.Key)
 			}
 		}
+	}
+}
+
+func TestBackupWriterWritesTheUniversalBackup(t *testing.T) {
+	ctx := context.Background()
+	database, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	st := settings.New(database)
+	if err := st.SetTimeZone(ctx, "Europe/Berlin"); err != nil {
+		t.Fatal(err)
+	}
+	reg := plugin.NewRegistry(st)
+	if err := reg.Register(anime.New(anime.Options{})); err != nil {
+		t.Fatal(err)
+	}
+	lib := library.New(database, reg)
+	app := appearance.NewService(st, appearance.NewFontStore(database, t.TempDir()))
+	var buf bytes.Buffer
+	now := time.Date(2026, 11, 30, 3, 30, 0, 0, time.UTC)
+	if err := backupWriter(reg, lib, st, t.TempDir(), app)(ctx, &buf, now); err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := zr.Open("backup.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var head struct {
+		Plugins  []backup.PluginVersion `json:"plugins"`
+		TimeZone string                 `json:"time_zone"`
+	}
+	if err := json.NewDecoder(f).Decode(&head); err != nil {
+		t.Fatal(err)
+	}
+	if len(head.Plugins) != 1 || head.Plugins[0].ID != "anime" || head.TimeZone != "Europe/Berlin" {
+		t.Fatalf("backup head = %+v", head)
+	}
+}
+
+// TestResetAccessOnStart: ALLISTER_RESET_ACCESS reopens a locked instance on
+// every start while it is set, logs it loudly, and reports itself as active.
+func TestResetAccessOnStart(t *testing.T) {
+	ctx := context.Background()
+	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	st := auth.NewStore(d, settings.New(d), time.Now)
+	if err := st.EnablePassword(ctx, "a long password"); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := st.CreateSession(ctx, auth.OwnerID, "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logged []string
+	logf := func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
+	// unset: nothing changes
+	active, err := applyAccessReset(ctx, "", st, logf)
+	if err != nil || active {
+		t.Fatalf("unset: %v %v", active, err)
+	}
+	if m, _ := st.Mode(ctx); m != auth.ModePassword || len(logged) != 0 {
+		t.Fatalf("unset changed the mode %q or logged %v", m, logged)
+	}
+	if _, err := applyAccessReset(ctx, "maybe", st, logf); err == nil {
+		t.Error("a bad value was accepted")
+	}
+	for _, v := range []string{"1", "true"} {
+		logged = nil
+		active, err = applyAccessReset(ctx, v, st, logf)
+		if err != nil || !active {
+			t.Fatalf("%s: %v %v", v, active, err)
+		}
+		if m, _ := st.Mode(ctx); m != auth.ModeOpen {
+			t.Errorf("%s: mode %q", v, m)
+		}
+		if _, ok, _ := st.Session(ctx, tok); ok {
+			t.Errorf("%s: session survived", v)
+		}
+		if st.Check(ctx, "a long password") {
+			t.Errorf("%s: password survived", v)
+		}
+		if cal, err := st.CalendarToken(ctx); err != nil || cal != "" {
+			t.Errorf("%s: calendar token %q %v", v, cal, err)
+		}
+		if len(logged) == 0 || !strings.Contains(strings.Join(logged, "\n"), "ALLISTER_RESET_ACCESS") {
+			t.Errorf("%s: not logged: %v", v, logged)
+		}
+	}
+	if active, err := applyAccessReset(ctx, "0", st, logf); err != nil || active {
+		t.Errorf("0: %v %v", active, err)
+	}
+}
+
+// TestAccessDeps: the web layer gets the access store, the trusted proxies
+// and whether the reset variable is active, so Settings > Security refuses to
+// lock again while it is set.
+func TestAccessDeps(t *testing.T) {
+	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	st := auth.NewStore(d, settings.New(d), time.Now)
+	trusted, err := trustedProxies("10.0.0.0/8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, reset := range []bool{true, false} {
+		got := accessDeps(web.Deps{DataDir: "kept"}, st, trusted, reset)
+		if got.Access != st || len(got.TrustedProxies) != 1 || got.AccessReset != reset || got.DataDir != "kept" {
+			t.Errorf("reset %v: %+v", reset, got)
+		}
+	}
+}
+
+func TestTrustedProxiesConfig(t *testing.T) {
+	if _, err := trustedProxies("10.0.0.0/8, 192.168.1.1"); err != nil {
+		t.Error(err)
+	}
+	if _, err := trustedProxies("not-an-ip"); err == nil || !strings.Contains(err.Error(), "TRUSTED_PROXIES") {
+		t.Errorf("bad value: %v", err)
 	}
 }

@@ -163,3 +163,13 @@ func columnSort(k plugin.KindDef, c listColumn) string {
 type rowCell struct {
 	Core, Text, Hide string
 }
+
+// phoneHide is the screen width a column shows from: below sm only the
+// progress and status columns stay (next to the cover and title), every
+// other column shows from sm up unless it already waits for a wider screen.
+func phoneHide(c listColumn) string {
+	if c.Hide == "" && c.Core != plugin.ColumnProgress && c.Core != plugin.ColumnStatus {
+		return "sm"
+	}
+	return c.Hide
+}

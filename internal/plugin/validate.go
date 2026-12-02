@@ -36,16 +36,19 @@ var (
 	iconRe = regexp.MustCompile(`^[a-z0-9_]{1,40}$`)
 )
 
-// reservedIDs are first URL segments owned by the core.
+// reservedIDs are first URL segments owned by the core (a web test checks
+// that every core route's first segment is here).
 var reservedIDs = map[string]bool{
 	"list": true, "people": true, "settings": true, "covers": true,
 	"static": true, "healthz": true, "api": true, "version": true, "lists": true,
+	"goals": true, "review": true, "stats": true, "calendar": true, "fonts": true,
+	"login": true, "logout": true,
 }
 
 // reservedSourceIDs are the core's segments right after a plugin's prefix
 // (/{plugin}/manual/..., /{plugin}/export/..., /{plugin}/search): a source
 // with such an id would be shadowed by them under /{plugin}/{source}/{id}.
-var reservedSourceIDs = map[string]bool{"manual": true, "export": true, "search": true, "series": true}
+var reservedSourceIDs = map[string]bool{"manual": true, "export": true, "search": true, "series": true, "attention": true}
 
 type problems struct{ list []error }
 

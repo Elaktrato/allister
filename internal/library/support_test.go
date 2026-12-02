@@ -295,3 +295,23 @@ func TestSetBannerPathAndTrailerThumbCompareAndSet(t *testing.T) {
 		}
 	}
 }
+
+func TestRemoveEntryClearsDismissedAttention(t *testing.T) {
+	e := newEnv(t)
+	id := addBook(t, e.lib, "1", fp(300), Entry{Status: Active, Progress: map[string]float64{"pages": 12}})
+	other := addBook(t, e.lib, "2", fp(300), Entry{Status: Active})
+	for _, i := range []int64{id, other} {
+		if err := e.lib.DismissAttention(bg, i, "rating"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.lib.RemoveEntry(bg, id); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, e.db, `SELECT count(*) FROM dismissed_attention WHERE item_id = `+fmt.Sprint(id)); n != 0 {
+		t.Fatalf("dismissals of the removed entry = %d, want 0", n)
+	}
+	if n := count(t, e.db, `SELECT count(*) FROM dismissed_attention WHERE item_id = `+fmt.Sprint(other)); n != 1 {
+		t.Fatalf("other item's dismissals = %d, want 1", n)
+	}
+}

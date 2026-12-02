@@ -2,7 +2,8 @@
 {{define "content"}}
 <div class="mb-5">
   <h1 class="text-3xl font-semibold">Statistics</h1>
-  <p class="mt-1 max-w-3xl text-sm text-slate-400">A period selects entries by their finished date; totals use the values stored on those entries today. Entries without a finished date appear only under All time.</p>
+  <p class="mt-1 max-w-3xl text-sm text-slate-400">A period selects entries by their finished date; totals use the values stored on those entries today. Entries without a finished date appear only under All time. <a class="text-indigo-300 underline" href="/goals">Goals</a></p>
+  {{with .ReviewYears}}<p data-review-years class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"><span class="flex items-center gap-1 text-slate-400"><span class="icon text-[1rem] text-indigo-400" aria-hidden="true">auto_awesome</span>Year in review:</span>{{range .}}<a class="font-medium text-indigo-300 hover:underline" href="/review/{{.}}">{{.}}</a>{{end}}</p>{{end}}
 </div>
 
 {{if .NoKinds}}
@@ -17,8 +18,10 @@
   {{else}}
   <p class="rounded-lg border border-slate-800 bg-slate-900 p-4 text-slate-300"><strong class="font-medium text-slate-100">No entries in your list yet.</strong> <a class="text-indigo-300 underline" href="/">Open your list</a> to start tracking.</p>
   {{end}}
+{{with .Goals}}{{template "stats_goals" .}}{{end}}
 {{else}}
 {{template "stats_cards" .}}
+{{with .Goals}}{{template "stats_goals" .}}{{end}}
 {{if .AllMedia}}{{template "stats_compare" .}}{{end}}
 {{with .Chart}}{{template "stats_chart" .}}{{end}}
 {{template "stats_ratings" .}}
@@ -274,5 +277,16 @@
     <thead><tr><th scope="col">Day</th><th scope="col">Activity events</th></tr></thead>
     <tbody>{{range .Weeks}}{{range .}}{{if .Count}}<tr><th scope="row">{{.Date}}</th><td>{{.Count}}</td></tr>{{end}}{{end}}{{end}}</tbody>
   </table>
+</section>
+{{end}}
+
+{{/* the selected calendar year's goals (a goalList) */}}
+{{define "stats_goals"}}
+<section aria-labelledby="stats-goals" class="mb-6 mt-6">
+  <div class="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+    <h2 id="stats-goals" class="text-lg font-semibold">Goals {{.Year}}</h2>
+    <a href="{{.EditURL}}" class="ml-auto text-sm text-indigo-300 hover:underline">Edit goals</a>
+  </div>
+  {{template "goal_list" .}}
 </section>
 {{end}}

@@ -109,6 +109,39 @@
     }
   });
 
+  // A button marked data-copy="<input id>" copies that input's value
+  // (Settings > Security: the calendar link) and shows data-copied-label for
+  // a moment. Without the clipboard API the text is selected instead. The
+  // button's own label is read once into data-label, so a second click while
+  // "Copied" shows does not keep that as the label.
+  document.addEventListener("click", function (event) {
+    var btn = event.target.closest("[data-copy]");
+    if (!btn) {
+      return;
+    }
+    var field = document.getElementById(btn.getAttribute("data-copy"));
+    if (!field) {
+      return;
+    }
+    if (!btn.hasAttribute("data-label")) {
+      btn.setAttribute("data-label", btn.textContent);
+    }
+    var label = btn.getAttribute("data-label");
+    var done = function () {
+      btn.textContent = btn.getAttribute("data-copied-label") || label;
+      setTimeout(function () {
+        btn.textContent = label;
+      }, 1500);
+    };
+    field.focus();
+    field.select();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(field.value).then(done, function () {});
+    } else if (document.execCommand && document.execCommand("copy")) {
+      done();
+    }
+  });
+
   // Enter in a search marked data-search-only (the pickers inside the series
   // dialog) runs its htmx search instead of submitting the enclosing form.
   document.addEventListener("keydown", function (event) {
@@ -307,5 +340,74 @@
       event.preventDefault();
       spoiler.classList.toggle("revealed");
     }
+  });
+
+  // A share card's "Download as image" link (data-share-download) points
+  // at the card's self-contained SVG (fonts and covers embedded, same
+  // origin, so the canvas is not tainted): it is drawn into a 1080 by 1350
+  // canvas and saved as PNG under data-share-file. A browser that prefers
+  // a light scheme asks for the light card (?scheme=light; only the system
+  // preset has one, the server ignores it otherwise). Without a canvas, or
+  // when drawing fails, the link's own download (the SVG) happens instead.
+  var shareW = 1080;
+  var shareH = 1350;
+  function shareFallback(link) {
+    link.removeAttribute("aria-busy");
+    var a = document.createElement("a");
+    a.href = link.href;
+    a.download = link.getAttribute("download") || "";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+  document.addEventListener("click", function (event) {
+    var link = event.target.closest("[data-share-download]");
+    if (!link) {
+      return;
+    }
+    var canvas = document.createElement("canvas");
+    if (!canvas.getContext || !canvas.toBlob || !window.URL || !URL.createObjectURL) {
+      return;
+    }
+    event.preventDefault();
+    if (link.getAttribute("aria-busy") === "true") {
+      return;
+    }
+    link.setAttribute("aria-busy", "true");
+    var img = new Image();
+    img.onload = function () {
+      canvas.width = shareW;
+      canvas.height = shareH;
+      try {
+        canvas.getContext("2d").drawImage(img, 0, 0, shareW, shareH);
+        canvas.toBlob(function (blob) {
+          if (!blob) {
+            shareFallback(link);
+            return;
+          }
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement("a");
+          a.href = url;
+          a.download = link.getAttribute("data-share-file") || "allister.png";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          link.removeAttribute("aria-busy");
+          setTimeout(function () {
+            URL.revokeObjectURL(url);
+          }, 1000);
+        }, "image/png");
+      } catch (e) {
+        shareFallback(link);
+      }
+    };
+    img.onerror = function () {
+      shareFallback(link);
+    };
+    var src = link.href;
+    if (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) {
+      src += (src.indexOf("?") < 0 ? "?" : "&") + "scheme=light";
+    }
+    img.src = src;
   });
 })();

@@ -17,7 +17,7 @@ import (
 	"github.com/allister/allister/internal/plugin"
 )
 
-// Backup records (format_version 5 of the universal backup; BackupEntryV1 is
+// Backup records (format_version 7 of the universal backup; BackupEntryV1 is
 // the entry of format 1). The JSON names are part of the backup format:
 // change them only together with the format version. sync_state is
 // deliberately not stored: a restore decides it.
@@ -2282,6 +2282,85 @@ func (l *Library) RestoreDismissedPair(ctx context.Context, bp BackupDismissedPa
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("restore dismissed pair: %w", err)
+	}
+	return MergeAdded, nil
+}
+
+// BackupAttentionDismissal is a needs-attention problem the owner marked
+// "It's fine": the item by identity, the problem type and when.
+type BackupAttentionDismissal struct {
+	Item        BackupPartRef `json:"item"`
+	Problem     string        `json:"problem"`
+	DismissedAt string        `json:"dismissed_at"` // RFC 3339 UTC
+}
+
+// BackupAttentionDismissals calls fn for every dismissed problem (ordered by
+// item id and type) with the item's identity.
+func (l *Library) BackupAttentionDismissals(ctx context.Context, fn func(BackupAttentionDismissal) error) error {
+	rows, err := l.db.QueryContext(ctx, `SELECT i.plugin_id, i.kind, i.source, i.source_id, d.problem, d.dismissed_at
+		FROM dismissed_attention d JOIN items i ON i.id = d.item_id ORDER BY d.item_id, d.problem`)
+	if err != nil {
+		return fmt.Errorf("backup dismissed attention: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var bd BackupAttentionDismissal
+		if err := rows.Scan(&bd.Item.PluginID, &bd.Item.Kind, &bd.Item.Source, &bd.Item.SourceID, &bd.Problem, &bd.DismissedAt); err != nil {
+			return fmt.Errorf("backup dismissed attention: %w", err)
+		}
+		if err := fn(bd); err != nil {
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("backup dismissed attention: %w", err)
+	}
+	return nil
+}
+
+// RestoreAttentionDismissal merges one dismissed problem of a backup. The
+// item is resolved by identity (an item, or the item that identity is an
+// alias of); a missing item leaves the row out, a pair present already is
+// skipped (its stored stamp stays). An invalid identity, problem type or
+// stamp is ErrInvalid.
+func (l *Library) RestoreAttentionDismissal(ctx context.Context, bd BackupAttentionDismissal) (RestoreMerge, error) {
+	if err := checkRef("dismissed problem", bd.Item); err != nil {
+		return 0, err
+	}
+	if !validProblem(bd.Problem) {
+		return 0, invalid("dismissed problem has an unknown type %q", truncateRunes(bd.Problem, 40))
+	}
+	stamp, err := restoreStamp("dismissed_at", bd.DismissedAt)
+	if err != nil {
+		return 0, err
+	}
+	tx, err := l.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("restore dismissed problem: %w", err)
+	}
+	defer tx.Rollback()
+	r := bd.Item
+	id, err := identityOwner(ctx, tx, r.PluginID, r.Kind, r.Source, r.SourceID)
+	if err != nil {
+		return 0, fmt.Errorf("restore dismissed problem: %w", err)
+	}
+	if id == 0 {
+		return MergeLeftOut, nil
+	}
+	res, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO dismissed_attention(item_id, problem, dismissed_at)
+		VALUES (?1, ?2, COALESCE(?3, `+nowSQL+`))`, id, bd.Problem, orNow(stamp))
+	if err != nil {
+		return 0, fmt.Errorf("restore dismissed problem: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("restore dismissed problem: %w", err)
+	}
+	if n == 0 {
+		return MergeSkipped, nil
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("restore dismissed problem: %w", err)
 	}
 	return MergeAdded, nil
 }

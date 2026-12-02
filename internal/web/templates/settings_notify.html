@@ -1,0 +1,98 @@
+{{define "title"}}Notifications - Allister{{end}}
+{{define "secret_input"}}
+<div class="flex flex-col gap-1">
+  <label for="{{.ID}}" class="text-slate-300">{{.Label}}{{if .Set}} <span class="text-emerald-400" data-secret-set="{{.Field}}">set</span>{{end}}</label>
+  <input id="{{.ID}}" type="password" name="{{.Field}}" autocomplete="new-password" {{if .Set}}placeholder="Replace (leave empty to keep)" {{end}}class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+  {{if .Set}}<button type="submit" form="notify-clear-{{.Field}}" class="rounded-md border border-slate-700 px-3 py-2 text-sm text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 self-start">Clear {{.Noun}}</button>{{end}}
+</div>
+{{end}}
+{{define "content"}}
+<div class="md:flex md:items-start md:gap-8">
+  {{settingsTabsMarker}}
+  <div class="min-w-0 flex-1">
+    <h1 class="mb-2 text-2xl font-semibold">Notifications</h1>
+    <p class="mb-6 max-w-2xl text-sm text-slate-300">Allister can push a short message to your phone when something new is released for an entry you are following, an import ends, a background sync gives up or a backup fails. Messages go to one place: a Gotify server, an ntfy topic or a webhook.</p>
+    {{if .Error}}
+    <div class="mb-4 max-w-2xl rounded border border-amber-700 bg-amber-950 p-3 text-amber-200" role="alert">
+      <p class="break-words">{{.Error}}</p>
+    </div>
+    {{end}}
+    {{if .Notice}}
+    <div class="mb-4 max-w-2xl rounded border border-emerald-500 bg-slate-900 p-3 text-slate-200" role="status" data-notice>
+      <p>{{.Notice}}</p>
+    </div>
+    {{end}}
+
+    <section aria-labelledby="notify-status-heading" class="mb-8 max-w-2xl">
+      <h2 id="notify-status-heading" class="mb-2 text-lg font-semibold">Status</h2>
+      <dl class="mb-4 grid grid-cols-1 gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr]" data-notify-status>
+        <dt class="text-slate-400">Last delivery</dt>
+        <dd class="break-words text-slate-200">{{if .LastAt}}{{.LastAt}}: {{if .LastError}}<span class="text-amber-200">failed: {{.LastError}}</span>{{else}}Delivered{{end}}{{else}}None yet{{end}}</dd>
+      </dl>
+      {{if .CanTest}}
+      <form method="post" action="/settings/notify/test">
+        <button type="submit" class="rounded-md border border-slate-700 px-3 py-2 text-sm text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Send test notification</button>
+        <span class="ml-2 text-sm text-slate-400">Sends one message to the saved target now, whatever the switches below say.</span>
+      </form>
+      {{end}}
+    </section>
+
+    <section aria-labelledby="notify-target-heading" class="mb-8 max-w-2xl">
+      <h2 id="notify-target-heading" class="mb-2 text-lg font-semibold">Target</h2>
+      <form id="notify-clear-gotify_token" method="post" action="/settings/notify/clear"><input type="hidden" name="field" value="gotify_token"></form>
+      <form id="notify-clear-ntfy_token" method="post" action="/settings/notify/clear"><input type="hidden" name="field" value="ntfy_token"></form>
+      <form id="notify-clear-webhook_secret" method="post" action="/settings/notify/clear"><input type="hidden" name="field" value="webhook_secret"></form>
+      <form method="post" action="/settings/notify/target" class="flex flex-col gap-3 text-sm" autocomplete="off">
+        <fieldset class="flex flex-wrap gap-4 text-slate-300">
+          <legend class="mb-1 font-medium">Send to</legend>
+          <label class="flex items-center gap-2"><input type="radio" name="target" value="none"{{if eq .Target ""}} checked{{end}} class="h-4 w-4 accent-indigo-500"> <span>Nowhere (off)</span></label>
+          <label class="flex items-center gap-2"><input type="radio" name="target" value="gotify"{{if eq .Target "gotify"}} checked{{end}} class="h-4 w-4 accent-indigo-500"> <span>Gotify</span></label>
+          <label class="flex items-center gap-2"><input type="radio" name="target" value="ntfy"{{if eq .Target "ntfy"}} checked{{end}} class="h-4 w-4 accent-indigo-500"> <span>ntfy</span></label>
+          <label class="flex items-center gap-2"><input type="radio" name="target" value="webhook"{{if eq .Target "webhook"}} checked{{end}} class="h-4 w-4 accent-indigo-500"> <span>Webhook</span></label>
+        </fieldset>
+        <fieldset class="flex flex-col gap-3 rounded border border-slate-800 p-3">
+          <legend class="px-1 font-medium text-slate-300">Gotify</legend>
+          <label class="flex flex-col gap-1"><span class="text-slate-300">Server URL</span><input name="gotify_url" value="{{.GotifyURL}}" placeholder="https://gotify.example.com" spellcheck="false" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+          {{template "secret_input" .GotifyToken}}
+          <label class="flex flex-col gap-1"><span class="text-slate-300">Priority (0 to {{.MaxGotify}}, empty for the application's default)</span><input type="number" name="gotify_priority" value="{{.GotifyPriority}}" min="0" max="{{.MaxGotify}}" class="w-28 rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+        </fieldset>
+        <fieldset class="flex flex-col gap-3 rounded border border-slate-800 p-3">
+          <legend class="px-1 font-medium text-slate-300">ntfy</legend>
+          <label class="flex flex-col gap-1"><span class="text-slate-300">Server URL</span><input name="ntfy_url" value="{{.NtfyURL}}" placeholder="https://ntfy.sh" spellcheck="false" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+          <label class="flex flex-col gap-1"><span class="text-slate-300">Topic (letters, digits, - and _)</span><input name="ntfy_topic" value="{{.NtfyTopic}}" maxlength="64" spellcheck="false" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+          {{template "secret_input" .NtfyToken}}
+          <label class="flex flex-col gap-1"><span class="text-slate-300">Priority (1 to {{.MaxNtfy}}, empty for the server's default)</span><input type="number" name="ntfy_priority" value="{{.NtfyPriority}}" min="1" max="{{.MaxNtfy}}" class="w-28 rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+        </fieldset>
+        <fieldset class="flex flex-col gap-3 rounded border border-slate-800 p-3">
+          <legend class="px-1 font-medium text-slate-300">Webhook</legend>
+          <p class="text-slate-400">Allister sends a POST with JSON: event (release, import, sync, backup, sequel or test), title, message and time. A secret is sent in the X-Allister-Secret header.</p>
+          <label class="flex flex-col gap-1"><span class="text-slate-300">URL</span><input name="webhook_url" value="{{.WebhookURL}}" placeholder="https://hooks.example.com/allister" spellcheck="false" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+          {{template "secret_input" .HookSecret}}
+        </fieldset>
+        <label class="flex items-start gap-2 text-slate-300"><input type="checkbox" name="allow_http" value="1"{{if .AllowHTTP}} checked{{end}} class="mt-1 h-4 w-4 accent-indigo-500"> <span>Allow plain http on my network (only for an http:// address on your own network; everything else must be https)</span></label>
+        <p class="text-slate-400">Changing a server needs its token or secret again.</p>
+        <button type="submit" class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 self-start">Save target</button>
+      </form>
+    </section>
+
+    <section aria-labelledby="notify-types-heading" class="mb-8 max-w-2xl">
+      <h2 id="notify-types-heading" class="mb-2 text-lg font-semibold">What to send</h2>
+      <form method="post" action="/settings/notify/types" class="flex flex-col gap-3 text-sm">
+        <label class="flex items-start gap-2 text-slate-300"><input type="checkbox" name="release" value="1"{{if .Release}} checked{{end}} class="mt-1 h-4 w-4 accent-indigo-500"> <span>New releases of the entries you are following (only releases from the moment this is switched on)</span></label>
+        <label class="flex items-start gap-2 text-slate-300"><input type="checkbox" name="import" value="1"{{if .Import}} checked{{end}} class="mt-1 h-4 w-4 accent-indigo-500"> <span>An import finished or failed</span></label>
+        <label class="flex items-start gap-2 text-slate-300"><input type="checkbox" name="sync" value="1"{{if .Sync}} checked{{end}} class="mt-1 h-4 w-4 accent-indigo-500"> <span>A background sync gave up (at most one message an hour)</span></label>
+        <label class="flex items-start gap-2 text-slate-300"><input type="checkbox" name="backup" value="1"{{if .Backup}} checked{{end}} class="mt-1 h-4 w-4 accent-indigo-500"> <span>A backup or its upload failed</span></label>
+        <label class="flex items-start gap-2 text-slate-300"><input type="checkbox" name="sequel" value="1"{{if .Sequel}} checked{{end}} class="mt-1 h-4 w-4 accent-indigo-500"> <span>New sequel: a follow-up to something you finished is listed at the source and is not in your library (checked weekly)</span></label>
+        <button type="submit" class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 self-start">Save</button>
+      </form>
+      {{if .CanCheck}}
+      <form method="post" action="/settings/notify/sequels/check" class="mt-4 text-sm">
+        <p class="mb-2 text-slate-300" data-sequel-status>{{.SequelLine}}</p>
+        <button type="submit" class="rounded-md border border-slate-700 px-3 py-2 text-sm text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Check now</button>
+        <span class="ml-2 text-slate-400">Looks for sequels now instead of waiting for the weekly check.</span>
+      </form>
+      {{end}}
+    </section>
+  </div>
+</div>
+{{end}}

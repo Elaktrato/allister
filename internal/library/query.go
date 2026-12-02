@@ -168,6 +168,11 @@ type Row struct {
 	// PastRuns are the entry's runs other than the display run, newest
 	// first. Only StatsRows fills them; every other loader leaves it nil.
 	PastRuns []Run
+	// AddedAt is when the entry was added to the library (UTC): the earlier
+	// of the entry's added time and the item's creation, because entries
+	// older than the runs migration carry their last change as added time.
+	// Only StatsRows fills it; every other loader leaves it zero.
+	AddedAt time.Time
 }
 
 // Page is one page of rows. PageNo is the page actually returned (requests
@@ -864,7 +869,55 @@ func (l *Library) StatsRows(ctx context.Context, q Query, lang string) ([]Row, e
 	if err := l.loadPastRuns(ctx, rows); err != nil {
 		return nil, err
 	}
+	if err := l.loadAddedAt(ctx, rows); err != nil {
+		return nil, err
+	}
 	return rows, nil
+}
+
+// loadAddedAt fills the rows' AddedAt from their entries and items, in chunks.
+func (l *Library) loadAddedAt(ctx context.Context, rows []Row) error {
+	for start := 0; start < len(rows); start += pastRunChunk {
+		chunk := rows[start:min(start+pastRunChunk, len(rows))]
+		ids := make([]any, len(chunk))
+		byItem := make(map[int64]*Row, len(chunk))
+		for i := range chunk {
+			ids[i] = chunk[i].Item.ID
+			byItem[chunk[i].Item.ID] = &chunk[i]
+		}
+		//nolint:gosec // G202: constant SQL and placeholders; values are bound
+		q, err := l.db.QueryContext(ctx, `SELECT e.item_id, e.added_at, i.created_at FROM `+tableEntries+` e
+			JOIN items i ON i.id = e.item_id WHERE e.item_id IN (`+placeholders(len(ids))+`)`, ids...)
+		if err != nil {
+			return fmt.Errorf("load added: %w", err)
+		}
+		for q.Next() {
+			var id int64
+			var added, created string
+			if err := q.Scan(&id, &added, &created); err != nil {
+				q.Close()
+				return fmt.Errorf("load added: %w", err)
+			}
+			t, err := time.Parse(time.RFC3339, added)
+			if err != nil {
+				q.Close()
+				return fmt.Errorf("stored entry added time %q: %w", added, err)
+			}
+			c, err := time.Parse(time.RFC3339, created)
+			if err != nil {
+				q.Close()
+				return fmt.Errorf("stored item created time %q: %w", created, err)
+			}
+			if c.Before(t) {
+				t = c
+			}
+			byItem[id].AddedAt = t
+		}
+		if err := closeRows(q); err != nil {
+			return fmt.Errorf("load added: %w", err)
+		}
+	}
+	return nil
 }
 
 func (l *Library) statsRows(ctx context.Context, q Query, lang string, limit int) ([]Row, error) {
@@ -1246,6 +1299,46 @@ func (l *Library) FlaggedItems(ctx context.Context, pluginID, kind, key string) 
 	}
 	if err := closeRows(rows); err != nil {
 		return nil, fmt.Errorf("flagged items: %w", err)
+	}
+	return out, nil
+}
+
+// ListedSourceIDs returns which of the source ids ids (of source, kind and
+// pluginID) are in the list, in one query: an item with an entry under that
+// identity (or under an alias of a merged item). Search results use it to
+// show "In your list".
+func (l *Library) ListedSourceIDs(ctx context.Context, pluginID, kind, source string, ids []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	marks := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	args := []any{pluginID, kind, source}
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	args = append(args, pluginID, kind, source)
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	//nolint:gosec // G202: only placeholders are joined into the SQL; values are bound
+	rows, err := l.db.QueryContext(ctx, `SELECT i.source_id FROM items i JOIN entries e ON e.item_id = i.id
+		WHERE i.plugin_id = ? AND i.kind = ? AND i.source = ? AND i.source_id IN (`+marks+`)
+		UNION SELECT a.source_id FROM item_aliases a JOIN entries e ON e.item_id = a.item_id
+		WHERE a.plugin_id = ? AND a.kind = ? AND a.source = ? AND a.source_id IN (`+marks+`)`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("listed source ids: %w", err)
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("listed source ids: %w", err)
+		}
+		out[id] = true
+	}
+	if err := closeRows(rows); err != nil {
+		return nil, fmt.Errorf("listed source ids: %w", err)
 	}
 	return out, nil
 }

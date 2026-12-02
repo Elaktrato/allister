@@ -46,6 +46,11 @@ type Relation struct {
 	Type      string // the related item's format (TV, MANGA, ...)
 	MediaType string // ANIME or MANGA
 	Adult     bool   // AniList's isAdult
+	Status    string // AniList's media status of the related item (NOT_YET_RELEASED, ...)
+	// StartYear is the related item's start year and StartDate its start
+	// day, set only when AniList knows the whole date.
+	StartYear *int
+	StartDate *time.Time
 }
 
 // Recommendation references another anime recommended for this one.

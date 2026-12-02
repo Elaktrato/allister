@@ -80,6 +80,7 @@ type Queue struct {
 	mu        sync.Mutex
 	handlers  map[string]Handler
 	lastStart time.Time
+	failed    func(kind string, payload json.RawMessage, retried bool)
 }
 
 // NewQueue returns a queue over db (which must have the migrations applied).
@@ -111,6 +112,50 @@ func (q *Queue) Register(kind string, h Handler) {
 	q.mu.Lock()
 	q.handlers[kind] = h
 	q.mu.Unlock()
+}
+
+// OnFailed sets f to hear of each job that failed for good: retried is
+// true when it gave up after exhausting its attempts or its partial runs,
+// false when it failed at once (ErrPermanent, an unknown kind). f runs in
+// the worker after the job row is failed, so it must return quickly.
+func (q *Queue) OnFailed(f func(kind string, payload json.RawMessage, retried bool)) {
+	q.mu.Lock()
+	q.failed = f
+	q.mu.Unlock()
+}
+
+// Active returns the number of pending and running jobs of kind (jobs
+// paused by the plugin gate count: they are still to be done).
+func (q *Queue) Active(ctx context.Context, kind string) (int, error) {
+	var n int
+	err := q.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs WHERE kind = ? AND state IN ('pending','running')`, kind).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("count %s jobs: %w", kind, err)
+	}
+	return n, nil
+}
+
+// ActivePayloads returns the payloads of the pending and running jobs of
+// kind, jobs dated into the future and jobs paused by the plugin gate
+// included (as Active counts them).
+func (q *Queue) ActivePayloads(ctx context.Context, kind string) ([]json.RawMessage, error) {
+	rows, err := q.db.QueryContext(ctx, `SELECT payload_json FROM jobs WHERE kind = ? AND state IN ('pending','running') ORDER BY id`, kind)
+	if err != nil {
+		return nil, fmt.Errorf("list %s jobs: %w", kind, err)
+	}
+	defer rows.Close()
+	var out []json.RawMessage
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, fmt.Errorf("list %s jobs: %w", kind, err)
+		}
+		out = append(out, json.RawMessage(p))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list %s jobs: %w", kind, err)
+	}
+	return out, nil
 }
 
 // Enqueue stores a pending job; payload is JSON-encoded.
@@ -236,11 +281,38 @@ func (q *Queue) runOnce(ctx context.Context) (bool, error) {
 
 	if h == nil {
 		herr := fmt.Errorf("%w %q", errUnknownKind, kind)
-		return true, q.finish(id, kind, attempts, partials, herr, false)
+		end, err := q.finish(id, kind, attempts, partials, herr, false)
+		q.report(end, kind, payload)
+		return true, err
 	}
 	herr := q.call(ctx, h, json.RawMessage(payload))
-	return true, q.finish(id, kind, attempts, partials, herr, ctx.Err() != nil)
+	end, err := q.finish(id, kind, attempts, partials, herr, ctx.Err() != nil)
+	q.report(end, kind, payload)
+	return true, err
 }
+
+// report hands a job that failed for good to the OnFailed hook.
+func (q *Queue) report(end ending, kind, payload string) {
+	if end == notFailed {
+		return
+	}
+	q.mu.Lock()
+	f := q.failed
+	q.mu.Unlock()
+	if f != nil {
+		f(kind, json.RawMessage(payload), end == gaveUp)
+	}
+}
+
+// ending is how finish left a job: still alive (or done), failed at once,
+// or given up after its retries.
+type ending int
+
+const (
+	notFailed ending = iota
+	failedAtOnce
+	gaveUp
+)
 
 // pluginIDSQL is a job row's plugin_id, NULL when the payload is not valid
 // JSON: json_extract raises an error on malformed JSON, and one such row
@@ -296,16 +368,17 @@ func (q *Queue) call(ctx context.Context, h Handler, payload json.RawMessage) (e
 // context is already cancelled. Unknown kinds and ErrPermanent fail at
 // once; when shutdown interrupted a handler the job goes back to pending
 // without counting an attempt; ErrPaused also goes back to pending without
-// counting anything or waiting (the plugin gate holds the job).
-func (q *Queue) finish(id int64, kind string, attempts, partials int, herr error, interrupted bool) error {
+// counting anything or waiting (the plugin gate holds the job). end says
+// whether the job failed for good, and how.
+func (q *Queue) finish(id int64, kind string, attempts, partials int, herr error, interrupted bool) (end ending, err error) {
 	ctx := context.Background()
 	now := q.now()
-	var err error
 	fin := q.stamp(now)
 	switch {
 	case herr == nil:
 		_, err = q.db.ExecContext(ctx, `UPDATE jobs SET state='done', last_error='', finished_at=? WHERE id=?`, fin, id)
 	case errors.Is(herr, errUnknownKind), errors.Is(herr, ErrPermanent):
+		end = failedAtOnce
 		_, err = q.db.ExecContext(ctx, `UPDATE jobs SET state='failed', last_error=?, finished_at=? WHERE id=?`, herr.Error(), fin, id)
 	case interrupted:
 		// interrupted by shutdown: run again after restart, no attempt used
@@ -317,6 +390,7 @@ func (q *Queue) finish(id int64, kind string, attempts, partials int, herr error
 	case errors.Is(herr, ErrRetryLater):
 		partials++
 		if partials >= maxPartials {
+			end = gaveUp
 			_, err = q.db.ExecContext(ctx, `UPDATE jobs SET state='failed', partials=?, last_error=?, finished_at=? WHERE id=?`,
 				partials, fmt.Sprintf("gave up after %d partial runs: %v", partials, herr), fin, id)
 		} else {
@@ -326,6 +400,7 @@ func (q *Queue) finish(id int64, kind string, attempts, partials int, herr error
 	default:
 		attempts++
 		if attempts >= maxAttempts {
+			end = gaveUp
 			_, err = q.db.ExecContext(ctx, `UPDATE jobs SET state='failed', attempts=?, last_error=?, finished_at=? WHERE id=?`,
 				attempts, herr.Error(), fin, id)
 		} else {
@@ -334,7 +409,25 @@ func (q *Queue) finish(id int64, kind string, attempts, partials int, herr error
 		}
 	}
 	if err != nil {
-		return fmt.Errorf("finish job %d (%s): %w", id, kind, err)
+		return notFailed, fmt.Errorf("finish job %d (%s): %w", id, kind, err)
 	}
-	return nil
+	return end, nil
+}
+
+// SyncGiveUpItem returns the item of a job that gave up when it is one of
+// the background syncs of an item (sync_item, sync_schedule, refresh_item);
+// false for other kinds or an unreadable payload.
+func SyncGiveUpItem(kind string, payload json.RawMessage) (int64, bool) {
+	switch kind {
+	case KindSyncItem, KindSchedule, KindRefreshItem:
+	default:
+		return 0, false
+	}
+	var p struct {
+		ItemID int64 `json:"item_id"`
+	}
+	if json.Unmarshal(payload, &p) != nil || p.ItemID <= 0 {
+		return 0, false
+	}
+	return p.ItemID, true
 }

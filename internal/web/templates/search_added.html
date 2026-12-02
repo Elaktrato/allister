@@ -1,0 +1,2 @@
+{{/* the answer of a successful add from the search: an empty dialog slot plus the result's button, swapped out of band */}}
+{{define "search_added"}}<a id="{{.DomID}}" hx-swap-oob="true" href="{{.Href}}" class="mt-auto self-start rounded border border-slate-700 px-3 py-1 text-sm text-indigo-300 hover:bg-slate-800">In your list ✓</a>{{end}}

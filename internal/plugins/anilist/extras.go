@@ -73,6 +73,32 @@ func AdultFields(fields map[string]plugin.FieldValue, src Source, adult bool) ma
 	return fields
 }
 
+// RelationFields is fields with the release status, the start year and,
+// when the date is complete, the start day of the related item r added the
+// way the kinds map their own item fields (release_status, year, started_on);
+// nothing is added for what AniList did not state. fields itself, or a new
+// map when it is nil, is returned (nil when nothing was added to nil).
+func RelationFields(fields map[string]plugin.FieldValue, r Relation) map[string]plugin.FieldValue {
+	set := func(k string, v plugin.FieldValue) {
+		if fields == nil {
+			fields = map[string]plugin.FieldValue{}
+		}
+		fields[k] = v
+	}
+	if s := ReleaseStatusValue(r.Status); s != "" {
+		set("release_status", plugin.FieldValue{Text: s})
+	}
+	if y := r.StartYear; y != nil && *y >= 1900 && *y <= 2100 {
+		n := float64(*y)
+		set("year", plugin.FieldValue{Num: &n})
+	}
+	if d := r.StartDate; d != nil && d.Year() >= 1900 && d.Year() <= 2100 {
+		day := plugin.DateOnly(*d)
+		set("started_on", plugin.FieldValue{Date: &day})
+	}
+	return fields
+}
+
 // ExtraFields returns the manifest fields of the extras the three kinds
 // share (release_status, country, adult, community_score, popularity). The
 // adult flag is only set for data that came from AniList, whose answer

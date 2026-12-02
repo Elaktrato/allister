@@ -124,6 +124,7 @@ func ItemData(m anilist.Media) plugin.ItemData {
 		if ty := plugin.SingleLine(r.Type, maxNameRunes); ty != "" {
 			item.Fields = map[string]plugin.FieldValue{"type": {Text: ty}}
 		}
+		item.Fields = anilist.RelationFields(item.Fields, r)
 		item.Fields = anilist.AdultFields(item.Fields, r.Source, r.Adult)
 		d.Relations = append(d.Relations, plugin.Relation{Kind: kind, Item: item})
 	}

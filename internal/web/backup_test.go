@@ -125,7 +125,7 @@ func TestBackupDownloadStreamsZipWithHeaders(t *testing.T) {
 		t.Fatalf("headers = %v", h)
 	}
 	head, items, names := backupJSON(t, rec.Body.Bytes())
-	if head["format"] != "allister.backup" || head["format_version"] != float64(5) {
+	if head["format"] != "allister.backup" || head["format_version"] != float64(7) {
 		t.Fatalf("head = %v", head)
 	}
 	plugins, _ := head["plugins"].([]any)
@@ -251,7 +251,7 @@ func TestBackupRestoreRefusals(t *testing.T) {
 	}{
 		{"not a zip", []byte("<html>hello</html>"), "not an Allister backup"},
 		{"no backup.json", zipWith("x.txt", "x"), "not an Allister backup"},
-		{"newer format", zipWith("backup.json", `{"format":"allister.backup","format_version":6,"items":[]}`), "format version 6"},
+		{"newer format", zipWith("backup.json", `{"format":"allister.backup","format_version":8,"items":[]}`), "format version 8"},
 		{"other format", zipWith("backup.json", `{"format":"x","format_version":1,"items":[]}`), "not an Allister backup"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -350,7 +350,7 @@ func TestBackupRestoreOneAtATime(t *testing.T) {
 	e.srv.restoreMu.Lock()
 	rec := e.restoreUpload(t, []byte("x"))
 	e.srv.restoreMu.Unlock()
-	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "already running") {
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "restore or an image cleanup is running") {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
 	}
 	// concurrent uploads: exactly the ones that find the lock free run
@@ -415,7 +415,8 @@ func TestBackupDownloadFailureIsNeverAFinishedZip(t *testing.T) {
 	e := backupEnv(t)
 	e.addFixture(t, "book", "book", bookItem("1", "B"), library.Entry{Status: library.Active})
 	e.d.Close()
-	rec, p := serveRecover(e.h, httptest.NewRequest("GET", "/settings/backup/download", nil))
+	// past the access guard, which answers 503 on the closed database
+	rec, p := serveRecover(e.srv.mux, httptest.NewRequest("GET", "/settings/backup/download", nil))
 	if p != nil || rec.Code != http.StatusInternalServerError || rec.Header().Get("Content-Disposition") != "" {
 		t.Fatalf("closed db: panic %v, status %d, headers %v", p, rec.Code, rec.Header())
 	}
