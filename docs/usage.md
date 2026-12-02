@@ -190,7 +190,7 @@ Backup, restore and export are described under "Series in backups and exports" b
 
 ## Settings > Notifications
 
-Allister can push a short message to one place when something happens in the background: a new release of an entry you follow, an import that ended, a sync that gave up or a backup that failed. Settings > Notifications (`/settings/notify`) picks the place and what to send. Nothing is sent until a target is saved.
+Allister can push a short message to one place when something happens in the background: a new release of an entry you follow, an import that ended, a sync that gave up, a backup that failed or a sequel you do not have yet. Settings > Notifications (`/settings/notify`) picks the place and what to send. Nothing is sent until a target is saved.
 
 **Target.** One of: nowhere (off, the default), Gotify, ntfy or a webhook. Each type keeps its own fields and its own secret, so switching the type back and forth loses nothing.
 
@@ -204,7 +204,7 @@ URLs must be https. Plain http works only with "Allow plain http on my network" 
 
 **Secrets** (token, secret) are stored like API keys: the page shows only the word "set", never the value; they are not written to the log, the pages, error messages or backups. Leave the field empty to keep the stored one; type a new one to replace it; "Clear" removes it. A secret belongs to the server it was entered for: changing the scheme, host or port of that type's URL needs the secret entered again (or cleared first when it is optional). A webhook error or a refused test shows a cleaned server message at most, never a URL with credentials or a secret.
 
-**What to send.** Four switches, all on by default (they apply once a target is saved): new releases, an import finished or failed, a background sync gave up, a backup failed. Saving them never sends anything by itself.
+**What to send.** Five switches, all on by default (they apply once a target is saved): new releases, an import finished or failed, a background sync gave up, a backup failed, a new sequel. Saving them never sends anything by itself.
 
 **Test.** "Send test notification" sends one message to the saved target at once, whatever the switches say, and shows the result on the page. **Last delivery** under Status shows when the last real delivery ended and whether it worked, or "failed: <reason>" (kept in memory: it is empty after a restart; tests do not count).
 
@@ -214,6 +214,12 @@ URLs must be https. Plain http works only with "Allow plain http on my network" 
 - **Import** (`import`). "Import finished" with the counts (imported, updated, skipped, failed) when an import ends, and "Import failed" with the reason when one fails, including a scheduled account import that could not start and an import whose job failed for good. Quiet cases: an import that changed nothing (every row skipped) and a scheduled round with nothing to import or skipped because another import runs say nothing.
 - **Sync** (`sync`). When the background sync of an entry gives up after its retries, the entry is collected; the first one starts an hour, and when it ends one digest "Background sync failed" lists them (at most 20, then "and N more"). So there is at most one sync message an hour. Only jobs that were retried count, not permanent failures (the Jobs page shows all). A digest still waiting at shutdown is dropped.
 - **Backup** (`backup`). "Backup failed" with the stored error, each time a backup or its upload fails (not once an hour: each failure). It covers automatic backups and "Back up now". A local retention failure (the backup was written but old files could not be deleted) is reported the same way; a remote retention note is not.
+
+- **New sequel** (`sequel`). Tells you when a finished entry has a sequel that is not in your list yet. Only relations of the type "sequel" count, and only for plugins whose source reports relations (anime and manga, via AniList). It looks at your newest finished entry of each chain: the entry's display run is completed and its sequels are not yours, so a prequel you finished long ago stays quiet once you have its follow-up. A sequel counts as yours when it is in your list under that source id or an alias (after a merge).
+  - **Cadence and cost.** A run starts once a week (the first one 10 minutes after Allister starts, then when a week has passed since the last). It asks the source once per chain end, in the background at the source's own pace, so a large list takes a while; a run is cut off after 24 hours with what was filled by then. A run needs the switch on and a target saved; switching it off (or removing the target) mid-run sends and records nothing. Jobs already queued still finish.
+  - **Message.** The first run sends one digest, "N sequels you don't have yet", so an existing list does not produce a flood; later runs send "New sequel" (one) or "N new sequels". One line per sequel with its title and the plugin's fields (for example the type, year and status), at most 20 lines, then "and N more". Titles use your title language.
+  - **Once per sequel.** Each sequel is sent once, never again, even if the delivery failed, and a sequel you added to your list or dropped later does not come back. Hidden adult sequels (the plugin hides adult) and sequels of a disabled plugin are left out and not recorded: they show up once you show adult content or enable the plugin.
+  - **Check now.** Under the switches, the page shows "Last sequel check: <date> · asked N · found N" ("asked" is the number of chains looked up, "found" the sequels sent), "Checking for sequels…" while a run is on, or "Not run yet". "Check now" starts a run at once, outside the weekly schedule. It is refused with a note when the switch is off, no target is saved or a run is already going.
 
 ### Delivery
 
@@ -227,7 +233,7 @@ Events go into a queue (at most 100; when it is full the oldest is dropped, with
 {"event": "release", "title": "New release", "message": "Some Title: episode 5 is out", "time": "2026-12-01T18:30:00Z"}
 ```
 
-`event` is `release`, `import`, `sync`, `backup` or `test`; `title` and `message` are plain text (the message may have several lines); `time` is when the event happened, in RFC 3339. When a secret is set it is sent as the header `X-Allister-Secret: <secret>`; check it on your side. Any 2xx answer counts as delivered; anything else is retried as above.
+`event` is `release`, `import`, `sync`, `backup`, `sequel` or `test`; `title` and `message` are plain text (the message may have several lines); `time` is when the event happened, in RFC 3339. When a secret is set it is sent as the header `X-Allister-Secret: <secret>`; check it on your side. Any 2xx answer counts as delivered; anything else is retried as above.
 
 ## Plugin settings
 
@@ -358,8 +364,9 @@ The universal backup includes these settings and the uploaded fonts. A restore s
 | `POST /settings/backup/cleanup` | Delete the unused images in `covers/` now (refused while a restore runs) |
 | `GET /settings/notify` | Settings > Notifications (a one-time notice or error after a save, via `?done=<token>`) |
 | `POST /settings/notify/target` | Save the target (`target` none, gotify, ntfy or webhook, each type's URL and priority fields, `ntfy_topic`, `allow_http`, and the secrets `gotify_token`, `ntfy_token`, `webhook_secret`: empty keeps the stored one, refused for a new server) |
-| `POST /settings/notify/types` | Save the four switches (`release`, `import`, `sync`, `backup`, each `1` when on) |
+| `POST /settings/notify/types` | Save the five switches (`release`, `import`, `sync`, `backup`, `sequel`, each `1` when on) |
 | `POST /settings/notify/clear` | Remove one stored secret (`field` = `gotify_token`, `ntfy_token` or `webhook_secret`) |
+| `POST /settings/notify/sequels/check` | Start a sequel check now (303 back to Settings > Notifications with a note; 409 with the note for htmx when the switch is off, no target is set or a run is going) |
 | `POST /settings/notify/test` | Send one test notification to the saved target now |
 | `POST /settings/tags/{id}`, `POST /settings/tags/{id}/delete` | Rename an own tag (`name`; a name that differs from another tag's only by case merges the two: the entries of both keep one tag, the existing one) or delete it from every entry. Tag names are one line of 1 to 40 characters, unique regardless of case, and keep the spelling first typed |
 | `/settings/plugins/{id}` | A plugin's settings: title language, home view and status, table columns and, for Games, the inactivity cutoff (see [Plugin settings](#plugin-settings)) |

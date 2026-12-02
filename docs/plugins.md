@@ -194,7 +194,7 @@ Sections choose which of the core's fixed building blocks appear on an item's ov
 | `text` | The text field named by `Field`, in paragraphs (heading: the field's label). |
 | `titles` | All titles, the displayed one first. |
 | `genres`, `tags` | Chips. Spoiler tags stay hidden behind "Show spoiler tags". Only allowed when the term type is enabled. |
-| `related` | Relations. An item of a kind and source this plugin declares links to its overview. Anything else links to its https `URL` when it has one. |
+| `related` | Relations. An item of a kind and source this plugin declares links to its overview. Anything else links to its https `URL` when it has one. A relation's `Fields` may carry the target's `release_status`, `year` and `started_on`; the sequel alert reads relations of kind `sequel` and shows those fields in its message. |
 | `people` | Credits. `Roles` limits the section to those credit roles (empty means all). A credit's counterpart (`With`, labelled `WithRole`) is shown with it, as in "character, voiced by X". |
 | `recommendations` | A placeholder that loads the source's recommendations after the page has rendered (4 s timeout, cached for 10 minutes). It never appears for manual items. |
 | `links` | The "View on ..." link (`SourceInfo.LinkLabel`, else "View on <source name>") to `ItemData.ExternalURL`, https only. |
