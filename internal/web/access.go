@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/allister/allister/internal/auth"
@@ -66,21 +67,28 @@ func (s *server) mountAccess(mux *routeMux) {
 	mux.HandleFunc("POST /logout/all", s.postLogoutAll)
 }
 
-// locked reports whether the instance is in password mode. The mode is read
-// on every request (one settings read), so a switch takes effect at once. A
-// mode that cannot be read, or an unknown value, counts as locked. The read
-// ignores the request's cancellation: a client that has gone away does not
-// change what the instance is.
-func (s *server) locked(r *http.Request) bool {
+// accessMode reports whether the instance is in password mode. The mode is
+// read on every request (one settings read), so a switch takes effect at
+// once. The read ignores the request's cancellation: a client that has gone
+// away does not change what the instance is. An error (a failed read or an
+// unknown value) is logged and returned.
+func (s *server) accessMode(r *http.Request) (locked bool, err error) {
 	if s.deps.Access == nil {
-		return false
+		return false, nil
 	}
 	mode, err := s.deps.Access.Mode(context.WithoutCancel(r.Context()))
 	if err != nil {
-		log.Printf("access: %s (treated as locked)", logSafe(err))
-		return true
+		log.Printf("access: %s", logSafe(err))
+		return true, err
 	}
-	return mode != auth.ModeOpen
+	return mode != auth.ModeOpen, nil
+}
+
+// locked is accessMode for the handlers behind the guard: an error counts as
+// locked (the guard has already refused the request in that case).
+func (s *server) locked(r *http.Request) bool {
+	locked, _ := s.accessMode(r)
+	return locked
 }
 
 // guard wraps the router. In open mode it only passes the request on. In
@@ -88,13 +96,21 @@ func (s *server) locked(r *http.Request) bool {
 // everything else needs a session; the user id goes into the request context
 // (auth.UserID). Whether a route is public is decided by the pattern the
 // router itself would pick for the request, so a path that the router cleans
-// or redirects cannot slip through a public prefix.
+// or redirects cannot slip through a public prefix. When the mode cannot be
+// read nothing is served (503). Protected responses are marked private and
+// vary by cookie (privateWriter).
 func (s *server) guard(next http.Handler) http.Handler {
 	if s.deps.Access == nil {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !s.locked(r) {
+		locked, err := s.accessMode(r)
+		if err != nil {
+			w.Header().Set("Cache-Control", "no-store")
+			http.Error(w, "Allister can't read its access setting right now.", http.StatusServiceUnavailable)
+			return
+		}
+		if !locked {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -176,8 +192,9 @@ func (s *server) unauthenticated(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "login required", http.StatusUnauthorized)
 }
 
-// privateWriter keeps shared caches from storing a protected response: a
-// "public" Cache-Control (covers, fonts) becomes "private".
+// privateWriter keeps shared caches from storing a protected response for
+// anyone else: a response without Cache-Control gets "private", a "public"
+// one (covers, fonts) becomes "private", and every one varies by Cookie.
 type privateWriter struct {
 	http.ResponseWriter
 	wrote bool
@@ -187,9 +204,13 @@ func (p *privateWriter) WriteHeader(code int) {
 	if !p.wrote {
 		p.wrote = true
 		h := p.Header()
-		if cc := h.Get("Cache-Control"); strings.Contains(cc, "public") {
+		switch cc := h.Get("Cache-Control"); {
+		case cc == "":
+			h.Set("Cache-Control", "private")
+		case strings.Contains(cc, "public"):
 			h.Set("Cache-Control", strings.ReplaceAll(cc, "public", "private"))
 		}
+		h.Add("Vary", "Cookie")
 	}
 	p.ResponseWriter.WriteHeader(code)
 }
@@ -256,6 +277,7 @@ func (s *server) getLogin(w http.ResponseWriter, r *http.Request) {
 		redirect(w, "/")
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	next := auth.SafeNext(r.URL.Query().Get("next"))
 	if _, _, ok := s.session(r); ok {
 		redirect(w, next)
@@ -266,14 +288,17 @@ func (s *server) getLogin(w http.ResponseWriter, r *http.Request) {
 
 // postLogin checks the password. The client address may try loginMaxFailures
 // times per loginWindow; while it waits even the right password is refused.
-// Each attempt counts as a failure before the (slow) check, so parallel
-// guesses cannot exceed the limit; a success clears the count. A failed
-// attempt is logged with the address, never with the password.
+// Each attempt is checked and counted in one step (Throttle.Attempt) before
+// the slow check, so parallel guesses cannot exceed the limit; a success
+// clears the count and replaces the session the browser presented. A failed
+// attempt is logged with the address, never with the password; a throttled
+// address once per wait.
 func (s *server) postLogin(w http.ResponseWriter, r *http.Request) {
 	if !s.locked(r) {
 		redirect(w, "/")
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	r.Body = http.MaxBytesReader(w, r.Body, maxLoginBody)
 	if err := r.ParseForm(); err != nil {
 		var tooBig *http.MaxBytesError
@@ -286,25 +311,27 @@ func (s *server) postLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	next := auth.SafeNext(r.PostFormValue("next"))
 	addr := auth.ClientAddr(r, s.deps.TrustedProxies)
-	if wait := s.throttle.Wait(addr); wait > 0 {
-		log.Printf("login: refused from %s: too many failed attempts", logSafe(addr))
-		mins := int(math.Ceil(wait.Minutes()))
-		unit := "minutes"
-		if mins <= 1 {
-			mins, unit = 1, "minute"
+	if wait := s.throttle.Attempt(addr); wait > 0 {
+		if s.refusals.first(addr, s.now(), wait) {
+			log.Printf("login: refused from %s: too many failed attempts", logSafe(addr))
 		}
 		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
-		s.renderLogin(w, r, http.StatusTooManyRequests, loginView{Next: next,
-			Error: fmt.Sprintf("Too many attempts, try again in %d %s.", mins, unit)})
+		s.renderLogin(w, r, http.StatusTooManyRequests, loginView{Next: next, Error: tooManyAttempts(wait)})
 		return
 	}
-	s.throttle.Fail(addr)
 	if !s.deps.Access.Check(r.Context(), r.PostFormValue("password")) {
 		log.Printf("login: wrong password from %s", logSafe(addr))
 		s.renderLogin(w, r, http.StatusUnauthorized, loginView{Next: next, Error: "Wrong password."})
 		return
 	}
 	s.throttle.Reset(addr)
+	// the session this browser presented (if any) ends: one login, one session
+	if c, err := r.Cookie(sessionCookieName); err == nil && c.Value != "" && len(c.Value) <= maxCookieLen {
+		if err := s.deps.Access.DeleteSession(r.Context(), c.Value); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+	}
 	token, err := s.deps.Access.CreateSession(r.Context(), auth.OwnerID, sessionLabel(r.UserAgent()))
 	if err != nil {
 		s.internalError(w, r, err)
@@ -312,6 +339,48 @@ func (s *server) postLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, s.sessionCookie(r, token, int(auth.SessionLifetime/time.Second)))
 	redirect(w, next)
+}
+
+// tooManyAttempts words a throttle wait for a page.
+func tooManyAttempts(wait time.Duration) string {
+	mins := int(math.Ceil(wait.Minutes()))
+	if mins <= 1 {
+		return "Too many attempts, try again in 1 minute."
+	}
+	return fmt.Sprintf("Too many attempts, try again in %d minutes.", mins)
+}
+
+// refusalLog remembers until when a throttled key has been logged, so a
+// refused key is logged once per wait period rather than once per attempt.
+type refusalLog struct {
+	mu    sync.Mutex
+	until map[string]time.Time
+}
+
+// maxRefusalKeys bounds the remembered keys; past it expired ones are dropped
+// (and, if all are live, the memory starts over: at worst a line repeats).
+const maxRefusalKeys = 10000
+
+// first reports whether key's refusal should be logged now; it then stays
+// quiet for wait.
+func (l *refusalLog) first(key string, now time.Time, wait time.Duration) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if now.Before(l.until[key]) {
+		return false
+	}
+	if l.until == nil || len(l.until) >= maxRefusalKeys {
+		for k, u := range l.until {
+			if !now.Before(u) {
+				delete(l.until, k)
+			}
+		}
+		if l.until == nil || len(l.until) >= maxRefusalKeys {
+			l.until = map[string]time.Time{}
+		}
+	}
+	l.until[key] = now.Add(wait)
+	return true
 }
 
 // postLogout ends the session of the request. It is public (see

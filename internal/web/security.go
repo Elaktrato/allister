@@ -168,18 +168,19 @@ func (s *server) throttleKey(r *http.Request) string {
 
 // checkCurrent counts an attempt at the current password against the
 // throttle; it answers the request and returns false when the address has to
-// wait. The attempt counts before the (slow) check; the caller resets on
-// success with s.throttle.Reset.
+// wait. The attempt is checked and counted in one step (Throttle.Attempt)
+// before the (slow) check; the caller resets on success with
+// s.throttle.Reset. A throttled address is logged once per wait.
 func (s *server) checkCurrent(w http.ResponseWriter, r *http.Request) bool {
 	key := s.throttleKey(r)
-	if wait := s.throttle.Wait(key); wait > 0 {
-		log.Printf("security: refused from %s: too many failed attempts", logSafe(key))
+	if wait := s.throttle.Attempt(key); wait > 0 {
+		if s.refusals.first(key, s.now(), wait) {
+			log.Printf("security: refused from %s: too many failed attempts", logSafe(key))
+		}
 		w.Header().Set("Retry-After", fmt.Sprint(int(wait.Seconds())+1))
-		s.renderSecurity(w, r, http.StatusTooManyRequests, securityPage{
-			Error: fmt.Sprintf("Too many attempts, try again in %d minutes.", int(wait.Minutes())+1)})
+		s.renderSecurity(w, r, http.StatusTooManyRequests, securityPage{Error: tooManyAttempts(wait)})
 		return false
 	}
-	s.throttle.Fail(key)
 	return true
 }
 

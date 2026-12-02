@@ -308,3 +308,41 @@ func TestUserContext(t *testing.T) {
 		t.Errorf("got %d %v", id, ok)
 	}
 }
+
+// TestThrottleAttemptAtomic: Attempt checks and records under one lock, so
+// of many parallel attempts on one address exactly max may go ahead; a
+// refused attempt records nothing.
+func TestThrottleAttemptAtomic(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	th := NewThrottle(5, 15*time.Minute, func() time.Time { return now })
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	allowed := 0
+	for i := 0; i < 200; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if th.Attempt("192.0.2.1") == 0 {
+				mu.Lock()
+				allowed++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if allowed != 5 {
+		t.Fatalf("%d attempts went ahead, want 5", allowed)
+	}
+	if w := th.Attempt("192.0.2.1"); w != 15*time.Minute {
+		t.Errorf("wait %v", w)
+	}
+	// refused attempts did not extend the wait
+	now = now.Add(15*time.Minute + time.Second)
+	if w := th.Attempt("192.0.2.1"); w != 0 {
+		t.Errorf("after the window: %v", w)
+	}
+	th.Reset("192.0.2.1")
+	if th.Wait("192.0.2.1") != 0 {
+		t.Error("reset kept failures")
+	}
+}

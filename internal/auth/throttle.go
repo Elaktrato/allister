@@ -101,13 +101,36 @@ func (t *Throttle) Wait(addr string) time.Duration {
 	return list[len(list)-t.max].Add(t.window).Sub(t.now())
 }
 
+// Attempt checks and records an attempt under one lock: when addr has to
+// wait it returns the wait and records nothing; otherwise it counts the
+// attempt as a failure and returns 0. A caller whose attempt then succeeds
+// calls Reset. Counting before the (slow) password check means parallel
+// guesses cannot exceed the limit.
+func (t *Throttle) Attempt(addr string) time.Duration {
+	addr = key(addr)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.sweep()
+	list := t.prune(addr)
+	if len(list) >= t.max {
+		return list[len(list)-t.max].Add(t.window).Sub(t.now())
+	}
+	t.record(addr, list)
+	return 0
+}
+
 // Fail records a failed attempt.
 func (t *Throttle) Fail(addr string) {
 	addr = key(addr)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.sweep()
-	list := t.prune(addr)
+	t.record(addr, t.prune(addr))
+}
+
+// record appends a failure now to list (addr's pruned failures). Callers hold
+// the lock.
+func (t *Throttle) record(addr string, list []time.Time) {
 	if list == nil && len(t.fails) >= maxKeys {
 		t.evictOldest()
 	}

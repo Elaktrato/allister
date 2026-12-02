@@ -442,13 +442,13 @@ func TestOpenModeNavHasNoLogout(t *testing.T) {
 	mustNotContain(t, e.serve(htmlReq("/settings")).Body.String(), `action="/logout"`)
 }
 
-// TestUnknownModeFailsClosed: a broken access.mode setting locks.
+// TestUnknownModeFailsClosed: a broken access.mode setting serves nothing.
 func TestUnknownModeFailsClosed(t *testing.T) {
 	e := newEnv(t)
 	if err := e.set.Set(context.Background(), "access.mode", "bogus"); err != nil {
 		t.Fatal(err)
 	}
-	if rec := e.serve(htmlReq("/anime")); rec.Code != http.StatusSeeOther {
+	if rec := e.serve(htmlReq("/anime")); rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("unknown mode: %d", rec.Code)
 	}
 }
@@ -619,9 +619,103 @@ func TestProtectedCachesArePrivate(t *testing.T) {
 	if cc := e.get("/covers/c.jpg").Header().Get("Cache-Control"); !strings.Contains(cc, "public") {
 		t.Fatalf("open mode cover: %q", cc)
 	}
+	open := e.serve(htmlReq("/anime"))
+	if open.Header().Get("Cache-Control") != "" || strings.Contains(open.Header().Get("Vary"), "Cookie") {
+		t.Fatalf("open mode page: %v", open.Header())
+	}
 	e.lock(t)
-	rec := e.serve(withCookie(httptest.NewRequest("GET", "/covers/c.jpg", nil), e.login(t)))
-	if cc := rec.Header().Get("Cache-Control"); rec.Code != 200 || strings.Contains(cc, "public") || !strings.Contains(cc, "private") {
-		t.Errorf("locked cover: %d %q", rec.Code, cc)
+	c := e.login(t)
+	private := func(what string, rec *httptest.ResponseRecorder, code int) {
+		t.Helper()
+		cc := rec.Header().Get("Cache-Control")
+		if rec.Code != code || strings.Contains(cc, "public") || !strings.Contains(cc, "private") {
+			t.Errorf("%s: %d %q", what, rec.Code, cc)
+		}
+		if !strings.Contains(strings.Join(rec.Header().Values("Vary"), ","), "Cookie") {
+			t.Errorf("%s: Vary %q", what, rec.Header().Values("Vary"))
+		}
+	}
+	private("cover", e.serve(withCookie(httptest.NewRequest("GET", "/covers/c.jpg", nil), c)), 200)
+	private("page", e.serve(withCookie(htmlReq("/anime"), c)), 200)
+	private("404 page", e.serve(withCookie(htmlReq("/lists/999.css"), c)), 404)
+	private("redirect", e.serve(withCookie(formReq("POST", "/settings/time-zone", url.Values{"time_zone": {"Europe/Berlin"}}), c)), http.StatusSeeOther)
+	// answers without a session and the login page are never stored
+	noStore := func(what string, rec *httptest.ResponseRecorder) {
+		t.Helper()
+		if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+			t.Errorf("%s: %d Cache-Control %q", what, rec.Code, cc)
+		}
+	}
+	noStore("303", e.serve(htmlReq("/anime")))
+	noStore("401", e.serve(httptest.NewRequest("GET", "/anime", nil)))
+	hx := httptest.NewRequest("GET", "/anime", nil)
+	hx.Header.Set("HX-Request", "true")
+	noStore("htmx", e.serve(hx))
+	noStore("login page", e.serve(htmlReq("/login")))
+	noStore("wrong password", e.serve(formReq("POST", "/login", url.Values{"password": {"nope nope"}})))
+	noStore("login redirect", e.serve(formReq("POST", "/login", url.Values{"password": {testPassword}})))
+	noStore("logged in login page", e.serve(withCookie(htmlReq("/login"), c)))
+}
+
+// TestLoginReplacesPresentedSession: logging in with a session cookie ends
+// that session before the new one starts.
+func TestLoginReplacesPresentedSession(t *testing.T) {
+	e := newEnv(t)
+	e.lock(t)
+	old := e.login(t)
+	rec := e.serve(withCookie(formReq("POST", "/login", url.Values{"password": {testPassword}}), old))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("login: %d", rec.Code)
+	}
+	if got := e.serve(withCookie(htmlReq("/anime"), old)); got.Code != http.StatusSeeOther {
+		t.Errorf("presented session survived the login: %d", got.Code)
+	}
+	if got := e.serve(withCookie(htmlReq("/anime"), sessionCookie(t, rec))); got.Code != 200 {
+		t.Errorf("new session: %d", got.Code)
+	}
+	ss, _ := e.acc.Sessions(context.Background(), auth.OwnerID)
+	if len(ss) != 1 {
+		t.Errorf("%d sessions, want 1", len(ss))
+	}
+}
+
+// TestThrottledAddressLoggedOncePerWait: a throttled address is logged once
+// per wait period, not once per refused attempt.
+func TestThrottledAddressLoggedOncePerWait(t *testing.T) {
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	e := newEnv(t)
+	e.lock(t)
+	try := func(n int) {
+		for i := 0; i < n; i++ {
+			r := formReq("POST", "/login", url.Values{"password": {"wrong one!"}})
+			r.RemoteAddr = "192.0.2.9:1"
+			e.serve(r)
+		}
+	}
+	try(9)
+	if n := strings.Count(buf.String(), "refused from 192.0.2.9"); n != 1 {
+		t.Errorf("%d refusal lines, want 1:\n%s", n, buf.String())
+	}
+	*e.now = e.now.Add(15*time.Minute + time.Second)
+	try(9)
+	if n := strings.Count(buf.String(), "refused from 192.0.2.9"); n != 2 {
+		t.Errorf("%d refusal lines after the next wait, want 2", n)
+	}
+}
+
+// TestModeReadErrorIs503: when the access mode cannot be read nothing is
+// served: 503, never stored.
+func TestModeReadErrorIs503(t *testing.T) {
+	e := newEnv(t)
+	e.lock(t)
+	e.d.Close()
+	for _, r := range []*http.Request{htmlReq("/anime"), httptest.NewRequest("GET", "/calendar.ics", nil), formReq("POST", "/login", url.Values{"password": {testPassword}})} {
+		rec := e.serve(r)
+		if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Cache-Control") != "no-store" ||
+			!strings.Contains(rec.Body.String(), "Allister can't read its access setting right now") {
+			t.Errorf("%s %s: %d %v %q", r.Method, r.URL, rec.Code, rec.Header(), rec.Body.String())
+		}
 	}
 }

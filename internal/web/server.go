@@ -162,6 +162,8 @@ type server struct {
 	// them); throttle is Deps.Throttle or the default one.
 	mux      *routeMux
 	throttle *auth.Throttle
+	// refusals logs a throttled address once per wait period.
+	refusals refusalLog
 	pages    map[string]*template.Template
 	cache    *detailCache
 	// recs caches recommendation results; recTimeout bounds one source
