@@ -162,6 +162,10 @@ type server struct {
 	// them); throttle is Deps.Throttle or the default one.
 	mux      *routeMux
 	throttle *auth.Throttle
+	// settingsThrottle counts wrong current passwords on Settings >
+	// Security per client address, apart from the login page's count but
+	// with the same limits.
+	settingsThrottle *auth.Throttle
 	// refusals logs a throttled address once per wait period.
 	refusals refusalLog
 	pages    map[string]*template.Template
@@ -266,6 +270,7 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 	if s.throttle == nil {
 		s.throttle = auth.NewThrottle(loginMaxFailures, loginWindow, nil)
 	}
+	s.settingsThrottle = auth.NewThrottle(loginMaxFailures, loginWindow, now)
 	mux := &routeMux{ServeMux: http.NewServeMux()}
 	s.mux = mux
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {

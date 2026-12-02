@@ -315,7 +315,7 @@ func (s *server) postLogin(w http.ResponseWriter, r *http.Request) {
 		if s.refusals.first(addr, s.now(), wait) {
 			log.Printf("login: refused from %s: too many failed attempts", logSafe(addr))
 		}
-		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+		w.Header().Set("Retry-After", retryAfter(wait))
 		s.renderLogin(w, r, http.StatusTooManyRequests, loginView{Next: next, Error: tooManyAttempts(wait)})
 		return
 	}
@@ -339,6 +339,12 @@ func (s *server) postLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, s.sessionCookie(r, token, int(auth.SessionLifetime/time.Second)))
 	redirect(w, next)
+}
+
+// retryAfter is a throttle wait as a Retry-After value (whole seconds,
+// rounded up).
+func retryAfter(wait time.Duration) string {
+	return strconv.Itoa(int(math.Ceil(wait.Seconds())))
 }
 
 // tooManyAttempts words a throttle wait for a page.

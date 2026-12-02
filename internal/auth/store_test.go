@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -327,5 +328,29 @@ func TestEnableEndsOldSessions(t *testing.T) {
 	}
 	if _, ok, _ := s.Session(bg, old); ok {
 		t.Error("old session valid under the new password")
+	}
+}
+
+// TestNewPasswordLength: a new password needs MinPasswordLen characters and
+// at most MaxPasswordLen bytes, when enabling and when changing; both
+// failures are ErrWeakPassword.
+func TestNewPasswordLength(t *testing.T) {
+	s, _, _ := newStore(t)
+	long := strings.Repeat("z", MaxPasswordLen+1)
+	for _, pw := range []string{"short", long} {
+		if err := s.EnablePassword(bg, pw); !errors.Is(err, ErrWeakPassword) {
+			t.Errorf("enable %d bytes: %v", len(pw), err)
+		}
+	}
+	if err := CheckNewPassword(strings.Repeat("z", MaxPasswordLen)); err != nil {
+		t.Errorf("longest allowed: %v", err)
+	}
+	if err := s.EnablePassword(bg, "long enough"); err != nil {
+		t.Fatal(err)
+	}
+	for _, pw := range []string{"short", long} {
+		if err := s.ChangePassword(bg, "long enough", pw, ""); !errors.Is(err, ErrWeakPassword) {
+			t.Errorf("change %d bytes: %v", len(pw), err)
+		}
 	}
 }

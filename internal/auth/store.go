@@ -30,7 +30,7 @@ const (
 
 var (
 	ErrWrongPassword  = errors.New("auth: wrong password")
-	ErrWeakPassword   = errors.New("auth: password too short")
+	ErrWeakPassword   = errors.New("auth: a password must be 8 to 1024 characters")
 	ErrAlreadyEnabled = errors.New("auth: password lock is already on")
 )
 
@@ -102,8 +102,8 @@ func (s *Store) Check(ctx context.Context, pw string) bool {
 // mode with a new calendar token. It refuses while the lock is already on
 // (use ChangePassword).
 func (s *Store) EnablePassword(ctx context.Context, pw string) error {
-	if len([]rune(pw)) < MinPasswordLen {
-		return ErrWeakPassword
+	if err := CheckNewPassword(pw); err != nil {
+		return err
 	}
 	if m, err := s.Mode(ctx); err != nil {
 		return err
@@ -146,8 +146,8 @@ func (s *Store) ChangePassword(ctx context.Context, current, next, keepToken str
 	if !s.Check(ctx, current) {
 		return ErrWrongPassword
 	}
-	if len([]rune(next)) < MinPasswordLen {
-		return ErrWeakPassword
+	if err := CheckNewPassword(next); err != nil {
+		return err
 	}
 	enc, err := HashPassword(next)
 	if err != nil {

@@ -1,10 +1,14 @@
 package web
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -357,5 +361,117 @@ func TestLogoutWithoutSession(t *testing.T) {
 	}
 	if got := e.serve(formReq("POST", "/logout/all", url.Values{})); got.Code != http.StatusUnauthorized {
 		t.Errorf("anonymous logout all: %d", got.Code)
+	}
+}
+
+// TestSecurityThrottleGroupsIPv6: wrong current passwords count per client
+// address like failed logins, IPv6 clients per /64: six addresses of one /64
+// share one count, so the sixth attempt waits (Retry-After rounded up like
+// the login's). Each failure is logged with the address.
+func TestSecurityThrottleGroupsIPv6(t *testing.T) {
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	e := newEnv(t)
+	e.lock(t)
+	a := e.login(t)
+	from := func(i int, pw string) *httptest.ResponseRecorder {
+		r := formReq("POST", "/settings/security/disable", url.Values{"current": {pw}})
+		r.RemoteAddr = fmt.Sprintf("[2001:db8:1:2::%x]:1", i+1)
+		return e.serve(withCookie(r, a))
+	}
+	for i := 0; i < loginMaxFailures; i++ {
+		if rec := from(i, "wrong wrong"); rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("attempt %d: %d", i, rec.Code)
+		}
+	}
+	rec := from(loginMaxFailures, testPassword)
+	if rec.Code != http.StatusTooManyRequests || e.mode(t) != auth.ModePassword {
+		t.Fatalf("sixth address of the /64: %d", rec.Code)
+	}
+	if got := rec.Header().Get("Retry-After"); got != "900" {
+		t.Errorf("Retry-After %q, want 900", got)
+	}
+	if n := strings.Count(buf.String(), "security: wrong current password from 2001:db8:1:2::"); n != loginMaxFailures {
+		t.Errorf("%d failure lines, want %d:\n%s", n, loginMaxFailures, buf.String())
+	}
+	if n := strings.Count(buf.String(), "security: refused from"); n != 1 {
+		t.Errorf("%d refusal lines, want 1", n)
+	}
+	mustNotContain(t, buf.String(), "wrong wrong")
+	// the login page keeps its own count: the address may still log in
+	r := formReq("POST", "/login", url.Values{"password": {testPassword}})
+	r.RemoteAddr = "[2001:db8:1:2::99]:1"
+	if rec := e.serve(r); rec.Code != http.StatusSeeOther {
+		t.Errorf("login from the /64: %d", rec.Code)
+	}
+}
+
+// TestLoginThrottleGroupsIPv6 pins the login side: six addresses of one /64
+// share one count.
+func TestLoginThrottleGroupsIPv6(t *testing.T) {
+	e := newEnv(t)
+	e.lock(t)
+	from := func(i int, pw string) *httptest.ResponseRecorder {
+		r := formReq("POST", "/login", url.Values{"password": {pw}})
+		r.RemoteAddr = fmt.Sprintf("[2001:db8:1:2::%x]:1", i+1)
+		return e.serve(r)
+	}
+	for i := 0; i < loginMaxFailures; i++ {
+		if rec := from(i, "wrong one!"); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: %d", i, rec.Code)
+		}
+	}
+	if rec := from(loginMaxFailures, testPassword); rec.Code != http.StatusTooManyRequests {
+		t.Errorf("sixth address of the /64: %d", rec.Code)
+	}
+}
+
+// TestSecurityNewPasswordCheckedFirst: a mismatched or badly sized new
+// password is refused before the current password is looked at, so it does
+// not count as a guess.
+func TestSecurityNewPasswordCheckedFirst(t *testing.T) {
+	e := newEnv(t)
+	e.lock(t)
+	a := e.login(t)
+	long := strings.Repeat("x", auth.MaxPasswordLen+1)
+	for i := 0; i < loginMaxFailures+2; i++ {
+		for name, form := range map[string]url.Values{
+			"mismatch": {"current": {"wrong wrong"}, "new": {"a brand new one"}, "confirm": {"a brand new two"}},
+			"short":    {"current": {"wrong wrong"}, "new": {"short"}, "confirm": {"short"}},
+			"long":     {"current": {"wrong wrong"}, "new": {long}, "confirm": {long}},
+		} {
+			if rec := e.secDo("POST", "/settings/security/password", form, a); rec.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("%s %d: %d", name, i, rec.Code)
+			}
+		}
+	}
+	next := "a brand new password"
+	rec := e.secDo("POST", "/settings/security/password", url.Values{"current": {testPassword}, "new": {next}, "confirm": {next}}, a)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("change after typos: %d", rec.Code)
+	}
+}
+
+// TestSecurityPasswordLength: too short and too long new passwords get a 422
+// with the allowed range, when enabling and when changing.
+func TestSecurityPasswordLength(t *testing.T) {
+	e := newEnv(t)
+	long := strings.Repeat("y", auth.MaxPasswordLen+1)
+	for _, pw := range []string{"short", long} {
+		rec := e.secDo("POST", "/settings/security/enable", url.Values{"password": {pw}, "confirm": {pw}}, nil)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("enable %d bytes: %d", len(pw), rec.Code)
+		}
+		mustContain(t, rec.Body.String(), "8 to 1024 characters")
+	}
+	e.lock(t)
+	a := e.login(t)
+	for _, pw := range []string{"short", long} {
+		rec := e.secDo("POST", "/settings/security/password", url.Values{"current": {testPassword}, "new": {pw}, "confirm": {pw}}, a)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("change %d bytes: %d", len(pw), rec.Code)
+		}
+		mustContain(t, rec.Body.String(), "8 to 1024 characters")
 	}
 }

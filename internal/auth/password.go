@@ -14,8 +14,21 @@ import (
 	"strings"
 )
 
-// MinPasswordLen is the shortest password the app accepts.
-const MinPasswordLen = 8
+// MinPasswordLen is the shortest password the app accepts (in characters),
+// MaxPasswordLen the longest (in bytes; bounds the hashing work).
+const (
+	MinPasswordLen = 8
+	MaxPasswordLen = maxPwLen
+)
+
+// CheckNewPassword returns ErrWeakPassword unless pw has at least
+// MinPasswordLen characters and at most MaxPasswordLen bytes.
+func CheckNewPassword(pw string) error {
+	if len([]rune(pw)) < MinPasswordLen || len(pw) > MaxPasswordLen {
+		return ErrWeakPassword
+	}
+	return nil
+}
 
 const (
 	algorithm  = "pbkdf2-sha256"

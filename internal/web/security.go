@@ -160,28 +160,38 @@ func (s *server) securityForm(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// throttleKey keeps the guesses at the current password apart from the
-// login page's, with the same limit.
-func (s *server) throttleKey(r *http.Request) string {
-	return "settings:" + auth.ClientAddr(r, s.deps.TrustedProxies)
-}
+// weakPasswordMsg refuses a new password outside the allowed length.
+var weakPasswordMsg = fmt.Sprintf("Use a password of %d to %d characters.", auth.MinPasswordLen, auth.MaxPasswordLen)
 
 // checkCurrent counts an attempt at the current password against the
-// throttle; it answers the request and returns false when the address has to
-// wait. The attempt is checked and counted in one step (Throttle.Attempt)
-// before the (slow) check; the caller resets on success with
-// s.throttle.Reset. A throttled address is logged once per wait.
+// settings throttle (its own count per client address, the same limits and
+// /64 grouping as the login page's); it answers the request and returns
+// false when the address has to wait. The attempt is checked and counted in
+// one step (Throttle.Attempt) before the (slow) check; the caller reports the
+// outcome with currentChecked. A throttled address is logged once per wait.
 func (s *server) checkCurrent(w http.ResponseWriter, r *http.Request) bool {
-	key := s.throttleKey(r)
-	if wait := s.throttle.Attempt(key); wait > 0 {
-		if s.refusals.first(key, s.now(), wait) {
-			log.Printf("security: refused from %s: too many failed attempts", logSafe(key))
+	addr := auth.ClientAddr(r, s.deps.TrustedProxies)
+	if wait := s.settingsThrottle.Attempt(addr); wait > 0 {
+		if s.refusals.first("settings "+addr, s.now(), wait) {
+			log.Printf("security: refused from %s: too many failed attempts", logSafe(addr))
 		}
-		w.Header().Set("Retry-After", fmt.Sprint(int(wait.Seconds())+1))
+		w.Header().Set("Retry-After", retryAfter(wait))
 		s.renderSecurity(w, r, http.StatusTooManyRequests, securityPage{Error: tooManyAttempts(wait)})
 		return false
 	}
 	return true
+}
+
+// currentChecked finishes a checkCurrent attempt: a wrong password is logged
+// with the address (never the password), a right one clears the count.
+func (s *server) currentChecked(r *http.Request, err error) {
+	addr := auth.ClientAddr(r, s.deps.TrustedProxies)
+	switch {
+	case errors.Is(err, auth.ErrWrongPassword):
+		log.Printf("security: wrong current password from %s", logSafe(addr))
+	case err == nil:
+		s.settingsThrottle.Reset(addr)
+	}
 }
 
 func (s *server) postSecurityEnable(w http.ResponseWriter, r *http.Request) {
@@ -201,10 +211,14 @@ func (s *server) postSecurityEnable(w http.ResponseWriter, r *http.Request) {
 		s.refuseSecurity(w, r, "The two passwords are not the same.")
 		return
 	}
+	if auth.CheckNewPassword(pw) != nil {
+		s.refuseSecurity(w, r, weakPasswordMsg)
+		return
+	}
 	if err := s.deps.Access.EnablePassword(r.Context(), pw); err != nil {
 		switch {
 		case errors.Is(err, auth.ErrWeakPassword):
-			s.refuseSecurity(w, r, fmt.Sprintf("Use a password of at least %d characters.", auth.MinPasswordLen))
+			s.refuseSecurity(w, r, weakPasswordMsg)
 		case errors.Is(err, auth.ErrAlreadyEnabled):
 			s.refuseSecurity(w, r, "The password lock is already on. Use Change password.")
 		default:
@@ -259,23 +273,29 @@ func (s *server) postSecurityPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	next := r.PostFormValue("new")
+	// the new password is checked first: a typo in it is no guess at the
+	// current one
 	if next != r.PostFormValue("confirm") {
 		s.refuseSecurity(w, r, "The two new passwords are not the same.")
+		return
+	}
+	if auth.CheckNewPassword(next) != nil {
+		s.refuseSecurity(w, r, weakPasswordMsg)
 		return
 	}
 	if !s.checkCurrent(w, r) {
 		return
 	}
 	err := s.deps.Access.ChangePassword(r.Context(), r.PostFormValue("current"), next, currentToken(r))
+	s.currentChecked(r, err)
 	switch {
 	case errors.Is(err, auth.ErrWrongPassword):
 		s.refuseSecurity(w, r, "The current password is wrong.")
 	case errors.Is(err, auth.ErrWeakPassword):
-		s.refuseSecurity(w, r, fmt.Sprintf("Use a new password of at least %d characters.", auth.MinPasswordLen))
+		s.refuseSecurity(w, r, weakPasswordMsg)
 	case err != nil:
 		s.internalError(w, r, err)
 	default:
-		s.throttle.Reset(s.throttleKey(r))
 		s.redirectSecurity(w, r, "Password changed. Every other device was logged out.")
 	}
 }
@@ -289,13 +309,13 @@ func (s *server) postSecurityDisable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := s.deps.Access.Disable(r.Context(), r.PostFormValue("current"))
+	s.currentChecked(r, err)
 	switch {
 	case errors.Is(err, auth.ErrWrongPassword):
 		s.refuseSecurity(w, r, "The current password is wrong.")
 	case err != nil:
 		s.internalError(w, r, err)
 	default:
-		s.throttle.Reset(s.throttleKey(r))
 		http.SetCookie(w, s.sessionCookie(r, "", -1))
 		s.redirectSecurity(w, r, "The password lock is off. Everyone who can reach Allister can use it again, and the plain calendar link works.")
 	}
