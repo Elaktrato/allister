@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/allister/allister/internal/auth"
 	"github.com/allister/allister/internal/library"
 	"github.com/allister/allister/internal/plugin"
 )
@@ -47,7 +48,7 @@ func (s *server) entryRoutes(reg routeRegistrar) {
 
 // muxRegistrar mounts relative patterns on a mux behind a guard.
 type muxRegistrar struct {
-	mux    *http.ServeMux
+	mux    *routeMux
 	prefix string // "" for core routes
 	guard  func(http.HandlerFunc) http.Handler
 	routes *[]string // full patterns, recorded for tests and diagnostics
@@ -154,7 +155,7 @@ func (s *server) internalError(w http.ResponseWriter, r *http.Request, err error
 //
 // The person page is guarded inside its handler by the PERSON's plugin (the
 // plugin is only known after the lookup): see getPerson.
-func (s *server) mountPlugins(mux *http.ServeMux) {
+func (s *server) mountPlugins(mux *routeMux) {
 	s.pluginRoutes = map[string][]string{}
 	for _, m := range s.deps.Registry.Manifests() {
 		routes := []string{}
@@ -205,6 +206,8 @@ type navView struct {
 	Stats    navItem
 	Calendar navItem
 	Settings navItem
+	// LogOut offers the Log out button: password mode with a session.
+	LogOut bool
 }
 
 // navCtxKey keys the plugin id a page belongs to when its path is outside
@@ -255,6 +258,7 @@ func (s *server) navItems(r *http.Request) navView {
 	v.Stats = navItem{Label: "Statistics", Href: "/stats", Icon: "bar_chart", Active: underPrefix(r.URL.Path, "/stats")}
 	v.Calendar = navItem{Label: "Calendar", Href: "/calendar", Active: underPrefix(r.URL.Path, "/calendar")}
 	v.Settings = navItem{Label: "Settings", Href: "/settings", Active: underPrefix(r.URL.Path, "/settings")}
+	_, v.LogOut = auth.UserID(r.Context())
 	return v
 }
 

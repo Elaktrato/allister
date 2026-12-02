@@ -13,6 +13,12 @@ type Config struct {
 	IGDBClientSecret string
 	SteamAPIKey      string
 	MALClientID      string
+	// TrustedProxies is TRUSTED_PROXIES: the proxies (IPs or CIDRs, comma
+	// separated) whose forwarded client address and scheme are believed.
+	TrustedProxies string
+	// ResetAccess is ALLISTER_RESET_ACCESS: when set, every start switches
+	// the password lock off.
+	ResetAccess string
 }
 
 func Load() Config {
@@ -26,6 +32,8 @@ func Load() Config {
 		IGDBClientSecret: env("IGDB_CLIENT_SECRET", ""),
 		SteamAPIKey:      env("STEAM_API_KEY", ""),
 		MALClientID:      env("MAL_CLIENT_ID", ""),
+		TrustedProxies:   env("TRUSTED_PROXIES", ""),
+		ResetAccess:      env("ALLISTER_RESET_ACCESS", ""),
 	}
 }
 

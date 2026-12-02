@@ -41,7 +41,7 @@ var listSortLabels = map[string]string{
 
 func customListURL(id int64) string { return "/lists/" + strconv.FormatInt(id, 10) }
 
-func (s *server) mountLists(mux *http.ServeMux) {
+func (s *server) mountLists(mux *routeMux) {
 	mux.HandleFunc("GET /lists", s.getLists)
 	mux.HandleFunc("POST /lists", s.postNewList)
 	h := func(f func(http.ResponseWriter, *http.Request, library.List)) http.HandlerFunc {

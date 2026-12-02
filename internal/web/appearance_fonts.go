@@ -18,7 +18,7 @@ const maxFontUpload = appearance.MaxFontBytes + 64<<10
 
 // mountFonts mounts the uploaded font routes when the server has a font
 // store (Deps.Appearance built with one).
-func (s *server) mountFonts(mux *http.ServeMux) {
+func (s *server) mountFonts(mux *routeMux) {
 	if s.appearance.Fonts() == nil {
 		return
 	}

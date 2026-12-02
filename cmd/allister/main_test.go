@@ -6,15 +6,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/allister/allister/internal/appearance"
+	"github.com/allister/allister/internal/auth"
 	"github.com/allister/allister/internal/backup"
 	"github.com/allister/allister/internal/config"
 	"github.com/allister/allister/internal/db"
@@ -316,5 +319,65 @@ func TestBackupWriterWritesTheUniversalBackup(t *testing.T) {
 	}
 	if len(head.Plugins) != 1 || head.Plugins[0].ID != "anime" || head.TimeZone != "Europe/Berlin" {
 		t.Fatalf("backup head = %+v", head)
+	}
+}
+
+// TestResetAccessOnStart: ALLISTER_RESET_ACCESS reopens a locked instance on
+// every start while it is set, logs it loudly, and reports itself as active.
+func TestResetAccessOnStart(t *testing.T) {
+	ctx := context.Background()
+	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	st := auth.NewStore(d, settings.New(d), time.Now)
+	if err := st.EnablePassword(ctx, "a long password"); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := st.CreateSession(ctx, auth.OwnerID, "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logged []string
+	logf := func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
+	// unset: nothing changes
+	active, err := applyAccessReset(ctx, "", st, logf)
+	if err != nil || active {
+		t.Fatalf("unset: %v %v", active, err)
+	}
+	if m, _ := st.Mode(ctx); m != auth.ModePassword || len(logged) != 0 {
+		t.Fatalf("unset changed the mode %q or logged %v", m, logged)
+	}
+	if _, err := applyAccessReset(ctx, "maybe", st, logf); err == nil {
+		t.Error("a bad value was accepted")
+	}
+	for _, v := range []string{"1", "true"} {
+		logged = nil
+		active, err = applyAccessReset(ctx, v, st, logf)
+		if err != nil || !active {
+			t.Fatalf("%s: %v %v", v, active, err)
+		}
+		if m, _ := st.Mode(ctx); m != auth.ModeOpen {
+			t.Errorf("%s: mode %q", v, m)
+		}
+		if _, ok, _ := st.Session(ctx, tok); ok {
+			t.Errorf("%s: session survived", v)
+		}
+		if len(logged) == 0 || !strings.Contains(strings.Join(logged, "\n"), "ALLISTER_RESET_ACCESS") {
+			t.Errorf("%s: not logged: %v", v, logged)
+		}
+	}
+	if active, err := applyAccessReset(ctx, "0", st, logf); err != nil || active {
+		t.Errorf("0: %v %v", active, err)
+	}
+}
+
+func TestTrustedProxiesConfig(t *testing.T) {
+	if _, err := trustedProxies("10.0.0.0/8, 192.168.1.1"); err != nil {
+		t.Error(err)
+	}
+	if _, err := trustedProxies("not-an-ip"); err == nil || !strings.Contains(err.Error(), "TRUSTED_PROXIES") {
+		t.Errorf("bad value: %v", err)
 	}
 }

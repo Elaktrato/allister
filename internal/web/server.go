@@ -10,12 +10,14 @@ import (
 	"log"
 	"math/rand/v2"
 	"net/http"
+	"net/netip"
 	"os"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/allister/allister/internal/appearance"
+	"github.com/allister/allister/internal/auth"
 	"github.com/allister/allister/internal/autobackup"
 	"github.com/allister/allister/internal/backup"
 	"github.com/allister/allister/internal/importer"
@@ -112,6 +114,20 @@ type Deps struct {
 	// When nil the page shows no status line or Check now button and the
 	// route answers 404.
 	SequelChecks SequelChecks
+	// Access holds the access mode, the password and the sessions (the
+	// optional password lock). When nil the server is always open (tests of
+	// other features); cmd/allister always sets it.
+	Access *auth.Store
+	// Throttle limits failed logins per client address; when nil (tests) the
+	// server builds the production one (5 per 15 minutes).
+	Throttle *auth.Throttle
+	// TrustedProxies are the proxies whose X-Forwarded-For and
+	// X-Forwarded-Proto are believed (TRUSTED_PROXIES).
+	TrustedProxies []netip.Prefix
+	// AccessReset is true while ALLISTER_RESET_ACCESS is set: the instance
+	// was reopened at start and must not be locked again (Settings >
+	// Security).
+	AccessReset bool
 }
 
 // SequelChecks is what Settings > Notifications needs from the sequel
@@ -141,9 +157,13 @@ type JobQueue interface {
 }
 
 type server struct {
-	deps  Deps
-	pages map[string]*template.Template
-	cache *detailCache
+	deps Deps
+	// mux is the router with every registered pattern recorded (tests walk
+	// them); throttle is Deps.Throttle or the default one.
+	mux      *routeMux
+	throttle *auth.Throttle
+	pages    map[string]*template.Template
+	cache    *detailCache
 	// recs caches recommendation results; recTimeout bounds one source
 	// call (tests shorten it).
 	recs       *recCache
@@ -240,7 +260,12 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 	if s.restoreMu == nil {
 		s.restoreMu = new(sync.Mutex)
 	}
-	mux := http.NewServeMux()
+	s.throttle = deps.Throttle
+	if s.throttle == nil {
+		s.throttle = auth.NewThrottle(loginMaxFailures, loginWindow, nil)
+	}
+	mux := &routeMux{ServeMux: http.NewServeMux()}
+	s.mux = mux
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("ok"))
 	})
@@ -297,7 +322,24 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 	s.mountGoals(mux)
 	s.mountPlugins(mux)
 	s.mountAppearance(mux)
-	return s, refuseCrossOrigin(mux)
+	s.mountAccess(mux)
+	return s, refuseCrossOrigin(s.guard(mux))
+}
+
+// routeMux is the server's router. It records every pattern registered on it,
+// so the tests can prove that each one sits behind the access guard.
+type routeMux struct {
+	*http.ServeMux
+	patterns []string
+}
+
+func (m *routeMux) Handle(pattern string, h http.Handler) {
+	m.patterns = append(m.patterns, pattern)
+	m.ServeMux.Handle(pattern, h)
+}
+
+func (m *routeMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Request)) {
+	m.Handle(pattern, http.HandlerFunc(h))
 }
 
 // isPartialRequest reports whether r is an htmx request that wants only a

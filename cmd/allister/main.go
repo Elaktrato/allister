@@ -4,13 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -18,6 +21,7 @@ import (
 	_ "time/tzdata" // the distroless image has no zone database
 
 	"github.com/allister/allister/internal/appearance"
+	"github.com/allister/allister/internal/auth"
 	"github.com/allister/allister/internal/autobackup"
 	"github.com/allister/allister/internal/backup"
 	"github.com/allister/allister/internal/config"
@@ -64,6 +68,17 @@ func run() error {
 	defer stopWorker()
 
 	settingsStore := settings.New(database)
+	// The optional password lock: TRUSTED_PROXIES must parse, and
+	// ALLISTER_RESET_ACCESS reopens a locked instance on every start while set.
+	trusted, err := trustedProxies(cfg.TrustedProxies)
+	if err != nil {
+		return err
+	}
+	access := auth.NewStore(database, settingsStore, time.Now)
+	accessReset, err := applyAccessReset(sigCtx, cfg.ResetAccess, access, log.Printf)
+	if err != nil {
+		return err
+	}
 	// The stored value of a named credential field wins; when none is saved
 	// the environment still supplies one. Resolved per request, so a key saved
 	// in the settings takes effect without a restart. A lookup failure is
@@ -220,7 +235,11 @@ func run() error {
 		},
 	})
 	var wg sync.WaitGroup
-	wg.Add(6)
+	wg.Add(7)
+	go func() {
+		defer wg.Done()
+		pruneSessionsLoop(workerCtx, access)
+	}()
 	go func() {
 		defer wg.Done()
 		sequels.Run(workerCtx)
@@ -283,6 +302,11 @@ func run() error {
 			// Settings > Notifications: the test button and the last delivery
 			Notifier:     notifier,
 			SequelChecks: sequels,
+			// the password lock (off by default); the login throttle is the
+			// web layer's default (5 failures per address per 15 minutes)
+			Access:         access,
+			TrustedProxies: trusted,
+			AccessReset:    accessReset,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
@@ -295,6 +319,58 @@ func run() error {
 	// a pending sync digest is dropped (the jobs page shows the failures)
 	syncDigest.Stop()
 	return err
+}
+
+// trustedProxies parses TRUSTED_PROXIES; a bad value stops the start.
+func trustedProxies(v string) ([]netip.Prefix, error) {
+	p, err := auth.ParseTrustedProxies(v)
+	if err != nil {
+		return nil, fmt.Errorf("TRUSTED_PROXIES: %w", err)
+	}
+	return p, nil
+}
+
+// applyAccessReset applies ALLISTER_RESET_ACCESS (value v): when set to a
+// true value, the password lock is switched off (open mode, no password, no
+// sessions, no calendar token) and a warning is logged, on every start while
+// it is set. It reports whether the reset is active; Settings > Security then
+// refuses to lock again. A value that is not a boolean stops the start.
+func applyAccessReset(ctx context.Context, v string, st *auth.Store, logf func(string, ...any)) (bool, error) {
+	if v == "" {
+		return false, nil
+	}
+	on, err := strconv.ParseBool(v)
+	if err != nil {
+		return false, fmt.Errorf("ALLISTER_RESET_ACCESS: %q is not 1 or 0", v)
+	}
+	if !on {
+		return false, nil
+	}
+	if err := st.Reset(ctx); err != nil {
+		return false, fmt.Errorf("ALLISTER_RESET_ACCESS: %w", err)
+	}
+	logf("WARNING: ALLISTER_RESET_ACCESS is set: the password lock is off and every session has ended. Remove the variable and restart to be able to lock Allister again.")
+	return true, nil
+}
+
+// sessionPruneEvery is how often expired sessions are deleted.
+const sessionPruneEvery = time.Hour
+
+// pruneSessionsLoop deletes expired sessions hourly until ctx ends (a lookup
+// refuses them anyway; this only keeps the table small).
+func pruneSessionsLoop(ctx context.Context, st *auth.Store) {
+	t := time.NewTicker(sessionPruneEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		if err := st.PruneExpired(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("sessions: prune: %v", err)
+		}
+	}
 }
 
 // Image sweep schedule: the first sweep shortly after start, then daily.

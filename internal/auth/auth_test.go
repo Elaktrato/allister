@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -297,4 +298,13 @@ func TestThrottleConcurrent(t *testing.T) {
 		}(g)
 	}
 	wg.Wait()
+}
+
+func TestUserContext(t *testing.T) {
+	if _, ok := UserID(context.Background()); ok {
+		t.Error("empty context has a user")
+	}
+	if id, ok := UserID(WithUser(context.Background(), 7)); !ok || id != 7 {
+		t.Errorf("got %d %v", id, ok)
+	}
 }

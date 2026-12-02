@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/allister/allister/internal/appearance"
+	"github.com/allister/allister/internal/auth"
 	"github.com/allister/allister/internal/db"
 	"github.com/allister/allister/internal/importer"
 	"github.com/allister/allister/internal/jobs"
@@ -89,6 +90,8 @@ type env struct {
 	reg *plugin.Registry
 	// lib is the server's library (for seeding items of any plugin).
 	lib *library.Library
+	// acc is the access store (password lock, sessions).
+	acc *auth.Store
 }
 
 func newEnv(t *testing.T) *env { return newEnvWith(t, nil) }
@@ -113,6 +116,11 @@ func newEnvWith(t *testing.T, mk func(es plugin.EnabledStore) *plugin.Registry) 
 	}
 	e.lib = library.New(d, e.reg)
 	fonts := appearance.NewFontStore(d, filepath.Join(filepath.Dir(e.covers), "fonts"))
+	e.acc = auth.NewStore(d, e.set, func() time.Time { return *e.now })
+	trusted, err := auth.ParseTrustedProxies("10.0.0.0/8")
+	if err != nil {
+		t.Fatal(err)
+	}
 	imports := importer.New(importer.Deps{DB: d, Library: e.lib, Registry: e.reg, Queue: e.jobs, SyncJobs: testSyncJobs()})
 	e.srv, e.h = newServer(Deps{
 		Imports:  imports,
@@ -121,6 +129,7 @@ func newEnvWith(t *testing.T, mk func(es plugin.EnabledStore) *plugin.Registry) 
 			return "scheduled_import", map[string]string{"plugin_id": pluginID, "importer_id": importerID}
 		},
 		Registry: e.reg, Library: e.lib, Appearance: appearance.NewService(e.set, fonts),
+		Access: e.acc, Throttle: auth.NewThrottle(5, 15*time.Minute, func() time.Time { return *e.now }), TrustedProxies: trusted,
 	}, func() time.Time { return *e.now })
 	return e
 }

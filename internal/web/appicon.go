@@ -278,7 +278,7 @@ func serveVersioned(w http.ResponseWriter, r *http.Request, version, ctype strin
 
 // mountIcons mounts the logo, favicons and the web app manifest. They are
 // public paths (see publicPaths).
-func (s *server) mountIcons(mux *http.ServeMux) {
+func (s *server) mountIcons(mux *routeMux) {
 	for path, a := range iconAssets {
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
 			// one snapshot: the version and the colours come from the same state

@@ -74,7 +74,7 @@ type goalsPage struct {
 
 func goalsURL(year int) string { return "/goals?year=" + strconv.Itoa(year) }
 
-func (s *server) mountGoals(mux *http.ServeMux) {
+func (s *server) mountGoals(mux *routeMux) {
 	mux.HandleFunc("GET /goals", s.getGoals)
 	mux.HandleFunc("POST /goals", s.postGoal)
 	mux.HandleFunc("POST /goals/{id}/delete", s.postGoalDelete)

@@ -1,6 +1,7 @@
 {{/* The sidebar (a top bar on small screens): one row per enabled plugin,
      the Lists group (the overview, each custom list, "New list"),
-     Statistics, Calendar and Settings at the bottom. Rendered per request
+     Statistics, Calendar and Settings at the bottom (and Log out with a
+     session of the password lock). Rendered per request
      into base.html's header (see executeFor); exactly one row carries
      aria-current="page". */}}
 <div class="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 lg:h-full lg:flex-col lg:flex-nowrap lg:items-stretch lg:gap-0 lg:px-3 lg:py-5">
@@ -21,6 +22,7 @@
       <li>{{template "nav_row" .Stats}}</li>
       <li>{{template "nav_row" .Calendar}}</li>
       <li>{{template "nav_row" .Settings}}</li>
+      {{if .LogOut}}<li><form method="post" action="/logout"><button type="submit" class="group flex w-full items-center gap-3 rounded-md px-2.5 py-1.5 text-sm font-medium text-slate-400 hover:bg-slate-800/60 hover:text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:px-3 lg:py-2"><span class="icon text-slate-500 group-hover:text-slate-300" aria-hidden="true">logout</span><span>Log out</span></button></form></li>{{end}}
     </ul>
   </nav>
 </div>
