@@ -109,6 +109,34 @@
     }
   });
 
+  // A button marked data-copy="<input id>" copies that input's value
+  // (Settings > Security: the calendar link) and shows data-copied-label for
+  // a moment. Without the clipboard API the text is selected instead.
+  document.addEventListener("click", function (event) {
+    var btn = event.target.closest("[data-copy]");
+    if (!btn) {
+      return;
+    }
+    var field = document.getElementById(btn.getAttribute("data-copy"));
+    if (!field) {
+      return;
+    }
+    var label = btn.textContent;
+    var done = function () {
+      btn.textContent = btn.getAttribute("data-copied-label") || label;
+      setTimeout(function () {
+        btn.textContent = label;
+      }, 1500);
+    };
+    field.focus();
+    field.select();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(field.value).then(done, function () {});
+    } else if (document.execCommand && document.execCommand("copy")) {
+      done();
+    }
+  });
+
   // Enter in a search marked data-search-only (the pickers inside the series
   // dialog) runs its htmx search instead of submitting the enclosing form.
   document.addEventListener("keydown", function (event) {

@@ -1,0 +1,99 @@
+{{define "title"}}Security - Allister{{end}}
+{{define "content"}}
+<div class="md:flex md:items-start md:gap-8">
+  {{settingsTabsMarker}}
+  <div class="min-w-0 flex-1">
+    <h1 class="mb-2 text-2xl font-semibold">Security</h1>
+    <p class="mb-6 max-w-2xl text-sm text-slate-300">By default anyone who can reach Allister can use it. With the password lock on, every page asks for the password first. Calendar apps cannot log in, so they use a private link instead.</p>
+    {{if .Error}}
+    <div class="mb-4 max-w-2xl rounded border border-amber-700 bg-amber-950 p-3 text-amber-200" role="alert">
+      <p class="break-words">{{.Error}}</p>
+    </div>
+    {{end}}
+    {{if .Notice}}
+    <div class="mb-4 max-w-2xl rounded border border-emerald-500 bg-slate-900 p-3 text-slate-200" role="status" data-notice>
+      <p class="break-words">{{.Notice}}</p>
+    </div>
+    {{end}}
+    {{if .ProxyWarning}}
+    <div class="mb-4 max-w-2xl rounded border border-amber-700 bg-amber-950 p-3 text-sm text-amber-200" role="note" data-proxy-warning>
+      <p>This request came through a reverse proxy that Allister does not trust. The login limit (5 wrong passwords per 15 minutes) then sees every visitor as the proxy, so one person can lock everyone out. Set <code>TRUSTED_PROXIES</code> to the proxy's address (for example <code>TRUSTED_PROXIES=172.16.0.0/12</code>) and restart.</p>
+    </div>
+    {{end}}
+
+    <section aria-labelledby="security-mode-heading" class="mb-8 max-w-2xl">
+      <h2 id="security-mode-heading" class="mb-2 text-lg font-semibold">Password lock: {{if .Locked}}on{{else}}off{{end}}</h2>
+      {{if .Locked}}
+      <form method="post" action="/settings/security/disable" class="flex flex-col gap-3 text-sm" autocomplete="off">
+        <label class="flex flex-col gap-1"><span class="text-slate-300">Current password</span>
+          <input type="password" name="current" required autocomplete="current-password" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+        <div><button type="submit" class="rounded-md border border-slate-700 px-3 py-2 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Turn the lock off</button></div>
+      </form>
+      {{else if .Reset}}
+      <p class="rounded border border-amber-700 bg-amber-950 p-3 text-sm text-amber-200" role="note" data-reset-note>The password lock was reset by <code>ALLISTER_RESET_ACCESS</code>. Remove that variable and restart Allister to lock again.</p>
+      {{else}}
+      <p class="mb-3 text-sm text-slate-300">Choose a password of at least {{.MinLen}} characters. You stay logged in on this device. Existing calendar subscriptions stop working until you give them the new calendar link.</p>
+      <form method="post" action="/settings/security/enable" class="flex flex-col gap-3 text-sm" autocomplete="off">
+        <label class="flex flex-col gap-1"><span class="text-slate-300">Password</span>
+          <input type="password" name="password" required minlength="{{.MinLen}}" autocomplete="new-password" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+        <label class="flex flex-col gap-1"><span class="text-slate-300">Repeat the password</span>
+          <input type="password" name="confirm" required minlength="{{.MinLen}}" autocomplete="new-password" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+        <div><button type="submit" class="rounded-md bg-indigo-600 px-3 py-2 font-medium text-white hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Turn the lock on</button></div>
+      </form>
+      {{end}}
+    </section>
+
+    {{if .Locked}}
+    <section aria-labelledby="security-password-heading" class="mb-8 max-w-2xl">
+      <h2 id="security-password-heading" class="mb-2 text-lg font-semibold">Change password</h2>
+      <p class="mb-3 text-sm text-slate-300">Every other device is logged out.</p>
+      <form method="post" action="/settings/security/password" class="flex flex-col gap-3 text-sm" autocomplete="off">
+        <label class="flex flex-col gap-1"><span class="text-slate-300">Current password</span>
+          <input type="password" name="current" required autocomplete="current-password" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+        <label class="flex flex-col gap-1"><span class="text-slate-300">New password</span>
+          <input type="password" name="new" required minlength="{{.MinLen}}" autocomplete="new-password" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+        <label class="flex flex-col gap-1"><span class="text-slate-300">Repeat the new password</span>
+          <input type="password" name="confirm" required minlength="{{.MinLen}}" autocomplete="new-password" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+        <div><button type="submit" class="rounded-md bg-indigo-600 px-3 py-2 font-medium text-white hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Change password</button></div>
+      </form>
+    </section>
+
+    <section aria-labelledby="security-calendar-heading" class="mb-8 max-w-2xl">
+      <h2 id="security-calendar-heading" class="mb-2 text-lg font-semibold">Calendar link</h2>
+      <p class="mb-3 text-sm text-slate-300">Subscribe your calendar app to this link. Anyone who has it can read your release calendar, so keep it private.</p>
+      {{if .CalendarURL}}
+      <div class="mb-3 flex flex-col gap-2 text-sm sm:flex-row sm:items-center">
+        <input id="calendar-link" type="text" readonly value="{{.CalendarURL}}" aria-label="Calendar link" class="w-full min-w-0 rounded-md border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-slate-200 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+        <button type="button" data-copy="calendar-link" data-copied-label="Copied" class="shrink-0 rounded-md border border-slate-700 px-3 py-2 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Copy</button>
+      </div>
+      {{end}}
+      <form method="post" action="/settings/security/calendar" class="text-sm">
+        <button type="submit" class="rounded-md border border-slate-700 px-3 py-2 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">New link</button>
+        <span class="ml-2 text-slate-400">The old link stops working.</span>
+      </form>
+    </section>
+
+    <section aria-labelledby="security-sessions-heading" class="mb-8 max-w-2xl">
+      <h2 id="security-sessions-heading" class="mb-2 text-lg font-semibold">Logged-in devices</h2>
+      <ul class="mb-4 divide-y divide-slate-800 rounded border border-slate-800 text-sm" data-sessions>
+        {{range .Sessions}}
+        <li class="flex flex-wrap items-center justify-between gap-2 p-3">
+          <div class="min-w-0">
+            <p class="break-words text-slate-100">{{.Label}}{{if .ThisDevice}} <span class="text-emerald-400">This device</span>{{end}}</p>
+            <p class="text-xs text-slate-400">Logged in {{.Created}} · last used {{.LastUsed}}</p>
+          </div>
+          <form method="post" action="/settings/security/sessions/{{.Hash}}/logout">
+            <button type="submit" class="rounded-md border border-slate-700 px-3 py-1.5 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Log out</button>
+          </form>
+        </li>
+        {{end}}
+      </ul>
+      <form method="post" action="/logout/all" class="text-sm">
+        <button type="submit" class="rounded-md border border-slate-700 px-3 py-2 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Log out everywhere</button>
+        <span class="ml-2 text-slate-400">Including this device.</span>
+      </form>
+    </section>
+    {{end}}
+  </div>
+</div>
+{{end}}

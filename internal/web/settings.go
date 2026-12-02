@@ -332,12 +332,13 @@ func (s *server) importAvailable() bool {
 
 // settingsTabsView is the data of the settings section tabs.
 type settingsTabsView struct {
-	Current string // the section of the page shown (settingsSection)
-	Import  bool   // the Import tab is offered
+	Current  string // the section of the page shown (settingsSection)
+	Import   bool   // the Import tab is offered
+	Security bool   // the Security tab is offered (the access store is wired)
 }
 
 // settingsSections are the paths of the settings section pages.
-var settingsSections = []string{"/settings", "/settings/appearance", "/settings/plugins", "/settings/import", "/settings/tags", "/settings/backup", "/settings/notify"}
+var settingsSections = []string{"/settings", "/settings/appearance", "/settings/plugins", "/settings/import", "/settings/tags", "/settings/backup", "/settings/notify", "/settings/security"}
 
 // settingsSection is the section a settings path belongs to: the longest
 // section path it is or lies under, so a page answering a POST below its
@@ -357,7 +358,7 @@ func settingsSection(path string) string {
 // import of a plugin switched off meanwhile is still reported there).
 func (s *server) settingsTabs(r *http.Request) settingsTabsView {
 	cur := settingsSection(r.URL.Path)
-	return settingsTabsView{Current: cur, Import: s.importAvailable() || (s.deps.Imports != nil && cur == "/settings/import")}
+	return settingsTabsView{Current: cur, Security: s.securityAvailable(), Import: s.importAvailable() || (s.deps.Imports != nil && cur == "/settings/import")}
 }
 
 // settingsTab is one rendered section tab.

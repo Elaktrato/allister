@@ -142,7 +142,7 @@ func routePath(pattern string) (method, path string) {
 
 func isPublicPattern(pattern string) bool {
 	switch pattern {
-	case "GET /healthz", "GET /static/", "GET /login", "POST /login", "GET /appearance.css":
+	case "GET /healthz", "GET /static/", "GET /login", "POST /login", "POST /logout", "GET /appearance.css":
 		return true
 	}
 	for _, p := range publicPaths {

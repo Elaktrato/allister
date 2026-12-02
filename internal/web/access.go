@@ -39,11 +39,13 @@ const (
 // the health check, the icons and manifest (publicPaths), the static files
 // (CSS, JS, fonts: no user data), the theme stylesheet the login page needs
 // (colours and font names only; the icons already carry the colours) and the
-// login page itself. Everything else needs a session.
+// login page itself. POST /logout is public too: it only ends the session
+// the request carries, so an expired one still lands on the login page.
+// Everything else needs a session.
 var publicPatterns = func() map[string]bool {
 	m := map[string]bool{
 		"GET /healthz": true, "GET /static/": true, "GET /appearance.css": true,
-		"GET /login": true, "POST /login": true,
+		"GET /login": true, "POST /login": true, "POST /logout": true,
 	}
 	for _, p := range publicPaths {
 		m["GET "+p] = true
@@ -312,7 +314,8 @@ func (s *server) postLogin(w http.ResponseWriter, r *http.Request) {
 	redirect(w, next)
 }
 
-// postLogout ends this session.
+// postLogout ends the session of the request. It is public (see
+// publicPatterns): without a valid session it only clears the cookie.
 func (s *server) postLogout(w http.ResponseWriter, r *http.Request) {
 	if !s.locked(r) {
 		redirect(w, "/")
