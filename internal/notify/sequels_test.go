@@ -22,6 +22,7 @@ type seqLib struct {
 	missing  []library.MissingSequel
 	marked   []library.SequelKey
 	askedFor [][]string
+	langs    []string // the title language asked for each missing row
 }
 
 func (f *seqLib) SequelChainEnds(_ context.Context, ids []string) ([]library.ChainEnd, error) {
@@ -29,9 +30,11 @@ func (f *seqLib) SequelChainEnds(_ context.Context, ids []string) ([]library.Cha
 	return f.ends, nil
 }
 
-func (f *seqLib) MissingSequels(context.Context, []string) ([]library.MissingSequel, error) {
+func (f *seqLib) MissingSequels(_ context.Context, _ []string, titleLang func(string) string) ([]library.MissingSequel, error) {
 	var out []library.MissingSequel
+	f.langs = nil
 	for _, m := range f.missing {
+		f.langs = append(f.langs, titleLang(m.PluginID))
 		done := false
 		for _, k := range f.marked {
 			done = done || k == m.Key()
@@ -50,32 +53,42 @@ func (f *seqLib) MarkSequelsNotified(_ context.Context, keys []library.SequelKey
 
 // memSettings is an in-memory settings store (key/values and the config).
 type memSettings struct {
-	kv   map[string]string
-	cfg  settings.NotifyConfig
-	hide map[string]bool
+	failSet map[string]bool // keys whose next Set fails once
+	lang    map[string]string
+	kv      map[string]string
+	cfg     settings.NotifyConfig
+	hide    map[string]bool
 }
 
 func (m *memSettings) Get(_ context.Context, k string) (string, bool, error) {
 	v, ok := m.kv[k]
 	return v, ok, nil
 }
-func (m *memSettings) Set(_ context.Context, k, v string) error { m.kv[k] = v; return nil }
+func (m *memSettings) Set(_ context.Context, k, v string) error {
+	if m.failSet[k] {
+		delete(m.failSet, k)
+		return errors.New("db locked")
+	}
+	m.kv[k] = v
+	return nil
+}
 func (m *memSettings) NotifyConfig(context.Context) (settings.NotifyConfig, error) {
 	return m.cfg, nil
 }
-func (m *memSettings) TitleLang(context.Context, string) string    { return "" }
-func (m *memSettings) HideAdult(_ context.Context, id string) bool { return m.hide[id] }
+func (m *memSettings) TitleLang(_ context.Context, id string) string { return m.lang[id] }
+func (m *memSettings) HideAdult(_ context.Context, id string) bool   { return m.hide[id] }
 
 type seqEnv struct {
-	t    *testing.T
-	lib  *seqLib
-	st   *memSettings
-	out  *sink
-	now  time.Time
-	jobs int // pending jobs
-	enq  []any
-	c    *SequelChecker
-	reg  *plugin.Registry
+	t     *testing.T
+	lib   *seqLib
+	st    *memSettings
+	out   *sink
+	now   time.Time
+	queue []jobs.SequelCheckPayload // pending and running jobs
+	enq   []any
+	at    []time.Time // run_after of each enqueued job
+	c     *SequelChecker
+	reg   *plugin.Registry
 }
 
 func newSeqEnv(t *testing.T) *seqEnv {
@@ -105,16 +118,17 @@ func newSeqEnv(t *testing.T) *seqEnv {
 func (e *seqEnv) checker() *SequelChecker {
 	return NewSequelChecker(SequelDeps{
 		Library: e.lib, Settings: e.st, Plugins: e.reg, Out: e.out,
-		Enqueue: func(_ context.Context, kind string, payload any) error {
+		EnqueueAt: func(_ context.Context, kind string, payload any, at time.Time) error {
 			if kind != jobs.KindSequelCheck {
 				e.t.Errorf("job kind %q", kind)
 			}
 			e.enq = append(e.enq, payload)
-			e.jobs++
+			e.at = append(e.at, at)
+			e.queue = append(e.queue, payload.(jobs.SequelCheckPayload))
 			return nil
 		},
-		Pending: func(context.Context) (int, error) { return e.jobs, nil },
-		Now:     func() time.Time { return e.now },
+		Queued: func(context.Context) ([]jobs.SequelCheckPayload, error) { return e.queue, nil },
+		Now:    func() time.Time { return e.now },
 	})
 }
 
@@ -164,7 +178,7 @@ func TestSequelCheckerFirstRunDigest(t *testing.T) {
 	if len(e.out.events) != 0 {
 		t.Fatal("sent before the jobs finished")
 	}
-	e.jobs = 0
+	e.queue = nil
 	got := e.tick()
 	want := Event{Type: Sequel, Title: "2 sequels you don't have yet",
 		Message: "Alpha: sequel Alpha 2 — Year: 2027, Status: announced\nBeta: sequel Beta 2"}
@@ -187,7 +201,7 @@ func TestSequelCheckerWeekly(t *testing.T) {
 	e := newSeqEnv(t)
 	e.advance(time.Hour)
 	e.tick() // starts the first run
-	e.jobs = 0
+	e.queue = nil
 	e.tick() // completes it
 	last := e.now
 	e.lib.missing = []library.MissingSequel{sequelRow("Alpha", "Alpha 2", "show", "a2", nil)}
@@ -201,7 +215,7 @@ func TestSequelCheckerWeekly(t *testing.T) {
 	if len(e.enq) != 4 {
 		t.Fatalf("no run after 7 days: %d jobs", len(e.enq))
 	}
-	e.jobs = 0
+	e.queue = nil
 	got := e.tick()
 	if len(got) != 1 || got[0].Title != "New sequel" || got[0].Message != "Alpha: sequel Alpha 2" {
 		t.Fatalf("later run %+v", got)
@@ -238,7 +252,7 @@ func TestSequelCheckerSwitchedOffMidRun(t *testing.T) {
 		t.Fatal("run not started")
 	}
 	e.st.cfg.Sequel = false
-	e.jobs = 0
+	e.queue = nil
 	if got := e.tick(); len(got) != 0 {
 		t.Fatalf("sent while off: %v", got)
 	}
@@ -252,7 +266,7 @@ func TestSequelCheckerSwitchedOffMidRun(t *testing.T) {
 	e.st.cfg.Sequel = true
 	e.advance(time.Hour)
 	e.tick()
-	e.jobs = 0
+	e.queue = nil
 	got := e.tick()
 	if len(got) != 1 || got[0].Title != "1 sequel you don't have yet" {
 		t.Fatalf("after switching on: %+v", got)
@@ -276,7 +290,7 @@ func TestSequelCheckerResumesAfterRestart(t *testing.T) {
 	if len(e.enq) != 2 || len(e.out.events) != 0 {
 		t.Fatalf("restarted or sent early: %d jobs, %v", len(e.enq), e.out.events)
 	}
-	e.jobs = 0
+	e.queue = nil
 	got := e.tick()
 	if len(got) != 1 || got[0].Title != "1 sequel you don't have yet" {
 		t.Fatalf("after restart %+v (nothing was recorded as completed: still the first run)", got)
@@ -299,7 +313,7 @@ func TestSequelCheckerHidesAdultAndDisabled(t *testing.T) {
 	e.st.hide["tv"] = true
 	e.advance(time.Hour)
 	e.tick()
-	e.jobs = 0
+	e.queue = nil
 	got := e.tick()
 	if len(got) != 1 || got[0].Title != "1 sequel you don't have yet" || got[0].Message != "Alpha: sequel Shown 2" {
 		t.Fatalf("got %+v", got)
@@ -311,7 +325,7 @@ func TestSequelCheckerHidesAdultAndDisabled(t *testing.T) {
 	e.st.hide["tv"] = false
 	e.advance(7 * 24 * time.Hour)
 	e.tick()
-	e.jobs = 0
+	e.queue = nil
 	got = e.tick()
 	if len(got) != 1 || !strings.Contains(got[0].Message, "Adult 2") {
 		t.Fatalf("adult not alerted when shown: %+v", got)
@@ -322,7 +336,7 @@ func TestSequelCheckerNothingFoundSendsNothing(t *testing.T) {
 	e := newSeqEnv(t)
 	e.advance(time.Hour)
 	e.tick()
-	e.jobs = 0
+	e.queue = nil
 	if got := e.tick(); len(got) != 0 {
 		t.Fatalf("sent %v", got)
 	}
@@ -348,7 +362,7 @@ func TestSequelMessageCap(t *testing.T) {
 	}
 	e.advance(time.Hour)
 	e.tick()
-	e.jobs = 0
+	e.queue = nil
 	got := e.tick()
 	if len(got) != 1 || got[0].Title != "25 sequels you don't have yet" {
 		t.Fatalf("got %+v", got)
@@ -380,7 +394,7 @@ func TestSequelCheckerRunTimesOut(t *testing.T) {
 	e.lib.missing = []library.MissingSequel{sequelRow("Alpha", "Alpha 2", "show", "a2", nil)}
 	e.advance(time.Hour)
 	e.tick()
-	e.jobs = 1 // a gated job that never finishes
+	e.queue = []jobs.SequelCheckPayload{{ItemID: 1, PluginID: "tv"}} // a job that never finishes
 	e.advance(24*time.Hour - time.Second)
 	if got := e.tick(); len(got) != 0 || !e.c.Status(context.Background()).Running {
 		t.Fatalf("finished early: %v", got)
@@ -403,11 +417,11 @@ func TestSequelCheckerEnqueueFailureRetries(t *testing.T) {
 	e := newSeqEnv(t)
 	fail := true
 	deps := e.c.d
-	deps.Enqueue = func(context.Context, string, any) error {
+	deps.EnqueueAt = func(context.Context, string, any, time.Time) error {
 		if fail {
 			return errors.New("db locked")
 		}
-		e.jobs++
+		e.queue = append(e.queue, jobs.SequelCheckPayload{ItemID: 1, PluginID: "tv"})
 		return nil
 	}
 	e.c = NewSequelChecker(deps)
@@ -420,7 +434,144 @@ func TestSequelCheckerEnqueueFailureRetries(t *testing.T) {
 	}
 	fail = false
 	e.tick()
-	if e.jobs != 2 || !e.c.Status(context.Background()).Running {
-		t.Fatalf("not retried: %d jobs", e.jobs)
+	if len(e.queue) != 2 || !e.c.Status(context.Background()).Running {
+		t.Fatalf("not retried: %d jobs", len(e.queue))
+	}
+}
+
+func TestSequelRunsAreSpacedOut(t *testing.T) {
+	e := newSeqEnv(t)
+	e.lib.ends = nil
+	for i := 1; i <= 4; i++ {
+		e.lib.ends = append(e.lib.ends, library.ChainEnd{ItemID: int64(i), PluginID: "tv"})
+	}
+	e.advance(time.Hour)
+	e.tick()
+	if len(e.at) != 4 {
+		t.Fatalf("enqueued %d", len(e.at))
+	}
+	for i, at := range e.at {
+		if want := e.now.Add(time.Duration(i) * 10 * time.Second); !at.Equal(want) {
+			t.Errorf("job %d run_after = %v, want %v", i, at, want)
+		}
+	}
+}
+
+func TestSequelLeftoverJobsAreNotQueuedAgain(t *testing.T) {
+	e := newSeqEnv(t)
+	e.queue = []jobs.SequelCheckPayload{{ItemID: 1, PluginID: "tv"}} // left over, still queued
+	e.advance(time.Hour)
+	e.tick()
+	if len(e.enq) != 1 || e.enq[0] != (jobs.SequelCheckPayload{ItemID: 2, PluginID: "tv"}) {
+		t.Fatalf("enqueued %+v, want only item 2", e.enq)
+	}
+	if !e.at[0].Equal(e.now) {
+		t.Errorf("the first new job is not delayed: %v", e.at[0])
+	}
+	if st := e.c.Status(context.Background()); !st.Running || e.st.kv[keySequelAsked] != "2" {
+		t.Fatalf("status %+v, asked %q", st, e.st.kv[keySequelAsked])
+	}
+	// everything already queued: the run still starts (and finishes with the queue)
+	e2 := newSeqEnv(t)
+	e2.queue = []jobs.SequelCheckPayload{{ItemID: 1, PluginID: "tv"}, {ItemID: 2, PluginID: "tv"}}
+	e2.advance(time.Hour)
+	e2.tick()
+	if len(e2.enq) != 0 || !e2.c.Status(context.Background()).Running {
+		t.Fatalf("enqueued %d, status %+v", len(e2.enq), e2.c.Status(context.Background()))
+	}
+}
+
+// TestSequelFailedRunStartDoesNotRequeue: when recording the run fails after
+// the jobs were queued, the next tick does not queue them again.
+func TestSequelFailedRunStartDoesNotRequeue(t *testing.T) {
+	e := newSeqEnv(t)
+	e.st.failSet = map[string]bool{keySequelStarted: true}
+	e.advance(time.Hour)
+	if err := e.c.Tick(context.Background()); err == nil {
+		t.Fatal("no error when the run could not be recorded")
+	}
+	if len(e.enq) != 2 {
+		t.Fatalf("enqueued %d", len(e.enq))
+	}
+	e.advance(time.Minute)
+	e.tick()
+	if len(e.enq) != 2 {
+		t.Fatalf("enqueued again: %d jobs", len(e.enq))
+	}
+	if !e.c.Status(context.Background()).Running {
+		t.Fatal("run not started on the next tick")
+	}
+}
+
+// TestSequelDisabledPluginJobsDoNotBlock: jobs of a disabled plugin are held
+// by the queue and do not keep the run open.
+func TestSequelDisabledPluginJobsDoNotBlock(t *testing.T) {
+	e := newSeqEnv(t)
+	e.lib.missing = []library.MissingSequel{sequelRow("Alpha", "Alpha 2", "show", "a2", nil)}
+	e.advance(time.Hour)
+	e.tick()
+	e.queue = []jobs.SequelCheckPayload{{ItemID: 7, PluginID: "book"}} // book is disabled
+	got := e.tick()
+	if len(got) != 1 || got[0].Message != "Alpha: sequel Alpha 2" {
+		t.Fatalf("run kept open by a disabled plugin's job: %+v", got)
+	}
+	// an enabled plugin's job does hold it
+	e.advance(7 * 24 * time.Hour)
+	e.lib.missing = append(e.lib.missing, sequelRow("Beta", "Beta 2", "show", "b2", nil))
+	e.queue = nil
+	e.tick()
+	e.queue = []jobs.SequelCheckPayload{{ItemID: 1, PluginID: "tv"}}
+	if got := e.tick(); len(got) != 0 {
+		t.Fatalf("sent with a job of an enabled plugin pending: %+v", got)
+	}
+}
+
+func TestSequelLaterRunTitles(t *testing.T) {
+	e := newSeqEnv(t)
+	e.advance(time.Hour)
+	e.tick()
+	e.queue = nil
+	e.tick() // first run, nothing found
+	e.lib.missing = []library.MissingSequel{
+		sequelRow("Alpha", "Alpha 2", "show", "a2", nil),
+		sequelRow("Beta", "Beta 2", "show", "b2", nil),
+	}
+	e.advance(7 * 24 * time.Hour)
+	e.tick()
+	e.queue = nil
+	got := e.tick()
+	want := Event{Type: Sequel, Title: "2 new sequels", Message: "Alpha: sequel Alpha 2\nBeta: sequel Beta 2"}
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("got %+v\nwant %+v", got, want)
+	}
+}
+
+// TestSequelFromTitleUsesTitleLanguage: the library is asked for the finished
+// item's title in the user's title language (else the manifest's first).
+func TestSequelFromTitleUsesTitleLanguage(t *testing.T) {
+	e := newSeqEnv(t)
+	e.lib.missing = []library.MissingSequel{sequelRow("Alpha", "Alpha 2", "show", "a2", nil)}
+	e.st.lang = map[string]string{"tv": "de"}
+	e.advance(time.Hour)
+	e.tick()
+	e.queue = nil
+	e.tick()
+	if len(e.lib.langs) != 1 || e.lib.langs[0] != "de" {
+		t.Fatalf("title language asked = %v, want [de]", e.lib.langs)
+	}
+	e.st.lang = nil
+	e.advance(7 * 24 * time.Hour)
+	e.lib.marked = nil
+	e.tick()
+	e.queue = nil
+	e.tick()
+	var tv plugin.Manifest
+	for _, m := range e.reg.Manifests() {
+		if m.ID == "tv" {
+			tv = m
+		}
+	}
+	if len(e.lib.langs) != 1 || e.lib.langs[0] != defaultTitleLang(tv) {
+		t.Fatalf("default title language asked = %v, want %q", e.lib.langs, defaultTitleLang(tv))
 	}
 }

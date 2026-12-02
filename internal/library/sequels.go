@@ -269,8 +269,10 @@ next:
 // entry counts as missing) and was never alerted (MarkSequelsNotified). One
 // row per target: when several finished items list it, the first by title
 // (then id) is the one it is reported for. The order is that of the
-// finished items, then of their stored relations.
-func (l *Library) MissingSequels(ctx context.Context, pluginIDs []string) ([]MissingSequel, error) {
+// finished items, then of their stored relations. FromTitle is in the
+// language titleLang gives for the finished item's plugin (nil or "": the
+// kind's fallback order).
+func (l *Library) MissingSequels(ctx context.Context, pluginIDs []string, titleLang func(pluginID string) string) ([]MissingSequel, error) {
 	items, err := l.finishedWithSequels(ctx, pluginIDs)
 	if err != nil {
 		return nil, err
@@ -335,7 +337,11 @@ func (l *Library) MissingSequels(ctx context.Context, pluginIDs []string) ([]Mis
 		if k, ok := l.targetKind(c.f.pluginID, c.f.kind); ok {
 			fallback = k.TitleFallback
 		}
-		name[c.f.id] = ResolveTitle(titles[c.f.id], "", fallback)
+		lang := ""
+		if titleLang != nil {
+			lang = titleLang(c.f.pluginID)
+		}
+		name[c.f.id] = ResolveTitle(titles[c.f.id], lang, fallback)
 	}
 	slices.SortStableFunc(cands, func(a, b *cand) int {
 		if c := cmp.Compare(strings.ToLower(name[a.f.id]), strings.ToLower(name[b.f.id])); c != 0 {

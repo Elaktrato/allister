@@ -214,8 +214,10 @@ func run() error {
 	// minutes after start) through the job queue's pace.
 	sequels := notify.NewSequelChecker(notify.SequelDeps{
 		Library: lib, Settings: settingsStore, Plugins: registry, Out: notifier, Logf: log.Printf,
-		Enqueue: queue.Enqueue,
-		Pending: func(ctx context.Context) (int, error) { return queue.Active(ctx, jobs.KindSequelCheck) },
+		EnqueueAt: queue.EnqueueAt,
+		Queued: func(ctx context.Context) ([]jobs.SequelCheckPayload, error) {
+			return jobs.QueuedSequelChecks(ctx, queue)
+		},
 	})
 	var wg sync.WaitGroup
 	wg.Add(6)

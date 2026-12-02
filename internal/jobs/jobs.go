@@ -135,6 +135,29 @@ func (q *Queue) Active(ctx context.Context, kind string) (int, error) {
 	return n, nil
 }
 
+// ActivePayloads returns the payloads of the pending and running jobs of
+// kind, jobs dated into the future and jobs paused by the plugin gate
+// included (as Active counts them).
+func (q *Queue) ActivePayloads(ctx context.Context, kind string) ([]json.RawMessage, error) {
+	rows, err := q.db.QueryContext(ctx, `SELECT payload_json FROM jobs WHERE kind = ? AND state IN ('pending','running') ORDER BY id`, kind)
+	if err != nil {
+		return nil, fmt.Errorf("list %s jobs: %w", kind, err)
+	}
+	defer rows.Close()
+	var out []json.RawMessage
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, fmt.Errorf("list %s jobs: %w", kind, err)
+		}
+		out = append(out, json.RawMessage(p))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list %s jobs: %w", kind, err)
+	}
+	return out, nil
+}
+
 // Enqueue stores a pending job; payload is JSON-encoded.
 func (q *Queue) Enqueue(ctx context.Context, kind string, payload any) error {
 	b, err := json.Marshal(payload)

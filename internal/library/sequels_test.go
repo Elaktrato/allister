@@ -113,7 +113,7 @@ func TestMissingSequelsDedupe(t *testing.T) {
 	l := newLib(t)
 	addSeq(t, l, sequelBook("m1", "Movie", rel("sequel", "x2", "Season 2")), Completed)
 	addSeq(t, l, sequelBook("a1", "Anime One", rel("sequel", "x2", "Season 2")), Completed)
-	got, err := l.MissingSequels(bg, []string{"book"})
+	got, err := l.MissingSequels(bg, []string{"book"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestMissingSequelsItemWithoutEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	addSeq(t, l, sequelBook("a1", "One", rel("sequel", "x2", "Season 2")), Completed)
-	got, err := l.MissingSequels(bg, []string{"book"})
+	got, err := l.MissingSequels(bg, []string{"book"}, nil)
 	if err != nil || len(got) != 1 {
 		t.Fatalf("got %+v, %v; want the item without entry listed", got, err)
 	}
@@ -144,7 +144,7 @@ func TestMissingSequelsItemWithoutEntry(t *testing.T) {
 	if err := l.CreateEntry(bg, Entry{ItemID: x2, Status: Planned}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := l.MissingSequels(bg, []string{"book"}); err != nil || len(got) != 0 {
+	if got, err := l.MissingSequels(bg, []string{"book"}, nil); err != nil || len(got) != 0 {
 		t.Fatalf("got %+v, %v; want none", got, err)
 	}
 }
@@ -154,10 +154,10 @@ func TestMissingSequelsIgnoresOtherKinds(t *testing.T) {
 	addSeq(t, l, sequelBook("a1", "One",
 		rel("prequel", "p", "P"), rel("other", "o", "O"), rel("source", "s", "S"), rel("side_story", "q", "Q")), Completed)
 	addSeq(t, l, sequelBook("b1", "Active", rel("sequel", "z", "Z")), Active)
-	if got, err := l.MissingSequels(bg, []string{"book"}); err != nil || len(got) != 0 {
+	if got, err := l.MissingSequels(bg, []string{"book"}, nil); err != nil || len(got) != 0 {
 		t.Fatalf("got %+v, %v; want none", got, err)
 	}
-	if got, err := l.MissingSequels(bg, []string{"tv"}); err != nil || len(got) != 0 {
+	if got, err := l.MissingSequels(bg, []string{"tv"}, nil); err != nil || len(got) != 0 {
 		t.Fatalf("other plugin: %+v, %v", got, err)
 	}
 }
@@ -169,7 +169,7 @@ func TestMissingSequelsUnknownKind(t *testing.T) {
 	odd := rel("sequel", "x3", "Elsewhere")
 	odd.Item.Kind = "nokind"
 	addSeq(t, l, sequelBook("a1", "One", r, odd), Completed)
-	got, err := l.MissingSequels(bg, []string{"book"})
+	got, err := l.MissingSequels(bg, []string{"book"}, nil)
 	if err != nil || len(got) != 2 {
 		t.Fatalf("got %+v, %v", got, err)
 	}
@@ -202,7 +202,7 @@ func TestMissingSequelsAdultFlag(t *testing.T) {
 	r2.Item.ID = "x3"
 	r2.Item.Fields = map[string]plugin.FieldValue{"adult": {Text: "no"}}
 	addSeq(t, l, sequelBook("a1", "One", r, r2), Completed)
-	got, err := l.MissingSequels(bg, []string{"book"})
+	got, err := l.MissingSequels(bg, []string{"book"}, nil)
 	if err != nil || len(got) != 2 {
 		t.Fatalf("got %+v, %v", got, err)
 	}
@@ -225,7 +225,7 @@ func TestMarkSequelsNotified(t *testing.T) {
 	if err := l.MarkSequelsNotified(bg, nil); err != nil {
 		t.Fatal(err)
 	}
-	got, err := l.MissingSequels(bg, []string{"book"})
+	got, err := l.MissingSequels(bg, []string{"book"}, nil)
 	if err != nil || len(got) != 1 || got[0].SourceID != "x3" {
 		t.Fatalf("got %+v, %v", got, err)
 	}
@@ -248,7 +248,7 @@ func TestMissingSequelsKeyedByKind(t *testing.T) {
 	other := rel("sequel", "x2", "Two (other kind)")
 	other.Item.Kind = "nokind"
 	addSeq(t, l, sequelBook("a1", "One", rel("sequel", "x2", "Two"), other), Completed)
-	got, err := l.MissingSequels(bg, []string{"book"})
+	got, err := l.MissingSequels(bg, []string{"book"}, nil)
 	if err != nil || len(got) != 2 {
 		t.Fatalf("got %+v, %v; want both kinds", got, err)
 	}
@@ -258,7 +258,7 @@ func TestMissingSequelsKeyedByKind(t *testing.T) {
 	if err := l.MarkSequelsNotified(bg, []SequelKey{got[0].Key()}); err != nil {
 		t.Fatal(err)
 	}
-	got, err = l.MissingSequels(bg, []string{"book"})
+	got, err = l.MissingSequels(bg, []string{"book"}, nil)
 	if err != nil || len(got) != 1 || got[0].Kind != "nokind" {
 		t.Fatalf("after marking one kind: %+v, %v", got, err)
 	}
@@ -270,7 +270,27 @@ func TestSequelToItself(t *testing.T) {
 	if ends, err := l.SequelChainEnds(bg, []string{"book"}); err != nil || len(ends) != 0 {
 		t.Fatalf("chain ends = %+v, %v (item %d)", ends, err, id)
 	}
-	if got, err := l.MissingSequels(bg, []string{"book"}); err != nil || len(got) != 0 {
+	if got, err := l.MissingSequels(bg, []string{"book"}, nil); err != nil || len(got) != 0 {
 		t.Fatalf("missing = %+v, %v", got, err)
+	}
+}
+
+// TestMissingSequelsFromTitleLanguage: the finished item's title is in the
+// language given for its plugin.
+func TestMissingSequelsFromTitleLanguage(t *testing.T) {
+	l := newLib(t)
+	d := sequelBook("a1", "Dune", rel("sequel", "a2", "Dune 2"))
+	d.Titles = []plugin.Title{{Lang: "en", Text: "Dune"}, {Lang: "de", Text: "Der Wüstenplanet"}}
+	addSeq(t, l, d, Completed)
+	for lang, want := range map[string]string{"de": "Der Wüstenplanet", "en": "Dune", "": "Dune"} {
+		got, err := l.MissingSequels(bg, []string{"book"}, func(id string) string {
+			if id != "book" {
+				t.Errorf("language asked for plugin %q", id)
+			}
+			return lang
+		})
+		if err != nil || len(got) != 1 || got[0].FromTitle != want {
+			t.Fatalf("lang %q: %+v, %v; want from title %q", lang, got, err, want)
+		}
 	}
 }

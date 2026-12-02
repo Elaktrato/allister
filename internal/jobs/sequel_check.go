@@ -23,6 +23,23 @@ type SequelCheckPayload struct {
 	PluginID string `json:"plugin_id"`
 }
 
+// QueuedSequelChecks lists the payloads of the pending and running
+// sequel_check jobs (unreadable ones are skipped).
+func QueuedSequelChecks(ctx context.Context, q *Queue) ([]SequelCheckPayload, error) {
+	raw, err := q.ActivePayloads(ctx, KindSequelCheck)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SequelCheckPayload, 0, len(raw))
+	for _, r := range raw {
+		var p SequelCheckPayload
+		if json.Unmarshal(r, &p) == nil {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
 // SequelCheck returns the handler of sequel_check jobs. It asks the item's
 // source for its details once and takes only the relations from the answer
 // (library.FillFromSource: new relations are appended, a stored one only

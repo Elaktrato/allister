@@ -6,6 +6,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/allister/allister/internal/library"
 	"github.com/allister/allister/internal/plugin"
@@ -132,3 +133,28 @@ func TestQueueActiveCount(t *testing.T) {
 }
 
 func ptr(f float64) *float64 { return &f }
+
+// TestQueuedSequelChecksCountsFutureJobs: jobs dated into the future (the
+// staggered run) and jobs of another kind are told apart; Active counts the
+// future ones.
+func TestQueuedSequelChecksCountsFutureJobs(t *testing.T) {
+	d := openDB(t)
+	clk := newClock()
+	q := testQueue(t, d, clk)
+	ctx := context.Background()
+	p1, p2 := SequelCheckPayload{ItemID: 1, PluginID: "tv"}, SequelCheckPayload{ItemID: 2, PluginID: "book"}
+	if err := q.Enqueue(ctx, KindSequelCheck, p1); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.EnqueueAt(ctx, KindSequelCheck, p2, clk.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	enqueue(t, q, "other", nil)
+	if n, err := q.Active(ctx, KindSequelCheck); err != nil || n != 2 {
+		t.Fatalf("Active = %d, %v; want the future job counted", n, err)
+	}
+	got, err := QueuedSequelChecks(ctx, q)
+	if err != nil || len(got) != 2 || got[0] != p1 || got[1] != p2 {
+		t.Fatalf("QueuedSequelChecks = %+v, %v", got, err)
+	}
+}

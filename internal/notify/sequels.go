@@ -28,6 +28,9 @@ const (
 	sequelTimeout = 24 * time.Hour
 	// sequelTick is how often Run looks at the schedule and the queue.
 	sequelTick = time.Minute
+	// sequelSpacing separates the run_after of the jobs of one run, so the
+	// single worker also gets to jobs queued meanwhile (imports, syncs).
+	sequelSpacing = 10 * time.Second
 	// sequelLines caps the sequels listed in one notification.
 	sequelLines = 20
 )
@@ -52,7 +55,7 @@ var (
 // (library.Library).
 type SequelLibrary interface {
 	SequelChainEnds(ctx context.Context, pluginIDs []string) ([]library.ChainEnd, error)
-	MissingSequels(ctx context.Context, pluginIDs []string) ([]library.MissingSequel, error)
+	MissingSequels(ctx context.Context, pluginIDs []string, titleLang func(pluginID string) string) ([]library.MissingSequel, error)
 	MarkSequelsNotified(ctx context.Context, keys []library.SequelKey) error
 }
 
@@ -72,11 +75,13 @@ type SequelDeps struct {
 	Settings SequelSettings
 	Plugins  ReleasePlugins
 	Out      Sink
-	// Enqueue stores a job (jobs.Queue.Enqueue).
-	Enqueue func(ctx context.Context, kind string, payload any) error
-	// Pending counts the queued and running sequel_check jobs.
-	Pending func(ctx context.Context) (int, error)
-	Now     func() time.Time
+	// EnqueueAt stores a job that runs no earlier than at
+	// (jobs.Queue.EnqueueAt).
+	EnqueueAt func(ctx context.Context, kind string, payload any, at time.Time) error
+	// Queued lists the payloads of the pending and running sequel_check
+	// jobs, future-dated ones included (jobs.QueuedSequelChecks).
+	Queued func(ctx context.Context) ([]jobs.SequelCheckPayload, error)
+	Now    func() time.Time
 	// Wait pauses Run for d; it fails when ctx ends.
 	Wait func(ctx context.Context, d time.Duration) error
 	Logf func(string, ...any)
@@ -231,24 +236,39 @@ func (c *SequelChecker) enabledPlugins() []string {
 	return ids
 }
 
-// start enqueues one job per chain end and then records the run. When
-// chain ends exist and none could be enqueued nothing is recorded (an
-// error, so the next tick starts again); a failed single job is logged.
+// start enqueues one job per chain end that has none queued yet, each
+// sequelSpacing after the one before, and then records the run. When jobs
+// were to be queued and none could be, nothing is recorded (an error, so the
+// next tick starts again); a failed single job is logged.
 func (c *SequelChecker) start(ctx context.Context) error {
 	ends, err := c.d.Library.SequelChainEnds(ctx, c.enabledPlugins())
 	if err != nil {
 		return err
 	}
-	queued := 0
+	queued, err := c.d.Queued(ctx)
+	if err != nil {
+		return err
+	}
+	have := make(map[int64]bool, len(queued))
+	for _, p := range queued {
+		have[p.ItemID] = true
+	}
+	now := c.d.Now()
+	wanted, done := 0, 0
 	var enqErr error
 	for _, e := range ends {
-		if enqErr = c.d.Enqueue(ctx, jobs.KindSequelCheck, jobs.SequelCheckPayload{ItemID: e.ItemID, PluginID: e.PluginID}); enqErr != nil {
+		if have[e.ItemID] {
+			continue // left over from a run that did not get recorded
+		}
+		wanted++
+		at := now.Add(time.Duration(done) * sequelSpacing)
+		if enqErr = c.d.EnqueueAt(ctx, jobs.KindSequelCheck, jobs.SequelCheckPayload{ItemID: e.ItemID, PluginID: e.PluginID}, at); enqErr != nil {
 			c.d.Logf("sequel check: enqueue item %d: %v", e.ItemID, enqErr)
 			continue
 		}
-		queued++
+		done++
 	}
-	if len(ends) > 0 && queued == 0 {
+	if wanted > 0 && done == 0 {
 		return fmt.Errorf("sequel check: no job could be queued: %w", enqErr)
 	}
 	if err := c.d.Settings.Set(ctx, keySequelAsked, strconv.Itoa(len(ends))); err != nil {
@@ -257,10 +277,26 @@ func (c *SequelChecker) start(ctx context.Context) error {
 	return c.d.Settings.Set(ctx, keySequelStarted, c.d.Now().UTC().Format(time.RFC3339Nano))
 }
 
+// pending counts the queued and running jobs of enabled plugins (a disabled
+// plugin's jobs are held by the queue and do not block the run).
+func (c *SequelChecker) pending(ctx context.Context) (int, error) {
+	queued, err := c.d.Queued(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, p := range queued {
+		if c.d.Plugins.IsEnabled(p.PluginID) {
+			n++
+		}
+	}
+	return n, nil
+}
+
 // finishIfDone does the alert step once no job is left, or when the run
 // (begun at started) is older than sequelTimeout.
 func (c *SequelChecker) finishIfDone(ctx context.Context, started time.Time) error {
-	n, err := c.d.Pending(ctx)
+	n, err := c.pending(ctx)
 	if err != nil {
 		return err
 	}
@@ -299,13 +335,13 @@ func (c *SequelChecker) finishIfDone(ctx context.Context, started time.Time) err
 // out and not recorded.
 func (c *SequelChecker) alert(ctx context.Context) (int, error) {
 	enabled := c.enabledPlugins()
-	rows, err := c.d.Library.MissingSequels(ctx, enabled)
-	if err != nil {
-		return 0, err
-	}
 	manifests := map[string]plugin.Manifest{}
 	for _, m := range c.d.Plugins.Manifests() {
 		manifests[m.ID] = m
+	}
+	rows, err := c.d.Library.MissingSequels(ctx, enabled, func(id string) string { return c.titleLang(ctx, manifests[id]) })
+	if err != nil {
+		return 0, err
 	}
 	var lines []string
 	var keys []library.SequelKey
@@ -327,12 +363,16 @@ func (c *SequelChecker) alert(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	title := "New sequel"
-	if last.IsZero() {
+	var title string
+	switch {
+	case last.IsZero() && len(keys) == 1:
+		title = "1 sequel you don't have yet"
+	case last.IsZero():
 		title = fmt.Sprintf("%d sequels you don't have yet", len(keys))
-		if len(keys) == 1 {
-			title = "1 sequel you don't have yet"
-		}
+	case len(keys) == 1:
+		title = "New sequel"
+	default:
+		title = fmt.Sprintf("%d new sequels", len(keys))
 	}
 	if len(lines) > sequelLines {
 		lines = append(lines[:sequelLines], fmt.Sprintf("and %d more", len(lines)-sequelLines))
@@ -345,6 +385,15 @@ func (c *SequelChecker) alert(ctx context.Context) (int, error) {
 	return len(keys), nil
 }
 
+// titleLang is the title language of plugin m: the user's choice, else the
+// manifest's first title language.
+func (c *SequelChecker) titleLang(ctx context.Context, m plugin.Manifest) string {
+	if lang := c.d.Settings.TitleLang(ctx, m.ID); lang != "" {
+		return lang
+	}
+	return defaultTitleLang(m)
+}
+
 // line is "<from>: sequel <title>" plus, when the relation carries any, the
 // target kind's fields as "label: value" in the kind's order.
 func (c *SequelChecker) line(ctx context.Context, m plugin.Manifest, r library.MissingSequel) string {
@@ -352,11 +401,7 @@ func (c *SequelChecker) line(ctx context.Context, m plugin.Manifest, r library.M
 	if i := slices.IndexFunc(m.Kinds, func(k plugin.KindDef) bool { return k.Key == r.Kind }); i >= 0 {
 		k = m.Kinds[i]
 	}
-	lang := c.d.Settings.TitleLang(ctx, m.ID)
-	if lang == "" {
-		lang = defaultTitleLang(m)
-	}
-	title := library.ResolveTitle(r.Titles, lang, k.TitleFallback)
+	title := library.ResolveTitle(r.Titles, c.titleLang(ctx, m), k.TitleFallback)
 	if title == "" {
 		title = "(untitled)"
 	}
