@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/allister/allister/internal/notify"
 	"github.com/allister/allister/internal/settings"
 )
 
@@ -25,8 +27,12 @@ type notifyPage struct {
 	// the secret inputs: only whether each secret is set
 	GotifyToken, NtfyToken, HookSecret notifySecretView
 	// the type switches
-	Release, Import, Sync, Backup bool
-	CanTest                       bool
+	Release, Import, Sync, Backup, Sequel bool
+	CanTest                               bool
+	// the sequel check: shown when a checker is wired; Line is the status
+	// line ("" when none)
+	CanCheck   bool
+	SequelLine string
 	// the last delivery: when ("" none yet) and its error ("" delivered)
 	LastAt, LastError  string
 	MaxGotify, MaxNtfy int
@@ -96,7 +102,7 @@ func (s *server) fillNotify(ctx context.Context, p *notifyPage) error {
 	p.Target, p.GotifyURL, p.NtfyURL, p.NtfyTopic, p.WebhookURL = cfg.Target, cfg.GotifyURL, cfg.NtfyURL, cfg.NtfyTopic, cfg.WebhookURL
 	p.GotifyPriority, p.NtfyPriority = priorityText(cfg.GotifyPriority), priorityText(cfg.NtfyPriority)
 	p.AllowHTTP = cfg.AllowHTTP
-	p.Release, p.Import, p.Sync, p.Backup = cfg.Release, cfg.Import, cfg.Sync, cfg.Backup
+	p.Release, p.Import, p.Sync, p.Backup, p.Sequel = cfg.Release, cfg.Import, cfg.Sync, cfg.Backup, cfg.Sequel
 	p.CanTest = cfg.Target != "" && s.deps.Notifier != nil
 	p.GotifyToken = notifySecretView{ID: "gotify-token", Field: "gotify_token", Label: "Application token", Noun: "token"}
 	p.NtfyToken = notifySecretView{ID: "ntfy-token", Field: "ntfy_token", Label: "Access token (optional)", Noun: "token"}
@@ -108,6 +114,10 @@ func (s *server) fillNotify(ctx context.Context, p *notifyPage) error {
 		}
 		v.Set = stored != ""
 	}
+	if sc := s.deps.SequelChecks; sc != nil {
+		p.CanCheck = true
+		p.SequelLine = sequelLine(sc.Status(ctx), set.TimeLocation(ctx))
+	}
 	if s.deps.Notifier != nil {
 		if at, msg := s.deps.Notifier.LastDelivery(); !at.IsZero() {
 			p.LastAt = at.In(set.TimeLocation(ctx)).Format(backupTimeLayout)
@@ -115,6 +125,17 @@ func (s *server) fillNotify(ctx context.Context, p *notifyPage) error {
 		}
 	}
 	return nil
+}
+
+// sequelLine is the status line of the sequel check.
+func sequelLine(st notify.SequelStatus, loc *time.Location) string {
+	switch {
+	case st.Running:
+		return "Checking for sequels…"
+	case st.LastRun.IsZero():
+		return "Not run yet"
+	}
+	return fmt.Sprintf("Last sequel check: %s · asked %d · found %d", st.LastRun.In(loc).Format(backupTimeLayout), st.Asked, st.Found)
 }
 
 // priorityText shows a priority, "" for the default (0).
@@ -323,6 +344,7 @@ func (s *server) postNotifyTypes(w http.ResponseWriter, r *http.Request) {
 		cfg.ReleaseSince = s.now()
 	}
 	cfg.Release, cfg.Import, cfg.Sync, cfg.Backup = release, f.Get("import") == "1", f.Get("sync") == "1", f.Get("backup") == "1"
+	cfg.Sequel = f.Get("sequel") == "1"
 	if err := s.deps.Settings.SetNotifyConfig(ctx, cfg); err != nil {
 		s.internalError(w, r, err)
 		return
@@ -390,4 +412,33 @@ func (s *server) postNotifyTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.redirectNotify(w, r, "The test notification was sent.", "")
+}
+
+// postNotifySequelCheck starts a sequel check at once (POST
+// /settings/notify/sequels/check). A refusal (switch off, no target, a run
+// active) is a note on the page; htmx gets the note with 409.
+func (s *server) postNotifySequelCheck(w http.ResponseWriter, r *http.Request) {
+	sc := s.deps.SequelChecks
+	if !s.notifyAvailable() || sc == nil {
+		http.NotFound(w, r)
+		return
+	}
+	var note string
+	switch err := sc.CheckNow(r.Context()); {
+	case err == nil:
+		s.redirectNotify(w, r, "The sequel check was started.", "")
+		return
+	case errors.Is(err, notify.ErrSequelRunning):
+		note = "A sequel check is already running."
+	case errors.Is(err, notify.ErrSequelOff):
+		note = "Switch on new sequel alerts and choose a notification target first."
+	default:
+		s.internalError(w, r, err)
+		return
+	}
+	if r.Header.Get("HX-Request") == "true" {
+		http.Error(w, note, http.StatusConflict)
+		return
+	}
+	s.redirectNotify(w, r, "", note)
 }

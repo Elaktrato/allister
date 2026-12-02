@@ -65,7 +65,7 @@
         </fieldset>
         <fieldset class="flex flex-col gap-3 rounded border border-slate-800 p-3">
           <legend class="px-1 font-medium text-slate-300">Webhook</legend>
-          <p class="text-slate-400">Allister sends a POST with JSON: event (release, import, sync, backup or test), title, message and time. A secret is sent in the X-Allister-Secret header.</p>
+          <p class="text-slate-400">Allister sends a POST with JSON: event (release, import, sync, backup, sequel or test), title, message and time. A secret is sent in the X-Allister-Secret header.</p>
           <label class="flex flex-col gap-1"><span class="text-slate-300">URL</span><input name="webhook_url" value="{{.WebhookURL}}" placeholder="https://hooks.example.com/allister" spellcheck="false" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
           {{template "secret_input" .HookSecret}}
         </fieldset>
@@ -82,8 +82,16 @@
         <label class="flex items-start gap-2 text-slate-300"><input type="checkbox" name="import" value="1"{{if .Import}} checked{{end}} class="mt-1 h-4 w-4 accent-indigo-500"> <span>An import finished or failed</span></label>
         <label class="flex items-start gap-2 text-slate-300"><input type="checkbox" name="sync" value="1"{{if .Sync}} checked{{end}} class="mt-1 h-4 w-4 accent-indigo-500"> <span>A background sync gave up (at most one message an hour)</span></label>
         <label class="flex items-start gap-2 text-slate-300"><input type="checkbox" name="backup" value="1"{{if .Backup}} checked{{end}} class="mt-1 h-4 w-4 accent-indigo-500"> <span>A backup or its upload failed</span></label>
+        <label class="flex items-start gap-2 text-slate-300"><input type="checkbox" name="sequel" value="1"{{if .Sequel}} checked{{end}} class="mt-1 h-4 w-4 accent-indigo-500"> <span>New sequel: a follow-up to something you finished is listed at the source and is not in your library (checked weekly)</span></label>
         <button type="submit" class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 self-start">Save</button>
       </form>
+      {{if .CanCheck}}
+      <form method="post" action="/settings/notify/sequels/check" class="mt-4 text-sm">
+        <p class="mb-2 text-slate-300" data-sequel-status>{{.SequelLine}}</p>
+        <button type="submit" class="rounded-md border border-slate-700 px-3 py-2 text-sm text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Check now</button>
+        <span class="ml-2 text-slate-400">Looks for sequels now instead of waiting for the weekly check.</span>
+      </form>
+      {{end}}
     </section>
   </div>
 </div>

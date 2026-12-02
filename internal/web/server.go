@@ -20,6 +20,7 @@ import (
 	"github.com/allister/allister/internal/backup"
 	"github.com/allister/allister/internal/importer"
 	"github.com/allister/allister/internal/library"
+	"github.com/allister/allister/internal/notify"
 	"github.com/allister/allister/internal/plugin"
 	"github.com/allister/allister/internal/settings"
 )
@@ -107,6 +108,20 @@ type Deps struct {
 	// (Settings > Notifications; notify.Notifier). When nil the page has no
 	// test button and the test route answers 404.
 	Notifier Notifier
+	// SequelChecks runs and reports the sequel check (notify.SequelChecker).
+	// When nil the page shows no status line or Check now button and the
+	// route answers 404.
+	SequelChecks SequelChecks
+}
+
+// SequelChecks is what Settings > Notifications needs from the sequel
+// checker.
+type SequelChecks interface {
+	// CheckNow starts a run at once; notify.ErrSequelOff and
+	// notify.ErrSequelRunning say why it did not.
+	CheckNow(ctx context.Context) error
+	// Status is the last completed run and whether one is active.
+	Status(ctx context.Context) notify.SequelStatus
 }
 
 // Notifier is what Settings > Notifications needs from notify.Notifier.
@@ -275,6 +290,7 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 	mux.HandleFunc("GET /settings/notify", s.getNotify)
 	mux.HandleFunc("POST /settings/notify/target", s.postNotifyTarget)
 	mux.HandleFunc("POST /settings/notify/types", s.postNotifyTypes)
+	mux.HandleFunc("POST /settings/notify/sequels/check", s.postNotifySequelCheck)
 	mux.HandleFunc("POST /settings/notify/test", s.postNotifyTest)
 	mux.HandleFunc("POST /settings/notify/clear", s.postNotifyClear)
 	s.mountLists(mux)

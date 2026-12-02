@@ -279,7 +279,8 @@ func run() error {
 			SourceKeyField: credential,
 			Appearance:     appearanceService,
 			// Settings > Notifications: the test button and the last delivery
-			Notifier: notifier,
+			Notifier:     notifier,
+			SequelChecks: sequels,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,

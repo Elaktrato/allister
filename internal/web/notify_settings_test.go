@@ -420,3 +420,72 @@ func TestNotifySettingsSecretsNeverShown(t *testing.T) {
 		}
 	}
 }
+
+// fakeSequels stands in for notify.SequelChecker.
+type fakeSequels struct {
+	err    error
+	calls  int
+	status notify.SequelStatus
+}
+
+func (f *fakeSequels) CheckNow(context.Context) error { f.calls++; return f.err }
+func (f *fakeSequels) Status(context.Context) notify.SequelStatus {
+	return f.status
+}
+
+func TestNotifySequelSwitch(t *testing.T) {
+	e := newEnv(t)
+	body := e.get("/settings/notify").Body.String()
+	mustContain(t, body, `name="sequel" value="1" checked`) // on by default
+	e.postNotify(t, "/settings/notify/types", url.Values{"release": {"1"}})
+	if e.notifyConfig(t).Sequel {
+		t.Fatal("sequel stayed on without the box")
+	}
+	if strings.Contains(e.get("/settings/notify").Body.String(), `name="sequel" value="1" checked`) {
+		t.Fatal("sequel shown as on")
+	}
+	e.postNotify(t, "/settings/notify/types", url.Values{"sequel": {"1"}})
+	if !e.notifyConfig(t).Sequel {
+		t.Fatal("sequel not saved")
+	}
+	mustContain(t, e.get("/settings/notify").Body.String(), `name="sequel" value="1" checked`)
+}
+
+func TestNotifySequelCheckNow(t *testing.T) {
+	e := newEnv(t)
+	// without a checker the route does not exist
+	if rec := e.do("POST", "/settings/notify/sequels/check", url.Values{}, false); rec.Code != http.StatusNotFound {
+		t.Fatalf("no checker: %d", rec.Code)
+	}
+	f := &fakeSequels{}
+	e.srv.deps.SequelChecks = f
+	body := e.postNotify(t, "/settings/notify/sequels/check", url.Values{}).Body.String()
+	mustContain(t, body, "The sequel check was started.", `action="/settings/notify/sequels/check"`)
+	if f.calls != 1 {
+		t.Fatalf("calls %d", f.calls)
+	}
+	f.err = notify.ErrSequelRunning
+	mustContain(t, e.postNotify(t, "/settings/notify/sequels/check", url.Values{}).Body.String(), "A sequel check is already running.")
+	f.err = notify.ErrSequelOff
+	mustContain(t, e.postNotify(t, "/settings/notify/sequels/check", url.Values{}).Body.String(), "Switch on new sequel alerts and choose a notification target first.")
+	// htmx gets the note with 409, not a redirect
+	rec := e.do("POST", "/settings/notify/sequels/check", url.Values{}, true)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Switch on new sequel alerts") {
+		t.Fatalf("htmx: %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestNotifySequelStatusLine(t *testing.T) {
+	e := newEnv(t)
+	f := &fakeSequels{}
+	e.srv.deps.SequelChecks = f
+	mustContain(t, e.get("/settings/notify").Body.String(), "Not run yet")
+	f.status = notify.SequelStatus{LastRun: time.Date(2026, 11, 30, 9, 5, 0, 0, time.UTC), Asked: 12, Found: 3}
+	mustContain(t, e.get("/settings/notify").Body.String(), "Last sequel check: 2026-11-30 09:05 UTC", "asked 12", "found 3")
+	f.status.Running = true
+	body := e.get("/settings/notify").Body.String()
+	mustContain(t, body, "Checking for sequels…")
+	if strings.Contains(body, "Not run yet") {
+		t.Fatal("both lines shown")
+	}
+}
