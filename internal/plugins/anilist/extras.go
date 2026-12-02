@@ -92,8 +92,8 @@ func RelationFields(fields map[string]plugin.FieldValue, r Relation) map[string]
 		n := float64(*y)
 		set("year", plugin.FieldValue{Num: &n})
 	}
-	if r.StartDate != nil {
-		day := plugin.DateOnly(*r.StartDate)
+	if d := r.StartDate; d != nil && d.Year() >= 1900 && d.Year() <= 2100 {
+		day := plugin.DateOnly(*d)
 		set("started_on", plugin.FieldValue{Date: &day})
 	}
 	return fields
