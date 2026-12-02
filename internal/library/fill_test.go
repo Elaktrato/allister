@@ -451,3 +451,37 @@ func TestFillRelationGainsMissingFields(t *testing.T) {
 		t.Fatalf("updated_at = %q, want unchanged", got)
 	}
 }
+
+// TestFillRelationsCap: a fill appends relations only up to the cap, and a
+// stored relation the source no longer lists stays.
+func TestFillRelationsCap(t *testing.T) {
+	e := fillEnv(t)
+	d := fillData("cap1")
+	mk := func(id string) plugin.Relation {
+		return plugin.Relation{Kind: "sequel", Item: plugin.ItemSummary{Source: "books", ID: id, Kind: "book"}}
+	}
+	for i := 0; i < maxRelations-2; i++ {
+		d.Relations = append(d.Relations, mk(fmt.Sprintf("old%03d", i)))
+	}
+	id := fillItem(t, e, d)
+	setItemStamp(t, e, id, "2000-01-01T00:00:00Z")
+	// the source lists none of the stored ones and five new ones
+	in := plugin.ItemData{}
+	for i := 0; i < 5; i++ {
+		in.Relations = append(in.Relations, mk(fmt.Sprintf("new%d", i)))
+	}
+	applied, err := e.lib.FillFromSource(ctx, id, in, nil, false)
+	if err != nil || !slices.Equal(applied, []string{"relations"}) {
+		t.Fatalf("FillFromSource = %v, %v", applied, err)
+	}
+	it := mustItem(t, e.lib, id)
+	if len(it.Relations) != maxRelations {
+		t.Fatalf("relations = %d, want the cap %d", len(it.Relations), maxRelations)
+	}
+	if it.Relations[0].Item.ID != "old000" || it.Relations[maxRelations-3].Item.ID != fmt.Sprintf("old%03d", maxRelations-3) {
+		t.Fatalf("stored relations lost or reordered: %s ... %s", it.Relations[0].Item.ID, it.Relations[maxRelations-3].Item.ID)
+	}
+	if got := []string{it.Relations[maxRelations-2].Item.ID, it.Relations[maxRelations-1].Item.ID}; got[0] != "new0" || got[1] != "new1" {
+		t.Fatalf("appended = %v, want new0 new1", got)
+	}
+}

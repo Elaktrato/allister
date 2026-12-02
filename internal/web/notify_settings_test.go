@@ -482,8 +482,17 @@ func TestNotifySequelStatusLine(t *testing.T) {
 	mustContain(t, e.get("/settings/notify").Body.String(), "Not run yet")
 	f.status = notify.SequelStatus{LastRun: time.Date(2026, 11, 30, 9, 5, 0, 0, time.UTC), Asked: 12, Found: 3}
 	mustContain(t, e.get("/settings/notify").Body.String(), "Last sequel check: 2026-11-30 09:05 UTC", "asked 12", "found 3")
-	f.status.Running = true
+	// shown in the configured time zone (09:05 UTC is 10:05 in Berlin in November)
+	if err := e.set.SetTimeZone(context.Background(), "Europe/Berlin"); err != nil {
+		t.Fatal(err)
+	}
 	body := e.get("/settings/notify").Body.String()
+	mustContain(t, body, "Last sequel check: 2026-11-30 10:05 CET")
+	if strings.Contains(body, "09:05") {
+		t.Fatal("UTC time shown")
+	}
+	f.status.Running = true
+	body = e.get("/settings/notify").Body.String()
 	mustContain(t, body, "Checking for sequels…")
 	if strings.Contains(body, "Not run yet") {
 		t.Fatal("both lines shown")

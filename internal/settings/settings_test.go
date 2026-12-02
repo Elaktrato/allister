@@ -902,3 +902,28 @@ func TestReleaseWatermark(t *testing.T) {
 		t.Fatal("broken watermark read without an error")
 	}
 }
+
+// TestNotifyConfigWithoutSequelKeyReadsOn: a configuration stored before
+// sequel alerts existed has no "sequel" key and reads as switched on.
+func TestNotifyConfigWithoutSequelKeyReadsOn(t *testing.T) {
+	s, _ := newStore(t)
+	ctx := context.Background()
+	old := `{"Target":"webhook","WebhookURL":"https://hook.example.com/h","Release":true,"Import":false,"Sync":true,"Backup":true}`
+	if err := s.Set(ctx, keyNotifyConfig, old); err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.NotifyConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Sequel || c.Import || c.Target != NotifyTargetWebhook {
+		t.Fatalf("config = %+v, want Sequel on and the stored values kept", c)
+	}
+	// an explicit false is kept
+	if err := s.Set(ctx, keyNotifyConfig, `{"Sequel":false}`); err != nil {
+		t.Fatal(err)
+	}
+	if c, err = s.NotifyConfig(ctx); err != nil || c.Sequel {
+		t.Fatalf("explicit off = %+v, %v", c, err)
+	}
+}
