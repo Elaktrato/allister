@@ -271,7 +271,7 @@ func run() error {
 	// No Read/WriteTimeout: uploads and slow responses must not be cut off.
 	srv := &http.Server{
 		Addr: ":" + cfg.Port,
-		Handler: web.NewServer(web.Deps{
+		Handler: web.NewServer(accessDeps(web.Deps{
 			Settings: settingsStore,
 			Registry: registry,
 			Jobs:     queue,
@@ -302,12 +302,7 @@ func run() error {
 			// Settings > Notifications: the test button and the last delivery
 			Notifier:     notifier,
 			SequelChecks: sequels,
-			// the password lock (off by default); the login throttle is the
-			// web layer's default (5 failures per address per 15 minutes)
-			Access:         access,
-			TrustedProxies: trusted,
-			AccessReset:    accessReset,
-		}),
+		}, access, trusted, accessReset)),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
@@ -319,6 +314,15 @@ func run() error {
 	// a pending sync digest is dropped (the jobs page shows the failures)
 	syncDigest.Stop()
 	return err
+}
+
+// accessDeps sets the password lock's fields of d: the store (off by
+// default), the trusted proxies and whether ALLISTER_RESET_ACCESS is active.
+// The login throttle is the web layer's default (5 failures per address per
+// 15 minutes).
+func accessDeps(d web.Deps, st *auth.Store, trusted []netip.Prefix, reset bool) web.Deps {
+	d.Access, d.TrustedProxies, d.AccessReset = st, trusted, reset
+	return d
 }
 
 // trustedProxies parses TRUSTED_PROXIES; a bad value stops the start.

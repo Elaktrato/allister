@@ -32,6 +32,7 @@ import (
 	"github.com/allister/allister/internal/plugins/movie"
 	"github.com/allister/allister/internal/plugins/tv"
 	"github.com/allister/allister/internal/settings"
+	"github.com/allister/allister/internal/web"
 )
 
 func TestServeDrainsInFlightRequestsOnShutdown(t *testing.T) {
@@ -364,12 +365,40 @@ func TestResetAccessOnStart(t *testing.T) {
 		if _, ok, _ := st.Session(ctx, tok); ok {
 			t.Errorf("%s: session survived", v)
 		}
+		if st.Check(ctx, "a long password") {
+			t.Errorf("%s: password survived", v)
+		}
+		if cal, err := st.CalendarToken(ctx); err != nil || cal != "" {
+			t.Errorf("%s: calendar token %q %v", v, cal, err)
+		}
 		if len(logged) == 0 || !strings.Contains(strings.Join(logged, "\n"), "ALLISTER_RESET_ACCESS") {
 			t.Errorf("%s: not logged: %v", v, logged)
 		}
 	}
 	if active, err := applyAccessReset(ctx, "0", st, logf); err != nil || active {
 		t.Errorf("0: %v %v", active, err)
+	}
+}
+
+// TestAccessDeps: the web layer gets the access store, the trusted proxies
+// and whether the reset variable is active, so Settings > Security refuses to
+// lock again while it is set.
+func TestAccessDeps(t *testing.T) {
+	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	st := auth.NewStore(d, settings.New(d), time.Now)
+	trusted, err := trustedProxies("10.0.0.0/8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, reset := range []bool{true, false} {
+		got := accessDeps(web.Deps{DataDir: "kept"}, st, trusted, reset)
+		if got.Access != st || len(got.TrustedProxies) != 1 || got.AccessReset != reset || got.DataDir != "kept" {
+			t.Errorf("reset %v: %+v", reset, got)
+		}
 	}
 }
 
