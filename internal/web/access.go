@@ -91,31 +91,51 @@ func (s *server) locked(r *http.Request) bool {
 	return locked
 }
 
-// guard wraps the router. In open mode it only passes the request on. In
-// password mode a public route passes, the calendar feed needs its token, and
-// everything else needs a session; the user id goes into the request context
-// (auth.UserID). Whether a route is public is decided by the pattern the
+// publicLocked is accessMode for the public handlers that depend on the mode
+// (login, logout), which the guard passes without reading it: when the mode
+// cannot be read it answers 503 and returns ok false.
+func (s *server) publicLocked(w http.ResponseWriter, r *http.Request) (locked, ok bool) {
+	locked, err := s.accessMode(r)
+	if err != nil {
+		accessUnavailable(w)
+		return false, false
+	}
+	return locked, true
+}
+
+// accessUnavailable refuses a request while the access mode cannot be read.
+func accessUnavailable(w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", "no-store")
+	http.Error(w, "Allister can't read its access setting right now.", http.StatusServiceUnavailable)
+}
+
+// guard wraps the router. A public route passes at once, before the mode is
+// read, so a failing settings read never takes down the health check, the
+// static files or the icons (the login and logout handlers read the mode
+// themselves). Whether a route is public is decided by the pattern the
 // router itself would pick for the request, so a path that the router cleans
-// or redirects cannot slip through a public prefix. When the mode cannot be
-// read nothing is served (503). Protected responses are marked private and
-// vary by cookie (privateWriter).
+// or redirects cannot slip through a public prefix. Otherwise in open mode
+// the guard only passes the request on; in password mode the calendar feed
+// needs its token and everything else needs a session; the user id goes
+// into the request context (auth.UserID). When the mode cannot be read
+// nothing protected is served (503). Protected responses are marked private
+// and vary by cookie (privateWriter).
 func (s *server) guard(next http.Handler) http.Handler {
 	if s.deps.Access == nil {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		locked, err := s.accessMode(r)
-		if err != nil {
-			w.Header().Set("Cache-Control", "no-store")
-			http.Error(w, "Allister can't read its access setting right now.", http.StatusServiceUnavailable)
-			return
-		}
-		if !locked {
+		_, pattern := s.mux.Handler(r)
+		if publicPatterns[pattern] {
 			next.ServeHTTP(w, r)
 			return
 		}
-		_, pattern := s.mux.Handler(r)
-		if publicPatterns[pattern] {
+		locked, err := s.accessMode(r)
+		if err != nil {
+			accessUnavailable(w)
+			return
+		}
+		if !locked {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -194,7 +214,9 @@ func (s *server) unauthenticated(w http.ResponseWriter, r *http.Request) {
 
 // privateWriter keeps shared caches from storing a protected response for
 // anyone else: a response without Cache-Control gets "private", a "public"
-// one (covers, fonts) becomes "private", and every one varies by Cookie.
+// one (covers, fonts) becomes "private", one that only sets a lifetime (the
+// calendar feed's max-age) gets "private" in front, and every one varies by
+// Cookie.
 type privateWriter struct {
 	http.ResponseWriter
 	wrote bool
@@ -209,6 +231,8 @@ func (p *privateWriter) WriteHeader(code int) {
 			h.Set("Cache-Control", "private")
 		case strings.Contains(cc, "public"):
 			h.Set("Cache-Control", strings.ReplaceAll(cc, "public", "private"))
+		case !strings.Contains(cc, "private") && !strings.Contains(cc, "no-store"):
+			h.Set("Cache-Control", "private, "+cc)
 		}
 		h.Add("Vary", "Cookie")
 	}
@@ -273,7 +297,9 @@ func redirect(w http.ResponseWriter, to string) {
 
 // getLogin shows the login page (open mode: home; logged in: next).
 func (s *server) getLogin(w http.ResponseWriter, r *http.Request) {
-	if !s.locked(r) {
+	if locked, ok := s.publicLocked(w, r); !ok {
+		return
+	} else if !locked {
 		redirect(w, "/")
 		return
 	}
@@ -294,7 +320,9 @@ func (s *server) getLogin(w http.ResponseWriter, r *http.Request) {
 // attempt is logged with the address, never with the password; a throttled
 // address once per wait.
 func (s *server) postLogin(w http.ResponseWriter, r *http.Request) {
-	if !s.locked(r) {
+	if locked, ok := s.publicLocked(w, r); !ok {
+		return
+	} else if !locked {
 		redirect(w, "/")
 		return
 	}
@@ -392,7 +420,9 @@ func (l *refusalLog) first(key string, now time.Time, wait time.Duration) bool {
 // postLogout ends the session of the request. It is public (see
 // publicPatterns): without a valid session it only clears the cookie.
 func (s *server) postLogout(w http.ResponseWriter, r *http.Request) {
-	if !s.locked(r) {
+	if locked, ok := s.publicLocked(w, r); !ok {
+		return
+	} else if !locked {
 		redirect(w, "/")
 		return
 	}

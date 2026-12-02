@@ -554,6 +554,10 @@ func TestCalendarTokenGuard(t *testing.T) {
 	if rec.Header().Get("Set-Cookie") != "" {
 		t.Error("calendar sets a cookie")
 	}
+	// the feed under the token is the owner's: never kept by a shared cache
+	if cc := rec.Header().Get("Cache-Control"); cc != "private, max-age=300" {
+		t.Errorf("Cache-Control %q", cc)
+	}
 }
 
 // TestNoSecretsInLogs: login attempts, the calendar feed and logout log no
@@ -717,5 +721,26 @@ func TestModeReadErrorIs503(t *testing.T) {
 			!strings.Contains(rec.Body.String(), "Allister can't read its access setting right now") {
 			t.Errorf("%s %s: %d %v %q", r.Method, r.URL, rec.Code, rec.Header(), rec.Body.String())
 		}
+	}
+}
+
+// TestModeReadErrorKeepsPublicRoutes: the guard decides public routes before
+// it reads the access mode, so a failing read never takes down the health
+// check, the static files or the icons; protected pages are refused (503).
+func TestModeReadErrorKeepsPublicRoutes(t *testing.T) {
+	e := newEnv(t)
+	e.lock(t)
+	e.d.Close()
+	rec := e.serve(httptest.NewRequest("GET", "/healthz", nil))
+	if rec.Code != 200 || rec.Body.String() != "ok" {
+		t.Errorf("healthz: %d %q", rec.Code, rec.Body.String())
+	}
+	for _, p := range append([]string{"/static/app.js"}, publicPaths...) {
+		if rec := e.serve(httptest.NewRequest("GET", p, nil)); rec.Code != 200 {
+			t.Errorf("%s: %d", p, rec.Code)
+		}
+	}
+	if rec := e.serve(htmlReq("/settings")); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("protected page: %d", rec.Code)
 	}
 }
