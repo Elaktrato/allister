@@ -99,9 +99,11 @@ passwords only, never emails (owner).
   Settings > Security with a device label from the user agent, each with
   "Log out".
 - Throttle: 5 failures per client address per 15 minutes; the address is
-  the connection's, or the first `X-Forwarded-For` hop only when the
-  request comes from a configured trusted proxy (`TRUSTED_PROXIES`, empty
-  by default).
+  the connection's, or, when the request comes from a configured trusted
+  proxy (`TRUSTED_PROXIES`, empty by default), the rightmost
+  `X-Forwarded-For` address that is not itself a trusted proxy (the
+  leftmost entries are client-controlled behind appending proxies).
+  IPv6 clients are throttled per /64.
 - Minimum password length 8, no other rules.
 - Notifications, background jobs and scheduled backups keep running while
   locked (they are not requests).

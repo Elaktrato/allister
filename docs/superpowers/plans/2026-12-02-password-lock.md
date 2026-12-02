@@ -41,7 +41,7 @@
 - `func HashPassword(pw string) (string, error)`; `func CheckPassword(encoded, pw string) bool`; `const MinPasswordLen = 8`.
 - `func NewToken() (plain, hash string, err error)`; `func HashToken(plain string) string`.
 - `type Throttle struct` with `func NewThrottle(max int, window time.Duration, now func() time.Time) *Throttle`; `Wait(addr string) time.Duration` (0 = may try); `Fail(addr string)`; `Reset(addr string)` (on success).
-- `func ParseTrustedProxies(s string) ([]netip.Prefix, error)` (comma list of IPs or CIDRs; IPs become /32 or /128); `func ClientAddr(r *http.Request, trusted []netip.Prefix) string` (connection address; first `X-Forwarded-For` hop only when the connection is trusted); `func ForwardedUntrusted(r *http.Request, trusted []netip.Prefix) bool`.
+- `func ParseTrustedProxies(s string) ([]netip.Prefix, error)` (comma list of IPs or CIDRs; IPs become /32 or /128); `func ClientAddr(r *http.Request, trusted []netip.Prefix) string` (connection address; when the connection is a trusted proxy, the rightmost `X-Forwarded-For` address not in the trusted set); `func ForwardedUntrusted(r *http.Request, trusted []netip.Prefix) bool`.
 - `func SafeNext(raw string) string`.
 - [ ] Tests (RED first): `TestHashAndCheck` (round trip, wrong pw false, tampered encoding false, iterations 600000 in encoding), `TestTokens` (length, uniqueness, hash stable), `TestThrottle` (5 fails → wait ≈15 min, window passes → 0, success resets), `TestClientAddr` (untrusted XFF ignored, trusted proxy uses first hop, IPv6), `TestParseTrustedProxies` (bad input error), `TestSafeNext`.
 - [ ] Implement; commit `feat: auth primitives`.
