@@ -49,6 +49,21 @@ func chainEndIDs(t *testing.T, l *Library, plugins ...string) []int64 {
 	return ids
 }
 
+// TestSequelChainEndsNeedRelatedSection: only kinds whose manifest declares a
+// related section report relations, so only they are asked again.
+func TestSequelChainEndsNeedRelatedSection(t *testing.T) {
+	norel := plugintest.BookPlugin(plugintest.WithID("norel"))
+	e := newEnvWith(t, norel)
+	if _, err := e.lib.AddToList(bg, "norel", "book", sequelBook("n1", "N1"), Entry{Status: Completed, Progress: map[string]float64{"pages": 10}}); err != nil {
+		t.Fatal(err)
+	}
+	id := addSeq(t, e.lib, sequelBook("r1", "R1"), Completed)
+	got, err := e.lib.SequelChainEnds(bg, []string{"norel", "book"})
+	if err != nil || len(got) != 1 || got[0].ItemID != id || got[0].PluginID != "book" {
+		t.Fatalf("chain ends = %+v, %v; want only the item of the kind with a related section (%d)", got, err, id)
+	}
+}
+
 func TestSequelChainEnds(t *testing.T) {
 	e := newEnv(t)
 	l := e.lib

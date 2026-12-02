@@ -226,8 +226,16 @@ type targetInfo struct {
 	listed bool
 }
 
+// reportsRelations reports whether the kind declares a related section: only
+// then does its source report relations worth asking for.
+func (l *Library) reportsRelations(pluginID, kind string) bool {
+	k, ok := l.targetKind(pluginID, kind)
+	return ok && slices.ContainsFunc(k.Sections, func(s plugin.SectionDef) bool { return s.Type == plugin.SectionRelated })
+}
+
 // SequelChainEnds lists the finished entries (display run Completed) of the
-// given plugins that came from a source, except those with a stored sequel
+// given plugins that came from a source and whose kind declares a related
+// section, except those with a stored sequel
 // relation whose target is in the library (an item with an entry, any
 // status, matched by source id or alias): their chain continues there.
 func (l *Library) SequelChainEnds(ctx context.Context, pluginIDs []string) ([]ChainEnd, error) {
@@ -239,6 +247,9 @@ func (l *Library) SequelChainEnds(ctx context.Context, pluginIDs []string) ([]Ch
 	var out []ChainEnd
 next:
 	for _, f := range items {
+		if !l.reportsRelations(f.pluginID, f.kind) {
+			continue
+		}
 		for _, r := range f.sequels {
 			t, err := l.targetOf(ctx, r, cache)
 			if err != nil {
