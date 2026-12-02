@@ -1,0 +1,314 @@
+package auth
+
+import (
+	"context"
+	"crypto/subtle"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// Access modes (setting access.mode).
+const (
+	ModeOpen     = "open"
+	ModePassword = "password"
+)
+
+const (
+	keyMode          = "access.mode"
+	keyCalendarToken = "access.calendar_token"
+
+	// SessionLifetime is how long a session lasts without use. Use renews it,
+	// at most once per SessionRenewEvery, to limit writes.
+	SessionLifetime   = 90 * 24 * time.Hour
+	SessionRenewEvery = time.Hour
+
+	// OwnerID is the user the single-password lock belongs to.
+	OwnerID int64 = 1
+)
+
+var (
+	ErrWrongPassword  = errors.New("auth: wrong password")
+	ErrWeakPassword   = errors.New("auth: password too short")
+	ErrAlreadyEnabled = errors.New("auth: password lock is already on")
+)
+
+// SettingsStore is the part of internal/settings the store needs. The
+// access.* keys are never part of a backup (the backup writes named settings
+// only) and a restore never touches them.
+type SettingsStore interface {
+	Get(ctx context.Context, key string) (value string, ok bool, err error)
+	Set(ctx context.Context, key, value string) error
+}
+
+// Store holds the users, their sessions, the access mode and the calendar
+// token.
+type Store struct {
+	db  *sql.DB
+	set SettingsStore
+	now func() time.Time
+}
+
+// SessionInfo describes a session for the Security page. Hash is the storage
+// hash (safe to put in a URL); the plain token is never available.
+type SessionInfo struct {
+	Hash      string
+	Label     string
+	CreatedAt time.Time
+	LastSeen  time.Time
+}
+
+func NewStore(db *sql.DB, st SettingsStore, now func() time.Time) *Store {
+	return &Store{db: db, set: st, now: now}
+}
+
+func (s *Store) stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
+
+// Mode returns "open" (the default) or "password".
+func (s *Store) Mode(ctx context.Context) (string, error) {
+	v, ok, err := s.set.Get(ctx, keyMode)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case !ok || v == "" || v == ModeOpen:
+		return ModeOpen, nil
+	case v == ModePassword:
+		return ModePassword, nil
+	}
+	return "", fmt.Errorf("auth: unknown access mode %q", v)
+}
+
+func (s *Store) hash(ctx context.Context) (string, error) {
+	var h sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id = ?`, OwnerID).Scan(&h)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return h.String, err
+}
+
+// Check reports whether pw is the password (false when none is set).
+func (s *Store) Check(ctx context.Context, pw string) bool {
+	h, err := s.hash(ctx)
+	if err != nil || h == "" {
+		return false
+	}
+	return CheckPassword(h, pw)
+}
+
+// EnablePassword stores the password on the owner and switches to password
+// mode with a new calendar token. It refuses while the lock is already on
+// (use ChangePassword).
+func (s *Store) EnablePassword(ctx context.Context, pw string) error {
+	if len([]rune(pw)) < MinPasswordLen {
+		return ErrWeakPassword
+	}
+	if m, err := s.Mode(ctx); err != nil {
+		return err
+	} else if m == ModePassword {
+		return ErrAlreadyEnabled
+	}
+	enc, err := HashPassword(pw)
+	if err != nil {
+		return err
+	}
+	if err := s.setHash(ctx, enc); err != nil {
+		return err
+	}
+	if _, err := s.NewCalendarToken(ctx); err != nil {
+		return err
+	}
+	return s.set.Set(ctx, keyMode, ModePassword)
+}
+
+func (s *Store) setHash(ctx context.Context, enc string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, nullIfEmpty(enc), OwnerID)
+	return err
+}
+
+func nullIfEmpty(v string) any {
+	if v == "" {
+		return nil
+	}
+	return v
+}
+
+// ChangePassword replaces the password after checking current. Every session
+// except the one whose plain token is keepToken ends.
+func (s *Store) ChangePassword(ctx context.Context, current, next, keepToken string) error {
+	if !s.Check(ctx, current) {
+		return ErrWrongPassword
+	}
+	if len([]rune(next)) < MinPasswordLen {
+		return ErrWeakPassword
+	}
+	enc, err := HashPassword(next)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, enc, OwnerID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash != ?`, HashToken(keepToken)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// Disable switches back to open mode after checking current.
+func (s *Store) Disable(ctx context.Context, current string) error {
+	if !s.Check(ctx, current) {
+		return ErrWrongPassword
+	}
+	return s.Reset(ctx)
+}
+
+// Reset switches to open mode without a password check (the reset variable):
+// the password, all sessions and the calendar token are gone.
+func (s *Store) Reset(ctx context.Context) error {
+	if err := s.set.Set(ctx, keyMode, ModeOpen); err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = NULL`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions`); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return s.set.Set(ctx, keyCalendarToken, "")
+}
+
+// CreateSession starts a session for userID and returns the plain token for
+// the cookie; only its hash is stored.
+func (s *Store) CreateSession(ctx context.Context, userID int64, label string) (string, error) {
+	plain, hash, err := NewToken()
+	if err != nil {
+		return "", err
+	}
+	now := s.now()
+	_, err = s.db.ExecContext(ctx,
+		`INSERT INTO sessions(token_hash, user_id, created_at, last_seen_at, expires_at, label) VALUES(?, ?, ?, ?, ?, ?)`,
+		hash, userID, s.stamp(now), s.stamp(now), s.stamp(now.Add(SessionLifetime)), label)
+	if err != nil {
+		return "", err
+	}
+	return plain, nil
+}
+
+// Session resolves a plain token. An expired session is deleted and refused.
+// A valid one is renewed (last use and expiry) when the last renewal is an
+// hour old, so a busy session costs one write per hour.
+func (s *Store) Session(ctx context.Context, plain string) (userID int64, ok bool, err error) {
+	if plain == "" {
+		return 0, false, nil
+	}
+	hash := HashToken(plain)
+	var lastSeen, expires string
+	err = s.db.QueryRowContext(ctx, `SELECT user_id, last_seen_at, expires_at FROM sessions WHERE token_hash = ?`, hash).Scan(&userID, &lastSeen, &expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	now := s.now()
+	exp, perr := time.Parse(time.RFC3339, expires)
+	if perr != nil || !now.Before(exp) {
+		return 0, false, s.DeleteSessionByHash(ctx, hash)
+	}
+	if seen, perr := time.Parse(time.RFC3339, lastSeen); perr != nil || now.Sub(seen) >= SessionRenewEvery {
+		if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE token_hash = ?`,
+			s.stamp(now), s.stamp(now.Add(SessionLifetime)), hash); err != nil {
+			return 0, false, err
+		}
+	}
+	return userID, true, nil
+}
+
+func (s *Store) DeleteSession(ctx context.Context, plain string) error {
+	return s.DeleteSessionByHash(ctx, HashToken(plain))
+}
+
+func (s *Store) DeleteSessionByHash(ctx context.Context, hash string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash = ?`, hash)
+	return err
+}
+
+// DeleteAll ends every session of userID.
+func (s *Store) DeleteAll(ctx context.Context, userID int64) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, userID)
+	return err
+}
+
+// Sessions lists the live sessions of userID, most recently used first.
+func (s *Store) Sessions(ctx context.Context, userID int64) ([]SessionInfo, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT token_hash, label, created_at, last_seen_at FROM sessions
+		 WHERE user_id = ? AND expires_at > ? ORDER BY last_seen_at DESC, created_at DESC`, userID, s.stamp(s.now()))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SessionInfo
+	for rows.Next() {
+		var si SessionInfo
+		var created, seen string
+		if err := rows.Scan(&si.Hash, &si.Label, &created, &seen); err != nil {
+			return nil, err
+		}
+		si.CreatedAt, _ = time.Parse(time.RFC3339, created)
+		si.LastSeen, _ = time.Parse(time.RFC3339, seen)
+		out = append(out, si)
+	}
+	return out, rows.Err()
+}
+
+// PruneExpired deletes the sessions that have expired.
+func (s *Store) PruneExpired(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at <= ?`, s.stamp(s.now()))
+	return err
+}
+
+// CalendarToken returns the calendar feed token ("" while none exists, which
+// is open mode). It is the one secret kept in plain form, because the
+// Security page shows the link; it is excluded from backups.
+func (s *Store) CalendarToken(ctx context.Context) (string, error) {
+	v, _, err := s.set.Get(ctx, keyCalendarToken)
+	return v, err
+}
+
+// NewCalendarToken replaces the calendar token and returns it.
+func (s *Store) NewCalendarToken(ctx context.Context) (string, error) {
+	plain, _, err := NewToken()
+	if err != nil {
+		return "", err
+	}
+	if err := s.set.Set(ctx, keyCalendarToken, plain); err != nil {
+		return "", err
+	}
+	return plain, nil
+}
+
+// CheckCalendarToken compares plain with the stored token in constant time.
+func (s *Store) CheckCalendarToken(ctx context.Context, plain string) bool {
+	tok, err := s.CalendarToken(ctx)
+	if err != nil || tok == "" || plain == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(tok), []byte(plain)) == 1
+}

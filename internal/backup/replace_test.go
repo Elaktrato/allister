@@ -10,7 +10,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/allister/allister/internal/auth"
 	"github.com/allister/allister/internal/library"
 )
 
@@ -248,5 +250,58 @@ func TestReplaceStopsOnCancelUnchanged(t *testing.T) {
 	}
 	if after := e.snapshot(); after != before {
 		t.Errorf("library changed")
+	}
+}
+
+// TestBackupExcludesAccess: a backup of a password-mode instance carries no
+// access setting, user, session or password, and a replace restore leaves the
+// target's mode, password, sessions and calendar token alone.
+func TestBackupExcludesAccess(t *testing.T) {
+	src := newAppearanceEnv(t)
+	srcAuth := auth.NewStore(src.db, src.set, func() time.Time { return clock })
+	if err := srcAuth.EnablePassword(bg, "source password"); err != nil {
+		t.Fatal(err)
+	}
+	srcTok, _ := srcAuth.CalendarToken(bg)
+	sess, err := srcAuth.CreateSession(bg, 1, "source browser")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := src.archive()
+	_, files := open(t, data)
+	var all string
+	for name, b := range files {
+		all += name + "\n" + string(b) + "\n"
+	}
+	for _, secret := range []string{"access", srcTok, sess, "source password", "pbkdf2", "password_hash"} {
+		if secret != "" && strings.Contains(all, secret) {
+			t.Errorf("backup contains %q", secret)
+		}
+	}
+
+	dst := replaceEnv(t) // open instance with its own state
+	dstAuth := auth.NewStore(dst.db, dst.set, func() time.Time { return clock })
+	if err := dstAuth.EnablePassword(bg, "target password"); err != nil {
+		t.Fatal(err)
+	}
+	dstTok, _ := dstAuth.CalendarToken(bg)
+	dstSess, _ := dstAuth.CreateSession(bg, 1, "target browser")
+	for _, replace := range []bool{false, true} {
+		opts := Options{Library: dst.lib, CoversDir: dst.covers, Appearance: dst.app, TimeZone: dst.set, ListPaging: dst.set, Replace: replace}
+		if _, err := Restore(bg, bytes.NewReader(data), int64(len(data)), opts); err != nil {
+			t.Fatal(err)
+		}
+		if m, _ := dstAuth.Mode(bg); m != auth.ModePassword {
+			t.Errorf("replace=%v: mode = %q", replace, m)
+		}
+		if !dstAuth.Check(bg, "target password") || dstAuth.Check(bg, "source password") {
+			t.Errorf("replace=%v: password changed", replace)
+		}
+		if tok, _ := dstAuth.CalendarToken(bg); tok != dstTok {
+			t.Errorf("replace=%v: calendar token changed", replace)
+		}
+		if _, ok, _ := dstAuth.Session(bg, dstSess); !ok {
+			t.Errorf("replace=%v: session lost", replace)
+		}
 	}
 }
