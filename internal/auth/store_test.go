@@ -306,3 +306,26 @@ func TestMalformedModeIsAnError(t *testing.T) {
 		t.Error("unknown mode accepted")
 	}
 }
+
+// TestEnableEndsOldSessions: sessions left over from a partly failed reset
+// (mode already open, sessions still stored) never become valid again under a
+// new password.
+func TestEnableEndsOldSessions(t *testing.T) {
+	s, _, _ := newStore(t)
+	if err := s.EnablePassword(bg, "first password"); err != nil {
+		t.Fatal(err)
+	}
+	old, err := s.CreateSession(bg, 1, "old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.set.Set(bg, keyMode, ModeOpen); err != nil { // simulated half reset
+		t.Fatal(err)
+	}
+	if err := s.EnablePassword(bg, "second password"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := s.Session(bg, old); ok {
+		t.Error("old session valid under the new password")
+	}
+}

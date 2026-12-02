@@ -114,7 +114,7 @@ func (s *Store) EnablePassword(ctx context.Context, pw string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.setHash(ctx, enc); err != nil {
+	if err := s.setHashEndSessions(ctx, enc); err != nil {
 		return err
 	}
 	if _, err := s.NewCalendarToken(ctx); err != nil {
@@ -123,16 +123,21 @@ func (s *Store) EnablePassword(ctx context.Context, pw string) error {
 	return s.set.Set(ctx, keyMode, ModePassword)
 }
 
-func (s *Store) setHash(ctx context.Context, enc string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, nullIfEmpty(enc), OwnerID)
-	return err
-}
-
-func nullIfEmpty(v string) any {
-	if v == "" {
-		return nil
+// setHashEndSessions stores the hash and deletes every session in one
+// transaction, so nothing issued before can be valid under the new password.
+func (s *Store) setHashEndSessions(ctx context.Context, enc string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
-	return v
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, enc, OwnerID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions`); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ChangePassword replaces the password after checking current. Every session
@@ -171,7 +176,8 @@ func (s *Store) Disable(ctx context.Context, current string) error {
 }
 
 // Reset switches to open mode without a password check (the reset variable):
-// the password, all sessions and the calendar token are gone.
+// the password, all sessions and the calendar token are gone. An error means
+// the reset is incomplete: the instance may already be open.
 func (s *Store) Reset(ctx context.Context) error {
 	if err := s.set.Set(ctx, keyMode, ModeOpen); err != nil {
 		return err
