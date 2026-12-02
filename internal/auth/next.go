@@ -10,7 +10,9 @@ import (
 // login, otherwise "/". It must start with a single "/", contain no backslash
 // or control character, and not be the login page itself.
 func SafeNext(raw string) string {
-	if !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") {
+	// The explicit second-character check is the form code scanners
+	// recognise; the loop below also refuses a backslash anywhere.
+	if raw == "" || raw[0] != '/' || (len(raw) > 1 && (raw[1] == '/' || raw[1] == '\\')) {
 		return "/"
 	}
 	if l := strings.ToLower(raw); strings.HasPrefix(l, "/%2f") || strings.HasPrefix(l, "/%5c") {
