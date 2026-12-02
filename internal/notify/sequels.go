@@ -23,6 +23,9 @@ const (
 	sequelFirst = 10 * time.Minute
 	// sequelEvery is the time between completed runs.
 	sequelEvery = 7 * 24 * time.Hour
+	// sequelTimeout ends a run whose jobs are still not done (jobs of a
+	// plugin disabled meanwhile stay pending): it finishes with what is filled.
+	sequelTimeout = 24 * time.Hour
 	// sequelTick is how often Run looks at the schedule and the queue.
 	sequelTick = time.Minute
 	// sequelLines caps the sequels listed in one notification.
@@ -148,8 +151,9 @@ func (c *SequelChecker) Tick(ctx context.Context) error {
 		if err := c.start(ctx); err != nil {
 			return err
 		}
+		started = c.d.Now()
 	}
-	return c.finishIfDone(ctx)
+	return c.finishIfDone(ctx, started)
 }
 
 // CheckNow starts a run at once unless one is active, whatever the
@@ -227,33 +231,41 @@ func (c *SequelChecker) enabledPlugins() []string {
 	return ids
 }
 
-// start records the run and enqueues one job per chain end. The run is
-// recorded first: a restart in between finishes it with the jobs queued so
-// far.
+// start enqueues one job per chain end and then records the run. When
+// chain ends exist and none could be enqueued nothing is recorded (an
+// error, so the next tick starts again); a failed single job is logged.
 func (c *SequelChecker) start(ctx context.Context) error {
 	ends, err := c.d.Library.SequelChainEnds(ctx, c.enabledPlugins())
 	if err != nil {
 		return err
 	}
+	queued := 0
+	var enqErr error
+	for _, e := range ends {
+		if enqErr = c.d.Enqueue(ctx, jobs.KindSequelCheck, jobs.SequelCheckPayload{ItemID: e.ItemID, PluginID: e.PluginID}); enqErr != nil {
+			c.d.Logf("sequel check: enqueue item %d: %v", e.ItemID, enqErr)
+			continue
+		}
+		queued++
+	}
+	if len(ends) > 0 && queued == 0 {
+		return fmt.Errorf("sequel check: no job could be queued: %w", enqErr)
+	}
 	if err := c.d.Settings.Set(ctx, keySequelAsked, strconv.Itoa(len(ends))); err != nil {
 		return err
 	}
-	if err := c.d.Settings.Set(ctx, keySequelStarted, c.d.Now().UTC().Format(time.RFC3339Nano)); err != nil {
-		return err
-	}
-	for _, e := range ends {
-		if err := c.d.Enqueue(ctx, jobs.KindSequelCheck, jobs.SequelCheckPayload{ItemID: e.ItemID, PluginID: e.PluginID}); err != nil {
-			c.d.Logf("sequel check: enqueue item %d: %v", e.ItemID, err)
-		}
-	}
-	return nil
+	return c.d.Settings.Set(ctx, keySequelStarted, c.d.Now().UTC().Format(time.RFC3339Nano))
 }
 
-// finishIfDone does the alert step once no job is left.
-func (c *SequelChecker) finishIfDone(ctx context.Context) error {
+// finishIfDone does the alert step once no job is left, or when the run
+// (begun at started) is older than sequelTimeout.
+func (c *SequelChecker) finishIfDone(ctx context.Context, started time.Time) error {
 	n, err := c.d.Pending(ctx)
-	if err != nil || n > 0 {
+	if err != nil {
 		return err
+	}
+	if n > 0 && c.d.Now().Sub(started) <= sequelTimeout {
+		return nil
 	}
 	cfg, err := c.d.Settings.NotifyConfig(ctx)
 	if err != nil {
@@ -261,7 +273,8 @@ func (c *SequelChecker) finishIfDone(ctx context.Context) error {
 	}
 	if !sequelOn(cfg) {
 		// switched off since the run began: nothing is sent or recorded,
-		// and the run does not count as completed
+		// and the run does not count as completed. Jobs already queued
+		// still drain (fill-only requests, harmless).
 		return c.d.Settings.Set(ctx, keySequelStarted, "")
 	}
 	found, err := c.alert(ctx)

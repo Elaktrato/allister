@@ -301,7 +301,7 @@ func TestSequelCheckerHidesAdultAndDisabled(t *testing.T) {
 	e.tick()
 	e.jobs = 0
 	got := e.tick()
-	if len(got) != 1 || got[0].Title != "1 sequel you don't have yet" || strings.Contains(got[0].Message, "2\nAlpha") || strings.Contains(got[0].Message, "Adult") {
+	if len(got) != 1 || got[0].Title != "1 sequel you don't have yet" || got[0].Message != "Alpha: sequel Shown 2" {
 		t.Fatalf("got %+v", got)
 	}
 	if len(e.lib.marked) != 1 || e.lib.marked[0].SourceID != "s2" {
@@ -372,5 +372,55 @@ func TestSequelCheckNowStartsUnlessRunning(t *testing.T) {
 	}
 	if err := e.c.CheckNow(context.Background()); !errors.Is(err, ErrSequelRunning) {
 		t.Fatalf("second CheckNow = %v", err)
+	}
+}
+
+func TestSequelCheckerRunTimesOut(t *testing.T) {
+	e := newSeqEnv(t)
+	e.lib.missing = []library.MissingSequel{sequelRow("Alpha", "Alpha 2", "show", "a2", nil)}
+	e.advance(time.Hour)
+	e.tick()
+	e.jobs = 1 // a gated job that never finishes
+	e.advance(24*time.Hour - time.Second)
+	if got := e.tick(); len(got) != 0 || !e.c.Status(context.Background()).Running {
+		t.Fatalf("finished early: %v", got)
+	}
+	e.advance(time.Second + time.Nanosecond)
+	got := e.tick()
+	if len(got) != 1 || got[0].Message != "Alpha: sequel Alpha 2" {
+		t.Fatalf("after the timeout %+v", got)
+	}
+	st := e.c.Status(context.Background())
+	if st.Running || st.LastRun.IsZero() {
+		t.Fatalf("status %+v", st)
+	}
+	if err := e.c.CheckNow(context.Background()); err != nil {
+		t.Fatalf("CheckNow after timeout = %v", err)
+	}
+}
+
+func TestSequelCheckerEnqueueFailureRetries(t *testing.T) {
+	e := newSeqEnv(t)
+	fail := true
+	deps := e.c.d
+	deps.Enqueue = func(context.Context, string, any) error {
+		if fail {
+			return errors.New("db locked")
+		}
+		e.jobs++
+		return nil
+	}
+	e.c = NewSequelChecker(deps)
+	e.advance(time.Hour)
+	if err := e.c.Tick(context.Background()); err == nil {
+		t.Fatal("no error when nothing could be enqueued")
+	}
+	if st := e.c.Status(context.Background()); st.Running || !st.LastRun.IsZero() {
+		t.Fatalf("status %+v", st)
+	}
+	fail = false
+	e.tick()
+	if e.jobs != 2 || !e.c.Status(context.Background()).Running {
+		t.Fatalf("not retried: %d jobs", e.jobs)
 	}
 }
