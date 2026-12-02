@@ -188,6 +188,28 @@ Backup, restore and export are described under "Series in backups and exports" b
 
 **Time zone** (stored as the setting `time_zone`, an IANA name such as `Europe/Berlin`). The home page's Coming up and the calendar page group their days and show their times in this zone, on the server, so a heading and its times always agree (a 23:30 UTC release is under Tuesday at 00:30 for Europe/Berlin). Empty means the default: the `TZ` environment variable when it names a valid zone, else UTC. An unknown name is refused with a message. "Use this browser's zone" fills the field with the browser's zone (it still needs Save). The `/calendar.ics` feed always uses UTC; calendar apps convert. The zone database is built into the binary. The universal backup carries the setting; a restore applies it only when this installation has none of its own.
 
+## Settings > Security
+
+Allister has two access modes. **Open** (the default) needs no login: anyone who can reach Allister can use it. **Password** asks for one password (single user) before anything but the public paths below. In Open mode anyone who can reach Allister can also turn the lock on, so lock it before you expose it beyond your own network. Even locked, keep it on a private network or behind a reverse proxy.
+
+**Enabling.** Settings > Security: enter the password twice (at least 8 characters, at most 1024 bytes). Switching on logs you in at once and ends any older session. Calendar apps need a new link from then on (see below); the page shows a notice with it. The password is stored only as a salted PBKDF2-HMAC-SHA256 hash.
+
+**Login and sessions.** Without a session, a page request is redirected to `/login?next=...` (htmx requests get a `HX-Redirect`, other requests a 401). A session lasts 90 days and slides: every use renews it. The Security page lists your devices (a label such as "Safari on iPhone", created, last used, "This device") with a log out button each, and "Log out everywhere" ends all sessions including this one. "Log out" in the sidebar ends this device's session; it also works after the session has expired.
+
+**Changing and disabling.** Changing the password needs the current one, keeps this device logged in and ends all other sessions. Disabling the lock needs the current password and ends all sessions; switching on again asks for a new password.
+
+**Guessing limit.** 5 wrong passwords per 15 minutes per client address (an IPv6 address counts by its /64). The limit also applies to the current-password checks on the Security page, so a stolen session cannot be used to guess the password. A blocked attempt gets a 429 page with `Retry-After`. The counters live in memory; a restart clears them.
+
+**`TRUSTED_PROXIES`.** Behind a reverse proxy every visitor looks like the proxy, so the limit would be shared. Set `TRUSTED_PROXIES` to a comma-separated list of proxy IPs or CIDRs (`10.0.0.0/8,172.18.0.2`). The client address is then the rightmost `X-Forwarded-For` entry that is not a trusted proxy; the header is ignored when the connection does not come from a trusted address. `0.0.0.0/0` (and `::/0`) is refused, and so is any other invalid entry (Allister does not start). When a request carries forwarding headers from an untrusted address, the Security page shows a warning. The same setting decides whether `X-Forwarded-Proto: https` makes the session cookie `Secure`.
+
+**What stays public.** `/healthz`, the web app manifest and icons, `/static/`, `/appearance.css` (theme colours and font names, so the login page looks like Allister), `/login` and `POST /logout`. Everything else needs a session, including covers and uploaded fonts. Responses behind the lock are marked `Cache-Control: private` (or `no-store` for redirects and errors) and `Vary: Cookie`, so shared caches keep them out.
+
+**Calendar feed.** In Password mode `/calendar.ics` needs `?token=...` (a session alone is not enough, because calendar apps cannot log in). The link is shown on the Security page with a Copy button; "New link" makes a new token and the old link stops working. Switching the lock on makes the first token, so existing subscriptions break at that moment. In Open mode the plain `/calendar.ics` works. Allister logs no query strings.
+
+**Locked out or read errors.** Start Allister once with `ALLISTER_RESET_ACCESS=1`: it switches to Open, deletes the password, all sessions and the calendar token on every start while the variable is set, and the Security page refuses to enable the lock meanwhile. Remove the variable afterwards. If the access setting cannot be read at all (a database error), Allister answers 503 instead of serving anything.
+
+**Backups** never contain or change the password, the sessions or the lock; a restore leaves them as they are.
+
 ## Settings > Notifications
 
 Allister can push a short message to one place when something happens in the background: a new release of an entry you follow, an import that ended, a sync that gave up, a backup that failed or a sequel you do not have yet. Settings > Notifications (`/settings/notify`) picks the place and what to send. Nothing is sent until a target is saved.
@@ -355,6 +377,12 @@ The universal backup includes these settings and the uploaded fonts. A restore s
 | `/list/{id}/edit` | The list entry's Edit dialog (status, rating, progress, dates, notes, the review of the run the entry shows, and own tags: one input per tag, suggesting your existing tags; a new name creates the tag, a cleared input removes it) |
 | `/list/{id}/runs/{run}/notes/{key}/{unit}` | The note on one unit (1-based) of a count or pages track of a run (at most 2,000 characters; saving it empty deletes it). Opened from the run's timeline and after a +1 ("Note on <unit>"). Notes, reviews and unit notes take `**bold**`, `*italic*`, `- ` and `1. ` lists, `[text](https://...)` links and `\|\|spoiler\|\|` spans |
 | `/people/{id}` | Person page |
+| `GET /login`, `POST /login` | The login page (`next` is a same-site path) and the login (`password`); public. 303 to `next` on success; 401 for a wrong password; 429 with `Retry-After` while the address is blocked; 303 to `/` in Open mode |
+| `POST /logout` | End this device's session and clear the cookie (public, so an expired session can still log out); 303 to `/login` |
+| `POST /logout/all` | End every session including this one; 303 to `/login` |
+| `GET /settings/security` | Settings > Security (see [Settings > Security](#settings--security)) |
+| `POST /settings/security/enable`, `/password`, `/disable`, `/calendar` | Switch the lock on (`password`, `confirm`); change the password (`current`, `password`, `confirm`); switch it off (`current`); make a new calendar link. The last three answer 422 in Open mode; enabling answers 422 while `ALLISTER_RESET_ACCESS` is set |
+| `POST /settings/security/sessions/{hash}/logout` | End one device's session |
 | `/settings`, `/settings/appearance`, `/settings/plugins`, `/settings/import`, `/settings/tags`, `/settings/backup` | Settings sections: General (time zone, links to each plugin's settings), Appearance (see [Appearance](#appearance)), Plugins (API keys, switching plugins on and off), Import, Tags, Backup and restore |
 | `GET /settings/backup/download`, `POST /settings/backup/restore`, `POST /settings/backup/restore/replace` | Download a backup; restore one (`file`, optional `password` for a `.zip.enc`, `mode=merge` or `replace`); confirm a replace (see [Replace restore](#replace-restore)) |
 | `POST /settings/backup/schedule` | Save the schedule (`enabled`, `frequency` daily or weekly, `weekday`, `time`, `keep` 1 to 365) |
@@ -407,7 +435,7 @@ The app has its own calendar at `/calendar` (in the sidebar): the current month'
 
 **Mark watched.** A release that has aired and lies beyond your progress shows a check button beside it (month and week view). It sets the progress to that release and never lowers it within a season (a new season restarts the unit count, and an unset season counts as the first): with a season track both the season and the episode are set, a number above the item's total sets the total, and a second click changes nothing. Tracks that restart with each unit (such as a position) are cleared, like with +1, and the change counts as your activity in the statistics. The button is hidden when the entry is not active, is in a repeat run, or when the tracks the release sets are not active for the item.
 
-Schedules are not fetched while a calendar app polls: the database answers, and entries whose schedule is missing or older than 12 hours are refreshed in the background through the normal paced job queue (at most 20 per request). An entry added as watching gets its schedule with its first sync, so it appears in the feed after the next poll. Air dates only cover what the source knows (a finished show has none; a newly announced episode appears after the next refresh). The feed is unauthenticated like the rest of the app — subscribe to it over your private network or tailnet, not from the internet.
+Schedules are not fetched while a calendar app polls: the database answers, and entries whose schedule is missing or older than 12 hours are refreshed in the background through the normal paced job queue (at most 20 per request). An entry added as watching gets its schedule with its first sync, so it appears in the feed after the next poll. Air dates only cover what the source knows (a finished show has none; a newly announced episode appears after the next refresh). In Open mode the feed is unauthenticated like the rest of the app, so subscribe over your private network or tailnet, not from the internet. With the password lock on it needs the `?token=` link from Settings > Security (see [Settings > Security](#settings--security)).
 
 ## Known limitations
 
