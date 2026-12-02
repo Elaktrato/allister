@@ -475,3 +475,31 @@ func TestSecurityPasswordLength(t *testing.T) {
 		mustContain(t, rec.Body.String(), "8 to 1024 characters")
 	}
 }
+
+// TestSecurityEnableRollsBackWithoutSession: when the switcher's session
+// cannot be created the lock is switched off again (password, sessions and
+// calendar token gone) and the page says so, so the owner is never locked
+// out by their own switch.
+func TestSecurityEnableRollsBackWithoutSession(t *testing.T) {
+	e := newEnv(t)
+	if _, err := e.d.Exec(`CREATE TRIGGER fail_sessions BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT, 'injected'); END`); err != nil {
+		t.Fatal(err)
+	}
+	rec := e.secDo("POST", "/settings/security/enable", url.Values{"password": {testPassword}, "confirm": {testPassword}}, nil)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("enable: %d", rec.Code)
+	}
+	mustContain(t, rec.Body.String(), "The password lock stays off")
+	if rec.Header().Get("Set-Cookie") != "" {
+		t.Error("a cookie was set")
+	}
+	if e.mode(t) != auth.ModeOpen {
+		t.Fatal("left locked")
+	}
+	if e.acc.Check(context.Background(), testPassword) {
+		t.Error("password kept")
+	}
+	if tok, _ := e.acc.CalendarToken(context.Background()); tok != "" {
+		t.Error("calendar token kept")
+	}
+}

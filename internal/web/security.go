@@ -7,6 +7,7 @@ package web
 // shows on this page and in the notice of enabling or renewing it only.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -226,10 +227,16 @@ func (s *server) postSecurityEnable(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	// the switcher stays logged in
+	// the switcher stays logged in; without a session the lock is switched
+	// off again, so the switch can never lock its owner out
 	token, err := s.deps.Access.CreateSession(r.Context(), auth.OwnerID, sessionLabel(r.UserAgent()))
 	if err != nil {
-		s.internalError(w, r, err)
+		log.Printf("security: enable: session: %s", logSafe(err))
+		if rerr := s.deps.Access.Reset(context.WithoutCancel(r.Context())); rerr != nil {
+			s.internalError(w, r, fmt.Errorf("undo the lock after a failed session: %w", rerr))
+			return
+		}
+		s.renderSecurity(w, r, http.StatusInternalServerError, securityPage{Error: "Allister could not log you in on this device. The password lock stays off; try again."})
 		return
 	}
 	http.SetCookie(w, s.sessionCookie(r, token, int(auth.SessionLifetime/time.Second)))
