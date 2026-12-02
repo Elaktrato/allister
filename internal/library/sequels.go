@@ -29,10 +29,18 @@ type ChainEnd struct {
 	PluginID string
 }
 
+// SequelKey identifies a sequel target: the alerted record and the
+// one-row-per-target rule are keyed by it.
+type SequelKey struct{ Kind, Source, SourceID string }
+
 // MissingSequel is a sequel of a finished entry that is not in the library
 // (no item with an entry) and was never alerted. PluginID is the plugin that
 // declares the sequel's kind and source ("" when none does); Adult is the
 // kind's adult flag read from the relation's fields.
+//
+// Callers must drop Adult rows while the target plugin hides adult titles,
+// and rows whose PluginID is empty or not enabled (PluginID may name a
+// disabled plugin).
 type MissingSequel struct {
 	FromItemID                       int64
 	FromTitle                        string
@@ -41,6 +49,9 @@ type MissingSequel struct {
 	Fields                           map[string]plugin.FieldValue
 	Adult                            bool
 }
+
+// Key is the sequel's identity for MarkSequelsNotified.
+func (m MissingSequel) Key() SequelKey { return SequelKey{m.Kind, m.Source, m.SourceID} }
 
 // finishedItem is an item with an entry whose display run is completed.
 type finishedItem struct {
@@ -88,8 +99,13 @@ func (l *Library) finishedWithSequels(ctx context.Context, pluginIDs []string) (
 	if len(out) == 0 {
 		return nil, nil
 	}
-	rrows, err := l.db.QueryContext(ctx, `SELECT item_id, source, source_id, kind_item, titles_json, fields_json
-		FROM `+tableRelations+` WHERE kind = ? ORDER BY item_id, seq`, sequelRelation)
+	args = append([]any{sequelRelation}, args...)
+	//nolint:gosec // G202: only placeholders are joined into the SQL; values are bound
+	rrows, err := l.db.QueryContext(ctx, `SELECT g.item_id, g.source, g.source_id, g.kind_item, g.titles_json, g.fields_json
+		FROM `+tableRelations+` g JOIN items i ON i.id = g.item_id JOIN entries e ON e.item_id = i.id
+		JOIN entry_runs r ON r.id = e.display_run_id
+		WHERE g.kind = ? AND r.status = 'completed' AND i.source <> '' AND i.source <> ? AND i.plugin_id IN (`+marks+`)
+		ORDER BY g.item_id, g.seq`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("finished items: %w", err)
 	}
@@ -248,45 +264,22 @@ func (l *Library) MissingSequels(ctx context.Context, pluginIDs []string) ([]Mis
 	if err != nil {
 		return nil, err
 	}
-	type from struct {
-		f     *finishedItem
-		title string
-	}
-	var froms []from
-	for _, f := range items {
-		if len(f.sequels) == 0 {
-			continue
-		}
-		it, err := l.Item(ctx, f.id)
-		if err != nil {
-			return nil, err
-		}
-		if it == nil {
-			continue
-		}
-		var fallback []string
-		if k, ok := l.targetKind(f.pluginID, f.kind); ok {
-			fallback = k.TitleFallback
-		}
-		froms = append(froms, from{f, ResolveTitle(it.Titles, "", fallback)})
-	}
-	slices.SortStableFunc(froms, func(a, b from) int {
-		if c := cmp.Compare(strings.ToLower(a.title), strings.ToLower(b.title)); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.f.id, b.f.id)
-	})
 	notified, err := l.notifiedSequels(ctx)
 	if err != nil {
 		return nil, err
 	}
 	cache := map[[3]string]*targetInfo{}
-	seen := map[[2]string]bool{}
-	var out []MissingSequel
-	for _, fr := range froms {
-		for _, r := range fr.f.sequels {
-			key := [2]string{r.Item.Source, r.Item.ID}
-			if seen[key] || notified[key] {
+	type cand struct {
+		f      *finishedItem
+		rels   []plugin.Relation
+		plugin []string
+	}
+	var cands []*cand
+	var ids []any
+	for _, f := range items {
+		c := &cand{f: f}
+		for _, r := range f.sequels {
+			if notified[SequelKey{r.Item.Kind, r.Item.Source, r.Item.ID}] {
 				continue
 			}
 			t, err := l.targetOf(ctx, r, cache)
@@ -296,13 +289,64 @@ func (l *Library) MissingSequels(ctx context.Context, pluginIDs []string) ([]Mis
 			if t.listed {
 				continue
 			}
+			c.rels = append(c.rels, r)
+			c.plugin = append(c.plugin, t.plugin)
+		}
+		if len(c.rels) > 0 {
+			cands = append(cands, c)
+			ids = append(ids, f.id)
+		}
+	}
+	if len(cands) == 0 {
+		return nil, nil
+	}
+	titles := map[int64][]plugin.Title{}
+	//nolint:gosec // G202: constant SQL and placeholders; values are bound
+	trows, err := l.db.QueryContext(ctx, `SELECT item_id, lang, text FROM item_titles WHERE item_id IN (`+placeholders(len(ids))+`) ORDER BY rowid`, ids...)
+	if err != nil {
+		return nil, fmt.Errorf("sequel titles: %w", err)
+	}
+	for trows.Next() {
+		var id int64
+		var t plugin.Title
+		if err := trows.Scan(&id, &t.Lang, &t.Text); err != nil {
+			trows.Close()
+			return nil, fmt.Errorf("sequel titles: %w", err)
+		}
+		titles[id] = append(titles[id], t)
+	}
+	if err := closeRows(trows); err != nil {
+		return nil, fmt.Errorf("sequel titles: %w", err)
+	}
+	name := map[int64]string{}
+	for _, c := range cands {
+		var fallback []string
+		if k, ok := l.targetKind(c.f.pluginID, c.f.kind); ok {
+			fallback = k.TitleFallback
+		}
+		name[c.f.id] = ResolveTitle(titles[c.f.id], "", fallback)
+	}
+	slices.SortStableFunc(cands, func(a, b *cand) int {
+		if c := cmp.Compare(strings.ToLower(name[a.f.id]), strings.ToLower(name[b.f.id])); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.f.id, b.f.id)
+	})
+	seen := map[SequelKey]bool{}
+	var out []MissingSequel
+	for _, c := range cands {
+		for i, r := range c.rels {
+			key := SequelKey{r.Item.Kind, r.Item.Source, r.Item.ID}
+			if seen[key] {
+				continue
+			}
 			seen[key] = true
 			m := MissingSequel{
-				FromItemID: fr.f.id, FromTitle: fr.title,
-				PluginID: t.plugin, Kind: r.Item.Kind, Source: r.Item.Source, SourceID: r.Item.ID,
+				FromItemID: c.f.id, FromTitle: name[c.f.id],
+				PluginID: c.plugin[i], Kind: r.Item.Kind, Source: r.Item.Source, SourceID: r.Item.ID,
 				Titles: r.Item.Titles, Fields: r.Item.Fields,
 			}
-			if k, ok := l.targetKind(t.plugin, r.Item.Kind); ok {
+			if k, ok := l.targetKind(c.plugin[i], r.Item.Kind); ok {
 				m.Adult = isAdult(k, r.Item.Fields)
 			}
 			out = append(out, m)
@@ -311,16 +355,16 @@ func (l *Library) MissingSequels(ctx context.Context, pluginIDs []string) ([]Mis
 	return out, nil
 }
 
-// notifiedSequels is the set of alerted (source, source id) pairs.
-func (l *Library) notifiedSequels(ctx context.Context) (map[[2]string]bool, error) {
-	rows, err := l.db.QueryContext(ctx, `SELECT source, source_id FROM notified_sequels`)
+// notifiedSequels is the set of alerted targets.
+func (l *Library) notifiedSequels(ctx context.Context) (map[SequelKey]bool, error) {
+	rows, err := l.db.QueryContext(ctx, `SELECT kind, source, source_id FROM notified_sequels`)
 	if err != nil {
 		return nil, fmt.Errorf("notified sequels: %w", err)
 	}
-	out := map[[2]string]bool{}
+	out := map[SequelKey]bool{}
 	for rows.Next() {
-		var k [2]string
-		if err := rows.Scan(&k[0], &k[1]); err != nil {
+		var k SequelKey
+		if err := rows.Scan(&k.Kind, &k.Source, &k.SourceID); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("notified sequels: %w", err)
 		}
@@ -332,9 +376,9 @@ func (l *Library) notifiedSequels(ctx context.Context) (map[[2]string]bool, erro
 	return out, nil
 }
 
-// MarkSequelsNotified records the (source, source id) pairs as alerted, in
+// MarkSequelsNotified records the targets as alerted, in
 // one transaction. A pair that is already recorded keeps its first time.
-func (l *Library) MarkSequelsNotified(ctx context.Context, keys [][2]string) error {
+func (l *Library) MarkSequelsNotified(ctx context.Context, keys []SequelKey) error {
 	if len(keys) == 0 {
 		return nil
 	}
@@ -345,7 +389,7 @@ func (l *Library) MarkSequelsNotified(ctx context.Context, keys [][2]string) err
 	defer tx.Rollback()
 	ts := time.Now().UTC().Format(scheduleLayout)
 	for _, k := range keys {
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO notified_sequels(source, source_id, notified_at) VALUES (?,?,?)`, k[0], k[1], ts); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO notified_sequels(kind, source, source_id, notified_at) VALUES (?,?,?,?)`, k.Kind, k.Source, k.SourceID, ts); err != nil {
 			return fmt.Errorf("mark sequels notified: %w", err)
 		}
 	}

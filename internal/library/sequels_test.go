@@ -201,10 +201,10 @@ func TestMissingSequelsAdultFlag(t *testing.T) {
 func TestMarkSequelsNotified(t *testing.T) {
 	l := newLib(t)
 	addSeq(t, l, sequelBook("a1", "One", rel("sequel", "x2", "Two"), rel("sequel", "x3", "Three")), Completed)
-	if err := l.MarkSequelsNotified(bg, [][2]string{{"books", "x2"}}); err != nil {
+	if err := l.MarkSequelsNotified(bg, []SequelKey{{"book", "books", "x2"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.MarkSequelsNotified(bg, [][2]string{{"books", "x2"}}); err != nil { // idempotent
+	if err := l.MarkSequelsNotified(bg, []SequelKey{{"book", "books", "x2"}}); err != nil { // idempotent
 		t.Fatal(err)
 	}
 	if err := l.MarkSequelsNotified(bg, nil); err != nil {
@@ -225,5 +225,37 @@ func TestMarkSequelsNotified(t *testing.T) {
 	}
 	if err := l.db.QueryRow(`SELECT COUNT(*) FROM notified_sequels`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("rows after delete = %d, %v", n, err)
+	}
+}
+
+func TestMissingSequelsKeyedByKind(t *testing.T) {
+	l := newLib(t)
+	other := rel("sequel", "x2", "Two (other kind)")
+	other.Item.Kind = "nokind"
+	addSeq(t, l, sequelBook("a1", "One", rel("sequel", "x2", "Two"), other), Completed)
+	got, err := l.MissingSequels(bg, []string{"book"})
+	if err != nil || len(got) != 2 {
+		t.Fatalf("got %+v, %v; want both kinds", got, err)
+	}
+	if got[0].Key() != (SequelKey{"book", "books", "x2"}) {
+		t.Fatalf("key = %+v", got[0].Key())
+	}
+	if err := l.MarkSequelsNotified(bg, []SequelKey{got[0].Key()}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = l.MissingSequels(bg, []string{"book"})
+	if err != nil || len(got) != 1 || got[0].Kind != "nokind" {
+		t.Fatalf("after marking one kind: %+v, %v", got, err)
+	}
+}
+
+func TestSequelToItself(t *testing.T) {
+	l := newLib(t)
+	id := addSeq(t, l, sequelBook("s1", "Loop", rel("sequel", "s1", "Loop")), Completed)
+	if ends, err := l.SequelChainEnds(bg, []string{"book"}); err != nil || len(ends) != 0 {
+		t.Fatalf("chain ends = %+v, %v (item %d)", ends, err, id)
+	}
+	if got, err := l.MissingSequels(bg, []string{"book"}); err != nil || len(got) != 0 {
+		t.Fatalf("missing = %+v, %v", got, err)
 	}
 }

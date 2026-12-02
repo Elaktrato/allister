@@ -17,12 +17,12 @@ func TestNotifiedSequelsMigration(t *testing.T) {
 	if tableCount(t, d, "notified_sequels") != 1 {
 		t.Fatal("notified_sequels missing")
 	}
-	mustExec(t, d, `INSERT INTO notified_sequels(source, source_id, notified_at) VALUES('s', '1', 't')`)
-	mustExec(t, d, `INSERT INTO notified_sequels(source, source_id, notified_at) VALUES('s', '2', 't')`)
-	mustExec(t, d, `INSERT INTO notified_sequels(source, source_id, notified_at) VALUES('o', '1', 't')`)
+	mustExec(t, d, `INSERT INTO notified_sequels(kind, source, source_id, notified_at) VALUES('k', 's', '1', 't')`)
+	mustExec(t, d, `INSERT INTO notified_sequels(kind, source, source_id, notified_at) VALUES('k', 's', '2', 't')`)
+	mustExec(t, d, `INSERT INTO notified_sequels(kind, source, source_id, notified_at) VALUES('j', 's', '1', 't')`)
 	for _, bad := range []string{
-		`INSERT INTO notified_sequels(source, source_id, notified_at) VALUES('s', '1', 't')`,
-		`INSERT INTO notified_sequels(source, source_id) VALUES('s', '9')`,
+		`INSERT INTO notified_sequels(kind, source, source_id, notified_at) VALUES('k', 's', '1', 't')`,
+		`INSERT INTO notified_sequels(kind, source, source_id) VALUES('k', 's', '9')`,
 	} {
 		if _, err := d.Exec(bad); err == nil {
 			t.Errorf("accepted: %s", bad)
