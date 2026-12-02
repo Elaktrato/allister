@@ -503,3 +503,15 @@ func TestSecurityEnableRollsBackWithoutSession(t *testing.T) {
 		t.Error("calendar token kept")
 	}
 }
+
+// TestCopyButtonKeepsItsLabel: the copy handler reads the button's label
+// once (data-label), so a second click while "Copied" shows cannot make
+// that the label. (Behaviour checked by hand in a DOM stub; this pins it.)
+func TestCopyButtonKeepsItsLabel(t *testing.T) {
+	js, err := staticFS.ReadFile("static/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, string(js), `btn.setAttribute("data-label", btn.textContent)`)
+	mustContain(t, string(js), `var label = btn.getAttribute("data-label");`)
+}

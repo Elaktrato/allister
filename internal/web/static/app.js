@@ -111,7 +111,9 @@
 
   // A button marked data-copy="<input id>" copies that input's value
   // (Settings > Security: the calendar link) and shows data-copied-label for
-  // a moment. Without the clipboard API the text is selected instead.
+  // a moment. Without the clipboard API the text is selected instead. The
+  // button's own label is read once into data-label, so a second click while
+  // "Copied" shows does not keep that as the label.
   document.addEventListener("click", function (event) {
     var btn = event.target.closest("[data-copy]");
     if (!btn) {
@@ -121,7 +123,10 @@
     if (!field) {
       return;
     }
-    var label = btn.textContent;
+    if (!btn.hasAttribute("data-label")) {
+      btn.setAttribute("data-label", btn.textContent);
+    }
+    var label = btn.getAttribute("data-label");
     var done = function () {
       btn.textContent = btn.getAttribute("data-copied-label") || label;
       setTimeout(function () {
