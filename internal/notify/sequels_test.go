@@ -117,7 +117,8 @@ func newSeqEnv(t *testing.T) *seqEnv {
 // checker is a fresh checker (a restart builds a new one; its start is now).
 func (e *seqEnv) checker() *SequelChecker {
 	return NewSequelChecker(SequelDeps{
-		Library: e.lib, Settings: e.st, Plugins: e.reg, Out: e.out, UserID: 1,
+		Library: func(int64) SequelLibrary { return e.lib }, Settings: func(int64) SequelSettings { return e.st },
+		Users: userOneOnly, Plugins: e.reg, Out: e.out,
 		EnqueueAt: func(_ context.Context, kind string, payload any, at time.Time) error {
 			if kind != jobs.KindSequelCheck {
 				e.t.Errorf("job kind %q", kind)
@@ -171,7 +172,7 @@ func TestSequelCheckerFirstRunDigest(t *testing.T) {
 	if len(e.enq) != 2 || e.enq[0] != (jobs.SequelCheckPayload{UserID: 1, ItemID: 1, PluginID: "tv"}) {
 		t.Fatalf("enqueued %+v", e.enq)
 	}
-	if st := e.c.Status(context.Background()); !st.Running || !st.LastRun.IsZero() {
+	if st := e.c.Status(context.Background(), 1); !st.Running || !st.LastRun.IsZero() {
 		t.Fatalf("status while running %+v", st)
 	}
 	e.tick()
@@ -180,7 +181,7 @@ func TestSequelCheckerFirstRunDigest(t *testing.T) {
 	}
 	e.queue = nil
 	got := e.tick()
-	want := Event{Type: Sequel, Title: "2 sequels you don't have yet",
+	want := Event{UserID: 1, Type: Sequel, Title: "2 sequels you don't have yet",
 		Message: "Alpha: sequel Alpha 2 — Year: 2027, Status: announced\nBeta: sequel Beta 2"}
 	if len(got) != 1 || got[0] != want {
 		t.Fatalf("got %+v\nwant %+v", got, want)
@@ -188,7 +189,7 @@ func TestSequelCheckerFirstRunDigest(t *testing.T) {
 	if len(e.lib.marked) != 2 {
 		t.Fatalf("marked %v", e.lib.marked)
 	}
-	st := e.c.Status(context.Background())
+	st := e.c.Status(context.Background(), 1)
 	if st.Running || !st.LastRun.Equal(e.now) || st.Asked != 2 || st.Found != 2 {
 		t.Fatalf("status %+v", st)
 	}
@@ -220,7 +221,7 @@ func TestSequelCheckerWeekly(t *testing.T) {
 	if len(got) != 1 || got[0].Title != "New sequel" || got[0].Message != "Alpha: sequel Alpha 2" {
 		t.Fatalf("later run %+v", got)
 	}
-	if st := e.c.Status(context.Background()); !st.LastRun.After(last) {
+	if st := e.c.Status(context.Background(), 1); !st.LastRun.After(last) {
 		t.Fatalf("last run not moved: %+v", st)
 	}
 }
@@ -233,7 +234,7 @@ func TestSequelCheckerOffMeansNoRequests(t *testing.T) {
 	if len(e.enq) != 0 || len(e.lib.askedFor) != 0 {
 		t.Fatal("asked while switched off")
 	}
-	if err := e.c.CheckNow(context.Background()); !errors.Is(err, ErrSequelOff) {
+	if err := e.c.CheckNow(context.Background(), 1); !errors.Is(err, ErrSequelOff) {
 		t.Fatalf("CheckNow off = %v", err)
 	}
 	e.st.cfg.Sequel, e.st.cfg.Target = true, ""
@@ -259,7 +260,7 @@ func TestSequelCheckerSwitchedOffMidRun(t *testing.T) {
 	if len(e.lib.marked) != 0 {
 		t.Fatalf("recorded while off: %v", e.lib.marked)
 	}
-	if st := e.c.Status(context.Background()); st.Running {
+	if st := e.c.Status(context.Background(), 1); st.Running {
 		t.Fatal("run still marked running")
 	}
 	// back on: the sequel is still alerted, as the first run
@@ -283,7 +284,7 @@ func TestSequelCheckerResumesAfterRestart(t *testing.T) {
 	}
 	// restart: a new checker, the queued jobs survive, the settings stay
 	e.c = e.checker()
-	if st := e.c.Status(context.Background()); !st.Running {
+	if st := e.c.Status(context.Background(), 1); !st.Running {
 		t.Fatal("run lost over the restart")
 	}
 	e.tick()
@@ -340,7 +341,7 @@ func TestSequelCheckerNothingFoundSendsNothing(t *testing.T) {
 	if got := e.tick(); len(got) != 0 {
 		t.Fatalf("sent %v", got)
 	}
-	if st := e.c.Status(context.Background()); st.Running || st.LastRun.IsZero() || st.Asked != 2 || st.Found != 0 {
+	if st := e.c.Status(context.Background(), 1); st.Running || st.LastRun.IsZero() || st.Asked != 2 || st.Found != 0 {
 		t.Fatalf("status %+v", st)
 	}
 }
@@ -350,7 +351,7 @@ func TestSequelCheckerNoChainEnds(t *testing.T) {
 	e.lib.ends = nil
 	e.advance(time.Hour)
 	e.tick()
-	if st := e.c.Status(context.Background()); st.Running || st.LastRun.IsZero() || st.Asked != 0 {
+	if st := e.c.Status(context.Background(), 1); st.Running || st.LastRun.IsZero() || st.Asked != 0 {
 		t.Fatalf("status %+v", st)
 	}
 }
@@ -378,13 +379,13 @@ func TestSequelMessageCap(t *testing.T) {
 
 func TestSequelCheckNowStartsUnlessRunning(t *testing.T) {
 	e := newSeqEnv(t)
-	if err := e.c.CheckNow(context.Background()); err != nil {
+	if err := e.c.CheckNow(context.Background(), 1); err != nil {
 		t.Fatal(err)
 	}
 	if len(e.enq) != 2 {
 		t.Fatalf("enqueued %d", len(e.enq))
 	}
-	if err := e.c.CheckNow(context.Background()); !errors.Is(err, ErrSequelRunning) {
+	if err := e.c.CheckNow(context.Background(), 1); !errors.Is(err, ErrSequelRunning) {
 		t.Fatalf("second CheckNow = %v", err)
 	}
 }
@@ -394,9 +395,9 @@ func TestSequelCheckerRunTimesOut(t *testing.T) {
 	e.lib.missing = []library.MissingSequel{sequelRow("Alpha", "Alpha 2", "show", "a2", nil)}
 	e.advance(time.Hour)
 	e.tick()
-	e.queue = []jobs.SequelCheckPayload{{ItemID: 1, PluginID: "tv"}} // a job that never finishes
+	e.queue = []jobs.SequelCheckPayload{{UserID: 1, ItemID: 1, PluginID: "tv"}} // a job that never finishes
 	e.advance(24*time.Hour - time.Second)
-	if got := e.tick(); len(got) != 0 || !e.c.Status(context.Background()).Running {
+	if got := e.tick(); len(got) != 0 || !e.c.Status(context.Background(), 1).Running {
 		t.Fatalf("finished early: %v", got)
 	}
 	e.advance(time.Second + time.Nanosecond)
@@ -404,11 +405,11 @@ func TestSequelCheckerRunTimesOut(t *testing.T) {
 	if len(got) != 1 || got[0].Message != "Alpha: sequel Alpha 2" {
 		t.Fatalf("after the timeout %+v", got)
 	}
-	st := e.c.Status(context.Background())
+	st := e.c.Status(context.Background(), 1)
 	if st.Running || st.LastRun.IsZero() {
 		t.Fatalf("status %+v", st)
 	}
-	if err := e.c.CheckNow(context.Background()); err != nil {
+	if err := e.c.CheckNow(context.Background(), 1); err != nil {
 		t.Fatalf("CheckNow after timeout = %v", err)
 	}
 }
@@ -421,7 +422,7 @@ func TestSequelCheckerEnqueueFailureRetries(t *testing.T) {
 		if fail {
 			return errors.New("db locked")
 		}
-		e.queue = append(e.queue, jobs.SequelCheckPayload{ItemID: 1, PluginID: "tv"})
+		e.queue = append(e.queue, jobs.SequelCheckPayload{UserID: 1, ItemID: 1, PluginID: "tv"})
 		return nil
 	}
 	e.c = NewSequelChecker(deps)
@@ -429,12 +430,12 @@ func TestSequelCheckerEnqueueFailureRetries(t *testing.T) {
 	if err := e.c.Tick(context.Background()); err == nil {
 		t.Fatal("no error when nothing could be enqueued")
 	}
-	if st := e.c.Status(context.Background()); st.Running || !st.LastRun.IsZero() {
+	if st := e.c.Status(context.Background(), 1); st.Running || !st.LastRun.IsZero() {
 		t.Fatalf("status %+v", st)
 	}
 	fail = false
 	e.tick()
-	if len(e.queue) != 2 || !e.c.Status(context.Background()).Running {
+	if len(e.queue) != 2 || !e.c.Status(context.Background(), 1).Running {
 		t.Fatalf("not retried: %d jobs", len(e.queue))
 	}
 }
@@ -459,7 +460,7 @@ func TestSequelRunsAreSpacedOut(t *testing.T) {
 
 func TestSequelLeftoverJobsAreNotQueuedAgain(t *testing.T) {
 	e := newSeqEnv(t)
-	e.queue = []jobs.SequelCheckPayload{{ItemID: 1, PluginID: "tv"}} // left over, still queued
+	e.queue = []jobs.SequelCheckPayload{{UserID: 1, ItemID: 1, PluginID: "tv"}} // left over, still queued
 	e.advance(time.Hour)
 	e.tick()
 	if len(e.enq) != 1 || e.enq[0] != (jobs.SequelCheckPayload{UserID: 1, ItemID: 2, PluginID: "tv"}) {
@@ -468,16 +469,16 @@ func TestSequelLeftoverJobsAreNotQueuedAgain(t *testing.T) {
 	if !e.at[0].Equal(e.now) {
 		t.Errorf("the first new job is not delayed: %v", e.at[0])
 	}
-	if st := e.c.Status(context.Background()); !st.Running || e.st.kv[keySequelAsked] != "2" {
+	if st := e.c.Status(context.Background(), 1); !st.Running || e.st.kv[keySequelAsked] != "2" {
 		t.Fatalf("status %+v, asked %q", st, e.st.kv[keySequelAsked])
 	}
 	// everything already queued: the run still starts (and finishes with the queue)
 	e2 := newSeqEnv(t)
-	e2.queue = []jobs.SequelCheckPayload{{ItemID: 1, PluginID: "tv"}, {ItemID: 2, PluginID: "tv"}}
+	e2.queue = []jobs.SequelCheckPayload{{UserID: 1, ItemID: 1, PluginID: "tv"}, {UserID: 1, ItemID: 2, PluginID: "tv"}}
 	e2.advance(time.Hour)
 	e2.tick()
-	if len(e2.enq) != 0 || !e2.c.Status(context.Background()).Running {
-		t.Fatalf("enqueued %d, status %+v", len(e2.enq), e2.c.Status(context.Background()))
+	if len(e2.enq) != 0 || !e2.c.Status(context.Background(), 1).Running {
+		t.Fatalf("enqueued %d, status %+v", len(e2.enq), e2.c.Status(context.Background(), 1))
 	}
 }
 
@@ -498,7 +499,7 @@ func TestSequelFailedRunStartDoesNotRequeue(t *testing.T) {
 	if len(e.enq) != 2 {
 		t.Fatalf("enqueued again: %d jobs", len(e.enq))
 	}
-	if !e.c.Status(context.Background()).Running {
+	if !e.c.Status(context.Background(), 1).Running {
 		t.Fatal("run not started on the next tick")
 	}
 }
@@ -510,7 +511,7 @@ func TestSequelDisabledPluginJobsDoNotBlock(t *testing.T) {
 	e.lib.missing = []library.MissingSequel{sequelRow("Alpha", "Alpha 2", "show", "a2", nil)}
 	e.advance(time.Hour)
 	e.tick()
-	e.queue = []jobs.SequelCheckPayload{{ItemID: 7, PluginID: "book"}} // book is disabled
+	e.queue = []jobs.SequelCheckPayload{{UserID: 1, ItemID: 7, PluginID: "book"}} // book is disabled
 	got := e.tick()
 	if len(got) != 1 || got[0].Message != "Alpha: sequel Alpha 2" {
 		t.Fatalf("run kept open by a disabled plugin's job: %+v", got)
@@ -520,7 +521,7 @@ func TestSequelDisabledPluginJobsDoNotBlock(t *testing.T) {
 	e.lib.missing = append(e.lib.missing, sequelRow("Beta", "Beta 2", "show", "b2", nil))
 	e.queue = nil
 	e.tick()
-	e.queue = []jobs.SequelCheckPayload{{ItemID: 1, PluginID: "tv"}}
+	e.queue = []jobs.SequelCheckPayload{{UserID: 1, ItemID: 1, PluginID: "tv"}}
 	if got := e.tick(); len(got) != 0 {
 		t.Fatalf("sent with a job of an enabled plugin pending: %+v", got)
 	}
@@ -540,7 +541,7 @@ func TestSequelLaterRunTitles(t *testing.T) {
 	e.tick()
 	e.queue = nil
 	got := e.tick()
-	want := Event{Type: Sequel, Title: "2 new sequels", Message: "Alpha: sequel Alpha 2\nBeta: sequel Beta 2"}
+	want := Event{UserID: 1, Type: Sequel, Title: "2 new sequels", Message: "Alpha: sequel Alpha 2\nBeta: sequel Beta 2"}
 	if len(got) != 1 || got[0] != want {
 		t.Fatalf("got %+v\nwant %+v", got, want)
 	}

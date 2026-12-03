@@ -23,8 +23,10 @@ const (
 	Test    = "test"    // the settings page's test button
 )
 
-// Event is one notification.
+// Event is one notification for one user: it goes to that user's target
+// only, and an event without a user (UserID <= 0) is dropped.
 type Event struct {
+	UserID  int64
 	Type    string // one of the constants above
 	Title   string
 	Message string
@@ -35,12 +37,14 @@ type Target interface {
 	Send(ctx context.Context, e Event, at time.Time) error
 }
 
-// Config is where the notifier reads its settings, at delivery time.
+// Config is where the notifier reads each user's settings, at delivery
+// time.
 type Config interface {
-	// Target returns the configured target, or nil when none is set.
-	Target(ctx context.Context) (Target, error)
-	// Enabled reports whether events of type typ are sent.
-	Enabled(ctx context.Context, typ string) bool
+	// Target returns user userID's configured target, or nil when none is
+	// set.
+	Target(ctx context.Context, userID int64) (Target, error)
+	// Enabled reports whether user userID's events of type typ are sent.
+	Enabled(ctx context.Context, userID int64, typ string) bool
 }
 
 // ErrNoTarget is SendTest's answer when no target is configured.
@@ -72,11 +76,16 @@ type Notifier struct {
 	now   func() time.Time
 	sleep func(context.Context, time.Duration) error
 
-	mu      sync.Mutex
-	queue   []queued
-	wake    chan struct{}
-	lastAt  time.Time
-	lastErr string
+	mu    sync.Mutex
+	queue []queued
+	wake  chan struct{}
+	last  map[int64]delivery // per user
+}
+
+// delivery is how a user's last delivery ended.
+type delivery struct {
+	at  time.Time
+	err string
 }
 
 // New returns a notifier reading its settings from cfg. logf receives drop
@@ -89,7 +98,7 @@ func New(cfg Config, logf func(string, ...any), now func() time.Time) *Notifier 
 	if now == nil {
 		now = time.Now
 	}
-	return &Notifier{cfg: cfg, logf: logf, now: now, sleep: sleepCtx, wake: make(chan struct{}, 1)}
+	return &Notifier{cfg: cfg, logf: logf, now: now, sleep: sleepCtx, wake: make(chan struct{}, 1), last: map[int64]delivery{}}
 }
 
 // sleepCtx waits d or until ctx ends.
@@ -106,9 +115,14 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 
 // Notify queues e and returns at once. When the queue is full the oldest
 // event is dropped with a log line. Whether e's type is switched on and a
-// target is set is decided at delivery.
+// target is set is decided at delivery, from e's user's settings; an event
+// without a user is dropped at once (logged), never sent to anyone.
 func (n *Notifier) Notify(e Event) {
 	if n == nil {
+		return
+	}
+	if e.UserID <= 0 {
+		n.logf("notify: dropped %s notification %q without a user", e.Type, e.Title)
 		return
 	}
 	q := queued{e: e, at: n.now()}
@@ -171,10 +185,11 @@ func (n *Notifier) Run(ctx context.Context) {
 	}
 }
 
-// deliver sends q if its type is on and a target is set, with up to three
-// attempts. A final failure is logged and kept as the last delivery note.
+// deliver sends q to its user's target if the user switched its type on
+// and set a target, with up to three attempts. A final failure is logged and
+// kept as the user's last delivery note.
 func (n *Notifier) deliver(ctx context.Context, q queued) {
-	if !n.cfg.Enabled(ctx, q.e.Type) {
+	if !n.cfg.Enabled(ctx, q.e.UserID, q.e.Type) {
 		return
 	}
 	var err error
@@ -185,7 +200,7 @@ func (n *Notifier) deliver(ctx context.Context, q queued) {
 			}
 		}
 		var t Target
-		t, err = n.cfg.Target(ctx)
+		t, err = n.cfg.Target(ctx, q.e.UserID)
 		if err != nil {
 			break // a configuration problem does not heal by waiting
 		}
@@ -193,7 +208,7 @@ func (n *Notifier) deliver(ctx context.Context, q queued) {
 			return
 		}
 		if err = send(ctx, t, q); err == nil {
-			n.record("")
+			n.record(q.e.UserID, "")
 			return
 		}
 		if ctx.Err() != nil {
@@ -204,7 +219,7 @@ func (n *Notifier) deliver(ctx context.Context, q queued) {
 		}
 	}
 	n.logf("notify: dropped %s notification %q: %v", q.e.Type, q.e.Title, err)
-	n.record(err.Error())
+	n.record(q.e.UserID, err.Error())
 }
 
 // permanent reports an answer that waiting will not change: a client error
@@ -224,38 +239,41 @@ func send(ctx context.Context, t Target, q queued) error {
 	return t.Send(c, q.e, q.at)
 }
 
-// record keeps the result of the last delivery.
-func (n *Notifier) record(errText string) {
+// record keeps the result of user userID's last delivery.
+func (n *Notifier) record(userID int64, errText string) {
 	at := n.now()
 	n.mu.Lock()
-	n.lastAt, n.lastErr = at, errText
+	n.last[userID] = delivery{at: at, err: errText}
 	n.mu.Unlock()
 }
 
-// LastDelivery returns when the last delivery ended (zero before the first)
-// and its error, "" when it succeeded. Tests sent with SendTest do not count.
-func (n *Notifier) LastDelivery() (time.Time, string) {
+// LastDelivery returns when user userID's last delivery ended (zero before
+// the first) and its error, "" when it succeeded. Tests sent with SendTest
+// do not count. It is held in memory only.
+func (n *Notifier) LastDelivery(userID int64) (time.Time, string) {
 	if n == nil {
 		return time.Time{}, ""
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return n.lastAt, n.lastErr
+	d := n.last[userID]
+	return d.at, d.err
 }
 
-// SendTest sends one test message to the configured target at once,
-// whatever the switches say, and returns the result.
-func (n *Notifier) SendTest(ctx context.Context) error {
-	if n == nil {
+// SendTest sends one test message to user userID's configured target at
+// once, whatever the switches say, and returns the result. Without a user
+// it is ErrNoTarget.
+func (n *Notifier) SendTest(ctx context.Context, userID int64) error {
+	if n == nil || userID <= 0 {
 		return ErrNoTarget
 	}
-	t, err := n.cfg.Target(ctx)
+	t, err := n.cfg.Target(ctx, userID)
 	if err != nil {
 		return err
 	}
 	if t == nil {
 		return ErrNoTarget
 	}
-	e := Event{Type: Test, Title: "Allister test notification", Message: "Notifications from Allister arrive here."}
+	e := Event{UserID: userID, Type: Test, Title: "Allister test notification", Message: "Notifications from Allister arrive here."}
 	return send(ctx, t, queued{e: e, at: n.now()})
 }

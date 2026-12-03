@@ -71,18 +71,21 @@ type SequelSettings interface {
 
 // SequelDeps wires a SequelChecker. Now, Wait and Logf may be nil.
 type SequelDeps struct {
-	// UserID owns the queued sequel_check jobs (the user the Library and
-	// Settings belong to); a job without a user is refused by its handler.
-	UserID   int64
-	Library  SequelLibrary
-	Settings SequelSettings
-	Plugins  ReleasePlugins
-	Out      Sink
+	// Library and Settings give one user's library and settings
+	// (library.Store.For, settings.Store.For); each user's run state is
+	// kept in that user's settings.
+	Library  func(userID int64) SequelLibrary
+	Settings func(userID int64) SequelSettings
+	// Users lists the users Tick looks at, in order (library.Store.UserIDs).
+	Users   func(ctx context.Context) ([]int64, error)
+	Plugins ReleasePlugins
+	Out     Sink
 	// EnqueueAt stores a job that runs no earlier than at
 	// (jobs.Queue.EnqueueAt).
 	EnqueueAt func(ctx context.Context, kind string, payload any, at time.Time) error
 	// Queued lists the payloads of the pending and running sequel_check
-	// jobs, future-dated ones included (jobs.QueuedSequelChecks).
+	// jobs of every user, future-dated ones included
+	// (jobs.QueuedSequelChecks); each user's run counts its own.
 	Queued func(ctx context.Context) ([]jobs.SequelCheckPayload, error)
 	Now    func() time.Time
 	// Wait pauses Run for d; it fails when ctx ends.
@@ -97,12 +100,30 @@ type SequelStatus struct {
 	Running      bool
 }
 
-// SequelChecker asks the sources about the chain ends of finished entries
-// every seven days and alerts the sequels the library does not have.
+// SequelChecker asks the sources about the chain ends of each user's
+// finished entries every seven days and alerts the user to the sequels
+// their library does not have. Every user has a run of their own.
 type SequelChecker struct {
 	d       SequelDeps
 	started time.Time // process start: the first run waits ten minutes
 	mu      sync.Mutex
+}
+
+// sequelRun is one user's side of the checker: the user's library and
+// settings.
+type sequelRun struct {
+	*SequelChecker
+	userID int64
+	lib    SequelLibrary
+	st     SequelSettings
+}
+
+// forUser is user userID's run; an error without a user.
+func (c *SequelChecker) forUser(userID int64) (*sequelRun, error) {
+	if userID <= 0 {
+		return nil, errNoUserCheck
+	}
+	return &sequelRun{SequelChecker: c, userID: userID, lib: c.d.Library(userID), st: c.d.Settings(userID)}, nil
 }
 
 // NewSequelChecker returns a checker over d.
@@ -132,13 +153,37 @@ func (c *SequelChecker) Run(ctx context.Context) {
 	}
 }
 
-// Tick completes the active run when its jobs are done, or starts a run
-// when one is due (switched on, a target set, no run recorded and ten
-// minutes since start, or seven days since the last completed run).
+// Tick looks at every user in turn: it completes the user's active run when
+// its jobs are done, or starts a run when one is due (switched on, a target
+// set, no run recorded and ten minutes since start, or seven days since the
+// last completed run). One user's failure does not hold up the others; the
+// errors are returned together.
 func (c *SequelChecker) Tick(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	cfg, err := c.d.Settings.NotifyConfig(ctx)
+	users, err := c.d.Users(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, uid := range users {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		r, err := c.forUser(uid)
+		if err == nil {
+			err = r.tick(ctx)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("user %d: %w", uid, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// tick is Tick for one user.
+func (c *sequelRun) tick(ctx context.Context) error {
+	cfg, err := c.st.NotifyConfig(ctx)
 	if err != nil {
 		return err
 	}
@@ -164,12 +209,21 @@ func (c *SequelChecker) Tick(ctx context.Context) error {
 	return c.finishIfDone(ctx, started)
 }
 
-// CheckNow starts a run at once unless one is active, whatever the
-// schedule says. ErrSequelOff when the switch is off or no target is set.
-func (c *SequelChecker) CheckNow(ctx context.Context) error {
+// CheckNow starts user userID's run at once unless one is active, whatever
+// the schedule says. ErrSequelOff when the user's switch is off or no target
+// is set.
+func (c *SequelChecker) CheckNow(ctx context.Context, userID int64) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	cfg, err := c.d.Settings.NotifyConfig(ctx)
+	r, err := c.forUser(userID)
+	if err != nil {
+		return err
+	}
+	return r.checkNow(ctx)
+}
+
+func (c *sequelRun) checkNow(ctx context.Context) error {
+	cfg, err := c.st.NotifyConfig(ctx)
 	if err != nil {
 		return err
 	}
@@ -186,16 +240,20 @@ func (c *SequelChecker) CheckNow(ctx context.Context) error {
 	return c.start(ctx)
 }
 
-// Status reports the last completed run and whether one is active.
-func (c *SequelChecker) Status(ctx context.Context) SequelStatus {
+// Status reports user userID's last completed run and whether one is
+// active; nothing without a user.
+func (c *SequelChecker) Status(ctx context.Context, userID int64) SequelStatus {
 	var s SequelStatus
-	var err error
-	if s.LastRun, err = c.stamp(ctx, keySequelLast); err != nil {
-		c.d.Logf("sequel check: %v", err)
+	r, err := c.forUser(userID)
+	if err != nil {
+		return s
 	}
-	started, _ := c.stamp(ctx, keySequelStarted)
+	if s.LastRun, err = r.stamp(ctx, keySequelLast); err != nil {
+		c.d.Logf("sequel check: user %d: %v", userID, err)
+	}
+	started, _ := r.stamp(ctx, keySequelStarted)
 	s.Running = !started.IsZero()
-	s.Asked, s.Found = c.count(ctx, keySequelLastAsk), c.count(ctx, keySequelFound)
+	s.Asked, s.Found = r.count(ctx, keySequelLastAsk), r.count(ctx, keySequelFound)
 	return s
 }
 
@@ -203,8 +261,8 @@ func sequelOn(cfg settings.NotifyConfig) bool { return cfg.Sequel && cfg.Target 
 
 // stamp reads a stored time; zero when none is stored or it is unreadable
 // (an unreadable value never blocks the schedule).
-func (c *SequelChecker) stamp(ctx context.Context, key string) (time.Time, error) {
-	v, ok, err := c.d.Settings.Get(ctx, key)
+func (c *sequelRun) stamp(ctx context.Context, key string) (time.Time, error) {
+	v, ok, err := c.st.Get(ctx, key)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -219,8 +277,8 @@ func (c *SequelChecker) stamp(ctx context.Context, key string) (time.Time, error
 	return t, nil
 }
 
-func (c *SequelChecker) count(ctx context.Context, key string) int {
-	v, _, err := c.d.Settings.Get(ctx, key)
+func (c *sequelRun) count(ctx context.Context, key string) int {
+	v, _, err := c.st.Get(ctx, key)
 	n, perr := strconv.Atoi(v)
 	if err != nil || perr != nil {
 		return 0
@@ -243,8 +301,8 @@ func (c *SequelChecker) enabledPlugins() []string {
 // sequelSpacing after the one before, and then records the run. When jobs
 // were to be queued and none could be, nothing is recorded (an error, so the
 // next tick starts again); a failed single job is logged.
-func (c *SequelChecker) start(ctx context.Context) error {
-	ends, err := c.d.Library.SequelChainEnds(ctx, c.enabledPlugins())
+func (c *sequelRun) start(ctx context.Context) error {
+	ends, err := c.lib.SequelChainEnds(ctx, c.enabledPlugins())
 	if err != nil {
 		return err
 	}
@@ -254,7 +312,9 @@ func (c *SequelChecker) start(ctx context.Context) error {
 	}
 	have := make(map[int64]bool, len(queued))
 	for _, p := range queued {
-		have[p.ItemID] = true
+		if p.UserID == c.userID {
+			have[p.ItemID] = true
+		}
 	}
 	now := c.d.Now()
 	wanted, done := 0, 0
@@ -265,7 +325,7 @@ func (c *SequelChecker) start(ctx context.Context) error {
 		}
 		wanted++
 		at := now.Add(time.Duration(done) * sequelSpacing)
-		if enqErr = c.d.EnqueueAt(ctx, jobs.KindSequelCheck, jobs.SequelCheckPayload{UserID: c.d.UserID, ItemID: e.ItemID, PluginID: e.PluginID}, at); enqErr != nil {
+		if enqErr = c.d.EnqueueAt(ctx, jobs.KindSequelCheck, jobs.SequelCheckPayload{UserID: c.userID, ItemID: e.ItemID, PluginID: e.PluginID}, at); enqErr != nil {
 			c.d.Logf("sequel check: enqueue item %d: %v", e.ItemID, enqErr)
 			continue
 		}
@@ -274,22 +334,23 @@ func (c *SequelChecker) start(ctx context.Context) error {
 	if wanted > 0 && done == 0 {
 		return fmt.Errorf("sequel check: no job could be queued: %w", enqErr)
 	}
-	if err := c.d.Settings.Set(ctx, keySequelAsked, strconv.Itoa(len(ends))); err != nil {
+	if err := c.st.Set(ctx, keySequelAsked, strconv.Itoa(len(ends))); err != nil {
 		return err
 	}
-	return c.d.Settings.Set(ctx, keySequelStarted, c.d.Now().UTC().Format(time.RFC3339Nano))
+	return c.st.Set(ctx, keySequelStarted, c.d.Now().UTC().Format(time.RFC3339Nano))
 }
 
-// pending counts the queued and running jobs of enabled plugins (a disabled
-// plugin's jobs are held by the queue and do not block the run).
-func (c *SequelChecker) pending(ctx context.Context) (int, error) {
+// pending counts the user's queued and running jobs of enabled plugins (a
+// disabled plugin's jobs are held by the queue and do not block the run;
+// another user's jobs belong to that user's run).
+func (c *sequelRun) pending(ctx context.Context) (int, error) {
 	queued, err := c.d.Queued(ctx)
 	if err != nil {
 		return 0, err
 	}
 	n := 0
 	for _, p := range queued {
-		if c.d.Plugins.IsEnabled(p.PluginID) {
+		if p.UserID == c.userID && c.d.Plugins.IsEnabled(p.PluginID) {
 			n++
 		}
 	}
@@ -298,7 +359,7 @@ func (c *SequelChecker) pending(ctx context.Context) (int, error) {
 
 // finishIfDone does the alert step once no job is left, or when the run
 // (begun at started) is older than sequelTimeout.
-func (c *SequelChecker) finishIfDone(ctx context.Context, started time.Time) error {
+func (c *sequelRun) finishIfDone(ctx context.Context, started time.Time) error {
 	n, err := c.pending(ctx)
 	if err != nil {
 		return err
@@ -306,7 +367,7 @@ func (c *SequelChecker) finishIfDone(ctx context.Context, started time.Time) err
 	if n > 0 && c.d.Now().Sub(started) <= sequelTimeout {
 		return nil
 	}
-	cfg, err := c.d.Settings.NotifyConfig(ctx)
+	cfg, err := c.st.NotifyConfig(ctx)
 	if err != nil {
 		return err
 	}
@@ -314,35 +375,35 @@ func (c *SequelChecker) finishIfDone(ctx context.Context, started time.Time) err
 		// switched off since the run began: nothing is sent or recorded,
 		// and the run does not count as completed. Jobs already queued
 		// still drain (fill-only requests, harmless).
-		return c.d.Settings.Set(ctx, keySequelStarted, "")
+		return c.st.Set(ctx, keySequelStarted, "")
 	}
 	found, err := c.alert(ctx)
 	if err != nil {
 		return err
 	}
-	if err := c.d.Settings.Set(ctx, keySequelLastAsk, strconv.Itoa(c.count(ctx, keySequelAsked))); err != nil {
+	if err := c.st.Set(ctx, keySequelLastAsk, strconv.Itoa(c.count(ctx, keySequelAsked))); err != nil {
 		return err
 	}
-	if err := c.d.Settings.Set(ctx, keySequelFound, strconv.Itoa(found)); err != nil {
+	if err := c.st.Set(ctx, keySequelFound, strconv.Itoa(found)); err != nil {
 		return err
 	}
-	if err := c.d.Settings.Set(ctx, keySequelLast, c.d.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+	if err := c.st.Set(ctx, keySequelLast, c.d.Now().UTC().Format(time.RFC3339Nano)); err != nil {
 		return err
 	}
-	return c.d.Settings.Set(ctx, keySequelStarted, "")
+	return c.st.Set(ctx, keySequelStarted, "")
 }
 
 // alert sends the missing sequels as one notification, recording them when
 // handed over, and returns how many were sent. Adult sequels of a plugin
 // that hides adult titles and sequels without an enabled plugin are left
 // out and not recorded.
-func (c *SequelChecker) alert(ctx context.Context) (int, error) {
+func (c *sequelRun) alert(ctx context.Context) (int, error) {
 	enabled := c.enabledPlugins()
 	manifests := map[string]plugin.Manifest{}
 	for _, m := range c.d.Plugins.Manifests() {
 		manifests[m.ID] = m
 	}
-	rows, err := c.d.Library.MissingSequels(ctx, enabled, func(id string) string { return c.titleLang(ctx, manifests[id]) })
+	rows, err := c.lib.MissingSequels(ctx, enabled, func(id string) string { return c.titleLang(ctx, manifests[id]) })
 	if err != nil {
 		return 0, err
 	}
@@ -353,7 +414,7 @@ func (c *SequelChecker) alert(ctx context.Context) (int, error) {
 		if r.PluginID == "" || !ok || !slices.Contains(enabled, r.PluginID) {
 			continue
 		}
-		if r.Adult && c.d.Settings.HideAdult(ctx, r.PluginID) {
+		if r.Adult && c.st.HideAdult(ctx, r.PluginID) {
 			continue
 		}
 		lines = append(lines, c.line(ctx, m, r))
@@ -381,17 +442,17 @@ func (c *SequelChecker) alert(ctx context.Context) (int, error) {
 		lines = append(lines[:sequelLines], fmt.Sprintf("and %d more", len(lines)-sequelLines))
 	}
 	// recorded when handed over: a sequel is never alerted twice
-	if err := c.d.Library.MarkSequelsNotified(ctx, keys); err != nil {
+	if err := c.lib.MarkSequelsNotified(ctx, keys); err != nil {
 		return 0, err
 	}
-	c.d.Out.Notify(Event{Type: Sequel, Title: title, Message: strings.Join(lines, "\n")})
+	c.d.Out.Notify(Event{UserID: c.userID, Type: Sequel, Title: title, Message: strings.Join(lines, "\n")})
 	return len(keys), nil
 }
 
 // titleLang is the title language of plugin m: the user's choice, else the
 // manifest's first title language.
-func (c *SequelChecker) titleLang(ctx context.Context, m plugin.Manifest) string {
-	if lang := c.d.Settings.TitleLang(ctx, m.ID); lang != "" {
+func (c *sequelRun) titleLang(ctx context.Context, m plugin.Manifest) string {
+	if lang := c.st.TitleLang(ctx, m.ID); lang != "" {
 		return lang
 	}
 	return defaultTitleLang(m)
@@ -399,7 +460,7 @@ func (c *SequelChecker) titleLang(ctx context.Context, m plugin.Manifest) string
 
 // line is "<from>: sequel <title>" plus, when the relation carries any, the
 // target kind's fields as "label: value" in the kind's order.
-func (c *SequelChecker) line(ctx context.Context, m plugin.Manifest, r library.MissingSequel) string {
+func (c *sequelRun) line(ctx context.Context, m plugin.Manifest, r library.MissingSequel) string {
 	var k plugin.KindDef
 	if i := slices.IndexFunc(m.Kinds, func(k plugin.KindDef) bool { return k.Key == r.Kind }); i >= 0 {
 		k = m.Kinds[i]

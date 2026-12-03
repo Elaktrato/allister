@@ -116,10 +116,10 @@ func (s *server) fillNotify(ctx context.Context, p *notifyPage) error {
 	}
 	if sc := s.deps.SequelChecks; sc != nil {
 		p.CanCheck = true
-		p.SequelLine = sequelLine(sc.Status(ctx), set.TimeLocation(ctx))
+		p.SequelLine = sequelLine(sc.Status(ctx, set.UserID()), set.TimeLocation(ctx))
 	}
 	if s.deps.Notifier != nil {
-		if at, msg := s.deps.Notifier.LastDelivery(); !at.IsZero() {
+		if at, msg := s.deps.Notifier.LastDelivery(set.UserID()); !at.IsZero() {
 			p.LastAt = at.In(set.TimeLocation(ctx)).Format(backupTimeLayout)
 			p.LastError = msg
 		}
@@ -403,7 +403,7 @@ func (s *server) postNotifyTest(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), testTimeout)
 	defer cancel()
-	if err := s.deps.Notifier.SendTest(ctx); err != nil {
+	if err := s.deps.Notifier.SendTest(ctx, s.deps.Settings.UserID()); err != nil {
 		msg := err.Error()
 		if errors.Is(err, context.DeadlineExceeded) {
 			msg = "the target did not answer in time"
@@ -424,7 +424,7 @@ func (s *server) postNotifySequelCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var note string
-	switch err := sc.CheckNow(r.Context()); {
+	switch err := sc.CheckNow(r.Context(), s.deps.Settings.UserID()); {
 	case err == nil:
 		s.redirectNotify(w, r, "The sequel check was started.", "")
 		return

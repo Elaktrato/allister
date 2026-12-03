@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -340,11 +341,20 @@ func TestBackupWriterWritesTheUniversalBackup(t *testing.T) {
 	if err := reg.Register(anime.New(anime.Options{})); err != nil {
 		t.Fatal(err)
 	}
-	lib := library.New(database, reg).For(1)
+	libStore := library.New(database, reg)
 	app := appearance.NewService(st, appearance.NewFontStore(database, t.TempDir()).For(1))
-	var buf bytes.Buffer
 	now := time.Date(2026, 11, 30, 3, 30, 0, 0, time.UTC)
-	if err := backupWriter(reg, lib, st, t.TempDir(), app)(ctx, &buf, now); err != nil {
+	head := backupHead(t, backupWriter(reg, libStore, settings.New(database), 1, t.TempDir(), app), now)
+	if len(head.Plugins) != 1 || head.Plugins[0].ID != "anime" || head.TimeZone != "Europe/Berlin" {
+		t.Fatalf("backup head = %+v", head)
+	}
+}
+
+// backupHead runs write and decodes the head of the backup it wrote.
+func backupHead(t *testing.T, write func(context.Context, io.Writer, time.Time) error, now time.Time) backupHeadView {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := write(context.Background(), &buf, now); err != nil {
 		t.Fatal(err)
 	}
 	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
@@ -356,15 +366,76 @@ func TestBackupWriterWritesTheUniversalBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	var head struct {
-		Plugins  []backup.PluginVersion `json:"plugins"`
-		TimeZone string                 `json:"time_zone"`
-	}
+	var head backupHeadView
 	if err := json.NewDecoder(f).Decode(&head); err != nil {
 		t.Fatal(err)
 	}
-	if len(head.Plugins) != 1 || head.Plugins[0].ID != "anime" || head.TimeZone != "Europe/Berlin" {
-		t.Fatalf("backup head = %+v", head)
+	return head
+}
+
+type backupHeadView struct {
+	Plugins  []backup.PluginVersion `json:"plugins"`
+	TimeZone string                 `json:"time_zone"`
+	Items    []json.RawMessage      `json:"items"`
+}
+
+// The automatic backup writer backs up its user: that user's items and
+// General settings, never another user's.
+func TestBackupWriterIsTheUsers(t *testing.T) {
+	ctx := context.Background()
+	database, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	if _, err := database.Exec(`INSERT INTO users(id, created_at) VALUES (2, '2026-12-03T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	root := settings.New(database)
+	if err := root.For(1).SetTimeZone(ctx, "Europe/Berlin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.For(2).SetTimeZone(ctx, "Asia/Tokyo"); err != nil {
+		t.Fatal(err)
+	}
+	reg := plugin.NewRegistry(root.For(1))
+	if err := reg.Register(plugintest.BookPlugin()); err != nil {
+		t.Fatal(err)
+	}
+	libStore := library.New(database, reg)
+	d := plugin.ItemData{ItemSummary: plugin.ItemSummary{Source: "books", ID: "b1", Kind: "book", Titles: []plugin.Title{{Lang: "en", Text: "One's"}}}}
+	if _, err := libStore.For(1).AddToList(ctx, "book", "book", d, library.Entry{Status: library.Active}); err != nil {
+		t.Fatal(err)
+	}
+	app := appearance.NewService(root.For(2), appearance.NewFontStore(database, t.TempDir()).For(2))
+	head := backupHead(t, backupWriter(reg, libStore, root, 2, t.TempDir(), app), time.Now())
+	if head.TimeZone != "Asia/Tokyo" || len(head.Items) != 0 {
+		t.Fatalf("user 2's backup: zone %q, %d items", head.TimeZone, len(head.Items))
+	}
+	if head := backupHead(t, backupWriter(reg, libStore, root, 1, t.TempDir(), app), time.Now()); len(head.Items) != 1 {
+		t.Fatalf("user 1's backup has %d items", len(head.Items))
+	}
+}
+
+// A sync that gave up goes into its payload user's digest.
+func TestSyncGiveUpGoesToItsUsersDigest(t *testing.T) {
+	var got [][2]int64
+	digest := func(userID, itemID int64) { got = append(got, [2]int64{userID, itemID}) }
+	payload := func(v any) json.RawMessage {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	kind, p2 := jobs.SyncJobFor("book")(2, 20)
+	digestGiveUp(digest, kind, payload(p2), true)
+	_, p1 := jobs.SyncJobFor("book")(1, 10)
+	digestGiveUp(digest, kind, payload(p1), true)
+	digestGiveUp(digest, kind, payload(p1), false)                      // not given up after retries
+	digestGiveUp(digest, kind, json.RawMessage(`{"item_id":30}`), true) // no user
+	if want := [][2]int64{{2, 20}, {1, 10}}; !slices.Equal(got, want) {
+		t.Fatalf("digest got %v, want %v", got, want)
 	}
 }
 

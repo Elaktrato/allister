@@ -38,7 +38,7 @@ func TestBackupFailureNotifies(t *testing.T) {
 	store := newStore(t)
 	failing := func(context.Context, io.Writer, time.Time) error { return errors.New("disk on fire") }
 	n := &backupNotes{}
-	r := New(Deps{Dir: t.TempDir(), Settings: store, Write: failing, Now: (&clock{t: uploadStart}).Now,
+	r := New(Deps{UserID: 1, Dir: t.TempDir(), Settings: store, Write: failing, Now: (&clock{t: uploadStart}).Now,
 		Logf: t.Logf, Notify: n.notify})
 	for range 2 {
 		if err := r.BackupNow(ctx); err == nil {
@@ -59,7 +59,7 @@ func TestUploadFailureNotifies(t *testing.T) {
 	mt := newMemTarget()
 	mt.putErr = errors.New("WebDAV PUT x: HTTP 507")
 	n := &backupNotes{}
-	r := New(Deps{Dir: dir, Settings: store, Write: writeBytes, Upload: uploaderTo(store, dir, mt),
+	r := New(Deps{UserID: 1, Dir: dir, Settings: store, Write: writeBytes, Upload: uploaderTo(store, dir, mt),
 		Now: (&clock{t: uploadStart}).Now, Notify: n.notify})
 	if err := r.BackupNow(ctx); err != nil {
 		t.Fatal(err)
@@ -80,7 +80,7 @@ func TestPendingUploadGoneNotifies(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := &backupNotes{}
-	r := New(Deps{Dir: dir, Settings: store, Write: writeBytes, Upload: uploaderTo(store, dir, newMemTarget()),
+	r := New(Deps{UserID: 1, Dir: dir, Settings: store, Write: writeBytes, Upload: uploaderTo(store, dir, newMemTarget()),
 		Now: (&clock{t: uploadStart}).Now, Notify: n.notify})
 	runDone := make(chan struct{})
 	go func() { r.Run(ctx); close(runDone) }()
@@ -101,7 +101,7 @@ func TestBackupSuccessAndRetentionNoteDoNotNotify(t *testing.T) {
 	mt := newMemTarget("allister-backup-20261129-033000.zip")
 	mt.deleteErr = errors.New("WebDAV DELETE x: HTTP 403: access denied")
 	n := &backupNotes{}
-	r := New(Deps{Dir: dir, Settings: store, Write: writeBytes, Upload: uploaderTo(store, dir, mt),
+	r := New(Deps{UserID: 1, Dir: dir, Settings: store, Write: writeBytes, Upload: uploaderTo(store, dir, mt),
 		Now: (&clock{t: uploadStart}).Now, Notify: n.notify})
 	if err := r.BackupNow(ctx); err != nil {
 		t.Fatal(err)
@@ -125,7 +125,7 @@ func TestLocalRetentionFailureNotifies(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := &backupNotes{}
-	r := New(Deps{Dir: t.TempDir(), Settings: store, Write: writeBytes, Now: (&clock{t: uploadStart}).Now,
+	r := New(Deps{UserID: 1, Dir: t.TempDir(), Settings: store, Write: writeBytes, Now: (&clock{t: uploadStart}).Now,
 		Logf: t.Logf, Notify: n.notify})
 	if err := r.BackupNow(ctx); err != nil {
 		t.Fatal(err)

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -43,7 +44,7 @@ func newNotifyEnv(t *testing.T) *notifyEnv {
 		_, _ = w.Write([]byte(`{"error":"denied ` + r.Header.Get("X-Gotify-Key") + r.Header.Get("X-Allister-Secret") + `"}`))
 	}))
 	t.Cleanup(ne.srv.Close)
-	ne.n = notify.New(notify.FromSettings(ne.set, ne.srv.Client()), nil, func() time.Time { return *ne.now })
+	ne.n = notify.New(notify.FromSettings(func(int64) notify.SettingsStore { return ne.set }, ne.srv.Client()), nil, func() time.Time { return *ne.now })
 	ne.env.srv.deps.Notifier = ne.n
 	return ne
 }
@@ -359,7 +360,7 @@ func TestNotifyTestButton(t *testing.T) {
 	if strings.Contains(body, "zq-hook-pass") {
 		t.Fatal("secret shown in the test result")
 	}
-	if at, _ := e.n.LastDelivery(); !at.IsZero() {
+	if at, _ := e.n.LastDelivery(1); !at.IsZero() {
 		t.Fatal("the test counted as a delivery")
 	}
 }
@@ -372,10 +373,10 @@ func TestNotifyLastDeliveryShown(t *testing.T) {
 	done := make(chan struct{})
 	go func() { e.n.Run(ctx); close(done) }()
 	defer func() { cancel(); <-done }()
-	e.n.Notify(notify.Event{Type: notify.Import, Title: "Import finished"})
+	e.n.Notify(notify.Event{UserID: 1, Type: notify.Import, Title: "Import finished"})
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		if at, _ := e.n.LastDelivery(); !at.IsZero() {
+		if at, _ := e.n.LastDelivery(1); !at.IsZero() {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -425,11 +426,17 @@ func TestNotifySettingsSecretsNeverShown(t *testing.T) {
 type fakeSequels struct {
 	err    error
 	calls  int
+	users  []int64 // the user of each call
 	status notify.SequelStatus
 }
 
-func (f *fakeSequels) CheckNow(context.Context) error { f.calls++; return f.err }
-func (f *fakeSequels) Status(context.Context) notify.SequelStatus {
+func (f *fakeSequels) CheckNow(_ context.Context, userID int64) error {
+	f.calls++
+	f.users = append(f.users, userID)
+	return f.err
+}
+func (f *fakeSequels) Status(_ context.Context, userID int64) notify.SequelStatus {
+	f.users = append(f.users, userID)
 	return f.status
 }
 
@@ -461,8 +468,8 @@ func TestNotifySequelCheckNow(t *testing.T) {
 	e.srv.deps.SequelChecks = f
 	body := e.postNotify(t, "/settings/notify/sequels/check", url.Values{}).Body.String()
 	mustContain(t, body, "The sequel check was started.", `action="/settings/notify/sequels/check"`)
-	if f.calls != 1 {
-		t.Fatalf("calls %d", f.calls)
+	if f.calls != 1 || slices.Contains(f.users, 0) || !slices.Contains(f.users, 1) {
+		t.Fatalf("calls %d, users %v", f.calls, f.users)
 	}
 	f.err = notify.ErrSequelRunning
 	mustContain(t, e.postNotify(t, "/settings/notify/sequels/check", url.Values{}).Body.String(), "A sequel check is already running.")

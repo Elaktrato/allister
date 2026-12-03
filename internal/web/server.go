@@ -132,22 +132,23 @@ type Deps struct {
 }
 
 // SequelChecks is what Settings > Notifications needs from the sequel
-// checker.
+// checker; each call is for the user whose settings the page shows.
 type SequelChecks interface {
-	// CheckNow starts a run at once; notify.ErrSequelOff and
+	// CheckNow starts the user's run at once; notify.ErrSequelOff and
 	// notify.ErrSequelRunning say why it did not.
-	CheckNow(ctx context.Context) error
-	// Status is the last completed run and whether one is active.
-	Status(ctx context.Context) notify.SequelStatus
+	CheckNow(ctx context.Context, userID int64) error
+	// Status is the user's last completed run and whether one is active.
+	Status(ctx context.Context, userID int64) notify.SequelStatus
 }
 
-// Notifier is what Settings > Notifications needs from notify.Notifier.
+// Notifier is what Settings > Notifications needs from notify.Notifier;
+// each call is for the user whose settings the page shows.
 type Notifier interface {
-	// SendTest sends one test message to the saved target at once.
-	SendTest(ctx context.Context) error
-	// LastDelivery is when the last delivery ended and its error ("" when
-	// it succeeded); zero before the first.
-	LastDelivery() (time.Time, string)
+	// SendTest sends one test message to the user's saved target at once.
+	SendTest(ctx context.Context, userID int64) error
+	// LastDelivery is when the user's last delivery ended and its error
+	// ("" when it succeeded); zero before the first.
+	LastDelivery(userID int64) (time.Time, string)
 }
 
 // JobQueue is the part of jobs.Queue the web layer needs.

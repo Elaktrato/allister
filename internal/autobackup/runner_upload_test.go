@@ -133,7 +133,7 @@ func TestUploadAfterRun(t *testing.T) {
 		"allister-backup-20200101-000000.zip.part",
 		"notes.txt",
 	)
-	r := New(Deps{Dir: dir, Settings: store, Write: writeBytes, Upload: uploaderTo(store, dir, mt), Now: (&clock{t: uploadStart}).Now})
+	r := New(Deps{UserID: 1, Dir: dir, Settings: store, Write: writeBytes, Upload: uploaderTo(store, dir, mt), Now: (&clock{t: uploadStart}).Now})
 	if err := r.BackupNow(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func TestUploadEncryptedWhenPasswordSet(t *testing.T) {
 	}
 	dir := t.TempDir()
 	mt := newMemTarget()
-	r := New(Deps{Dir: dir, Settings: store, Write: writeBytes, Upload: uploaderTo(store, dir, mt), Now: (&clock{t: uploadStart}).Now})
+	r := New(Deps{UserID: 1, Dir: dir, Settings: store, Write: writeBytes, Upload: uploaderTo(store, dir, mt), Now: (&clock{t: uploadStart}).Now})
 	if err := r.BackupNow(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func TestUploadFailureKeepsRemote(t *testing.T) {
 	old := []string{"allister-backup-20261128-033000.zip", "allister-backup-20261129-033000.zip"}
 	mt := newMemTarget(old...)
 	mt.putErr = errors.New("WebDAV PUT x: HTTP 507")
-	r := New(Deps{Dir: dir, Settings: store, Write: writeBytes, Upload: uploaderTo(store, dir, mt), Now: (&clock{t: uploadStart}).Now})
+	r := New(Deps{UserID: 1, Dir: dir, Settings: store, Write: writeBytes, Upload: uploaderTo(store, dir, mt), Now: (&clock{t: uploadStart}).Now})
 	if err := r.BackupNow(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ func TestUploadRemoteRetentionFailureStillOK(t *testing.T) {
 	dir := t.TempDir()
 	mt := newMemTarget("allister-backup-20261129-033000.zip")
 	mt.deleteErr = errors.New("WebDAV DELETE x: HTTP 403: access denied")
-	r := New(Deps{Dir: dir, Settings: store, Write: writeBytes, Upload: uploaderTo(store, dir, mt), Now: (&clock{t: uploadStart}).Now})
+	r := New(Deps{UserID: 1, Dir: dir, Settings: store, Write: writeBytes, Upload: uploaderTo(store, dir, mt), Now: (&clock{t: uploadStart}).Now})
 	if err := r.BackupNow(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +260,7 @@ func TestUploadNotConfigured(t *testing.T) {
 			u := NewUploader(store, dir, nil)
 			called := false
 			u.newTarget = func(settings.BackupConfig, string) Target { called = true; return newMemTarget() }
-			r := New(Deps{Dir: dir, Settings: store, Write: writeBytes, Upload: u, Now: (&clock{t: uploadStart}).Now})
+			r := New(Deps{UserID: 1, Dir: dir, Settings: store, Write: writeBytes, Upload: u, Now: (&clock{t: uploadStart}).Now})
 			if err := r.BackupNow(ctx); err != nil {
 				t.Fatal(err)
 			}
@@ -277,7 +277,7 @@ func TestNoUploadWithoutTarget(t *testing.T) {
 	store := newStore(t)
 	dir := t.TempDir()
 	mt := newMemTarget()
-	r := New(Deps{Dir: dir, Settings: store, Write: writeBytes, Upload: uploaderTo(store, dir, mt), Now: (&clock{t: uploadStart}).Now})
+	r := New(Deps{UserID: 1, Dir: dir, Settings: store, Write: writeBytes, Upload: uploaderTo(store, dir, mt), Now: (&clock{t: uploadStart}).Now})
 	if err := r.BackupNow(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +303,7 @@ func TestPendingUploadRetriedOnStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	mt := newMemTarget()
-	r := New(Deps{Dir: dir, Settings: store, Write: writeBytes, Upload: uploaderTo(store, dir, mt), Now: (&clock{t: uploadStart}).Now})
+	r := New(Deps{UserID: 1, Dir: dir, Settings: store, Write: writeBytes, Upload: uploaderTo(store, dir, mt), Now: (&clock{t: uploadStart}).Now})
 	runDone := make(chan struct{})
 	go func() { r.Run(ctx); close(runDone) }()
 	st := waitUpload(t, store, settings.BackupUploadOK)
@@ -329,7 +329,7 @@ func TestPendingUploadGoneOnStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	mt := newMemTarget()
-	r := New(Deps{Dir: dir, Settings: store, Write: writeBytes, Upload: uploaderTo(store, dir, mt), Now: (&clock{t: uploadStart}).Now})
+	r := New(Deps{UserID: 1, Dir: dir, Settings: store, Write: writeBytes, Upload: uploaderTo(store, dir, mt), Now: (&clock{t: uploadStart}).Now})
 	runDone := make(chan struct{})
 	go func() { r.Run(ctx); close(runDone) }()
 	st := waitUpload(t, store, settings.BackupUploadFailed)

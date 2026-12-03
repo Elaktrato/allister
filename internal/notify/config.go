@@ -15,23 +15,30 @@ type SettingsStore interface {
 	NotifySecret(ctx context.Context, field string) (string, error)
 }
 
-// settingsConfig is the Config stored in the settings.
+// settingsConfig is the Config stored in each user's settings.
 type settingsConfig struct {
-	st SettingsStore
+	st func(userID int64) SettingsStore
 	hc *http.Client
 }
 
-// FromSettings returns the Config kept in the settings (Settings >
-// Notifications), read again at each delivery so a change applies without
-// a restart. A nil hc gives each target a client with a 30-second timeout.
-func FromSettings(st SettingsStore, hc *http.Client) Config {
+// errNoUser answers a lookup without a user: nobody's target.
+var errNoUser = errors.New("notification without a user")
+
+// FromSettings returns the Config kept in each user's settings (Settings >
+// Notifications): st gives user userID's settings (settings.Store.For),
+// read again at each delivery so a change applies without a restart. A nil
+// hc gives each target a client with a 30-second timeout.
+func FromSettings(st func(userID int64) SettingsStore, hc *http.Client) Config {
 	return &settingsConfig{st: st, hc: hc}
 }
 
-// Enabled reports whether a target is set and typ's switch is on; Test is
-// always on.
-func (c *settingsConfig) Enabled(ctx context.Context, typ string) bool {
-	cfg, err := c.st.NotifyConfig(ctx)
+// Enabled reports whether user userID set a target and switched typ on;
+// Test is always on. Without a user nothing is.
+func (c *settingsConfig) Enabled(ctx context.Context, userID int64, typ string) bool {
+	if userID <= 0 {
+		return false
+	}
+	cfg, err := c.st(userID).NotifyConfig(ctx)
 	if err != nil || cfg.Target == "" {
 		return false
 	}
@@ -52,16 +59,20 @@ func (c *settingsConfig) Enabled(ctx context.Context, typ string) bool {
 	return false
 }
 
-// Target builds the configured target, nil when none is set. An incomplete
-// or no longer valid configuration is an error naming the missing part,
-// never a URL or a secret.
-func (c *settingsConfig) Target(ctx context.Context) (Target, error) {
-	cfg, err := c.st.NotifyConfig(ctx)
+// Target builds user userID's configured target, nil when none is set. An
+// incomplete or no longer valid configuration is an error naming the
+// missing part, never a URL or a secret; so is a lookup without a user.
+func (c *settingsConfig) Target(ctx context.Context, userID int64) (Target, error) {
+	if userID <= 0 {
+		return nil, errNoUser
+	}
+	st := c.st(userID)
+	cfg, err := st.NotifyConfig(ctx)
 	if err != nil {
 		return nil, errors.New("the notification settings cannot be read")
 	}
 	secret := func(field string) (string, error) {
-		v, err := c.st.NotifySecret(ctx, field)
+		v, err := st.NotifySecret(ctx, field)
 		if err != nil {
 			return "", errors.New("the notification settings cannot be read")
 		}

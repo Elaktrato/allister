@@ -44,7 +44,7 @@ func TestRunRecomputesTheSlotWhenTheZoneChanged(t *testing.T) {
 		return writeBytes(ctx, w, now)
 	}
 	tm := &fakeTimers{waits: make(chan fakeWait)}
-	r := New(Deps{Dir: t.TempDir(), Settings: store, Write: write, Now: clk.Now, Logf: t.Logf,
+	r := New(Deps{UserID: 1, Dir: t.TempDir(), Settings: store, Write: write, Now: clk.Now, Logf: t.Logf,
 		Location: func(context.Context) *time.Location { zmu.Lock(); defer zmu.Unlock(); return zone }})
 	r.after = tm.after
 	runDone := make(chan struct{})
@@ -99,7 +99,7 @@ func TestResumeUploadKeepsThePendingUploadOnAConfigReadError(t *testing.T) {
 	}
 	var logged []string
 	var lmu sync.Mutex
-	r := New(Deps{Dir: dir, Settings: store, Write: writeBytes, Upload: NewUploader(store, dir, nil),
+	r := New(Deps{UserID: 1, Dir: dir, Settings: store, Write: writeBytes, Upload: NewUploader(store, dir, nil),
 		Logf: func(f string, a ...any) { lmu.Lock(); defer lmu.Unlock(); logged = append(logged, f) }})
 	r.resumeUpload(ctx)
 	r.uploads.Wait()
@@ -127,7 +127,7 @@ func TestRunCutOffByShutdownIsNotRecorded(t *testing.T) {
 		cancel() // shutdown during the write
 		return ctx.Err()
 	}
-	r := New(Deps{Dir: dir, Settings: store, Write: write, Logf: t.Logf,
+	r := New(Deps{UserID: 1, Dir: dir, Settings: store, Write: write, Logf: t.Logf,
 		Now: func() time.Time { return time.Date(2026, 11, 30, 3, 30, 0, 0, time.UTC) }})
 	if err := r.BackupNow(ctx); err == nil {
 		t.Fatal("BackupNow = nil")
@@ -160,7 +160,7 @@ func TestHoldBlocksBackupsUntilReleased(t *testing.T) {
 	}
 	waits := make(chan time.Duration, 64)
 	fire := make(chan time.Time, 1)
-	r := New(Deps{Dir: dir, Settings: store, Write: write, Now: clk.Now, Logf: t.Logf,
+	r := New(Deps{UserID: 1, Dir: dir, Settings: store, Write: write, Now: clk.Now, Logf: t.Logf,
 		Location: func(context.Context) *time.Location { return time.UTC }})
 	r.after = func(d time.Duration) <-chan time.Time {
 		waits <- d
@@ -237,7 +237,7 @@ func TestRunZoneChangeWithAStoredLastRun(t *testing.T) {
 		return writeBytes(ctx, w, now)
 	}
 	tm := &fakeTimers{waits: make(chan fakeWait)}
-	r := New(Deps{Dir: t.TempDir(), Settings: store, Write: write, Now: clk.Now, Logf: t.Logf,
+	r := New(Deps{UserID: 1, Dir: t.TempDir(), Settings: store, Write: write, Now: clk.Now, Logf: t.Logf,
 		Location: func(context.Context) *time.Location { zmu.Lock(); defer zmu.Unlock(); return zone }})
 	r.after = tm.after
 	runDone := make(chan struct{})

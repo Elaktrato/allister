@@ -124,11 +124,14 @@ func run() error {
 	}
 
 	// Notifications are delivered in their own goroutine from a small queue,
-	// so a slow target never holds up imports, jobs or backups; the target
-	// and the switches are read from the settings at each delivery.
-	notifier := notify.New(notify.FromSettings(settingsStore, nil), log.Printf, time.Now)
-	notifyAs := func(typ string) func(title, message string) {
-		return func(title, message string) { notifier.Notify(notify.Event{Type: typ, Title: title, Message: message}) }
+	// so a slow target never holds up imports, jobs or backups; each event
+	// goes to its user's target, with that user's switches, read from the
+	// settings at each delivery.
+	notifier := notify.New(notify.FromSettings(func(userID int64) notify.SettingsStore { return settingsRoot.For(userID) }, nil), log.Printf, time.Now)
+	notifyAs := func(typ string) func(userID int64, title, message string) {
+		return func(userID int64, title, message string) {
+			notifier.Notify(notify.Event{UserID: userID, Type: typ, Title: title, Message: message})
+		}
 	}
 
 	// One worker, at least 2s between jobs to respect the sources' rate limits.
@@ -169,13 +172,8 @@ func run() error {
 	// imports belong to a user and save into that user's library
 	imports := importer.New(importer.Deps{
 		DB: database, Library: libStore, Registry: registry, Queue: queue, SyncJobs: syncJobsByPlugin, Settings: settingsRoot,
-		// the notifier delivers the owner's notifications only until it
-		// takes the user; another user's import says nothing
-		Notify: func(userID int64, title, message string) {
-			if userID == auth.OwnerID {
-				notifyAs(notify.Import)(title, message)
-			}
-		},
+		// each import notifies its own user
+		Notify: notifyAs(notify.Import),
 	})
 	queue.Register(importer.KindRun, imports.Handler())
 	queue.Register(jobs.KindScheduledImport, jobs.ScheduledImport(jobs.ScheduledImportDeps{
@@ -184,18 +182,14 @@ func run() error {
 		Failed: imports.SubmitFailed,
 	}))
 	// Syncs that gave up after their retries are collected for an hour and
-	// sent as one digest; an import whose job failed for good (given up or
-	// permanent) is failed, and notified, at once.
+	// sent as one digest per user; an import whose job failed for good
+	// (given up or permanent) is failed, and notified, at once.
 	syncDigest := notify.NewSyncDigest(notify.SyncDigestDeps{
-		Titles: notify.LibraryTitles{Library: lib, Settings: settingsStore, Plugins: registry},
+		Titles: notify.LibraryTitles{Library: libStore, Settings: settingsRoot, Plugins: registry},
 		Out:    notifier,
 	})
 	queue.OnFailed(func(kind string, payload json.RawMessage, retried bool) {
-		// the digest is user 1's until notify takes the user (the item id
-		// alone is unique across users)
-		if _, id, ok := jobs.SyncGiveUpItem(kind, payload); ok && retried {
-			syncDigest.Failed(id)
-		}
+		digestGiveUp(syncDigest.Failed, kind, payload, retried)
 		if kind == importer.KindRun {
 			if err := imports.Reconcile(workerCtx); err != nil {
 				log.Printf("import: %v", err)
@@ -214,16 +208,20 @@ func run() error {
 	// uploaded fonts live in DATA_DIR/fonts next to the covers
 	appearanceService := appearance.NewService(settingsStore, appearance.NewFontStore(database, filepath.Join(cfg.DataDir, "fonts")).For(auth.OwnerID))
 	// Automatic backups run beside the job queue (an upload must not hold up
-	// syncs) and stop with it, after the HTTP drain.
-	uploader := autobackup.NewUploader(settingsStore, cfg.BackupDir, nil)
+	// syncs) and stop with it, after the HTTP drain. Phase-1 carry-over: one
+	// runner, for the owner (user 1); per-user runners come later.
+	backupUser := auth.OwnerID
+	backupSettings := settingsRoot.For(backupUser)
+	uploader := autobackup.NewUploader(backupSettings, cfg.BackupDir, nil)
 	backups := autobackup.New(autobackup.Deps{
+		UserID:   backupUser,
 		Dir:      cfg.BackupDir,
-		Settings: settingsStore,
-		Write:    backupWriter(registry, lib, settingsStore, coversDir, appearanceService),
+		Settings: backupSettings,
+		Write:    backupWriter(registry, libStore, settingsRoot, backupUser, coversDir, appearanceService),
 		// each new backup goes to the target in the settings at upload time
 		Upload: uploader,
-		// every failed run or upload notifies
-		Notify: notifyAs(notify.Backup),
+		// every failed run or upload notifies the runner's user
+		Notify: func(title, message string) { notifyAs(notify.Backup)(backupUser, title, message) },
 	})
 	// a replace restore writes this safety backup before it changes anything
 	var safetyBackup func(context.Context) (string, error)
@@ -238,15 +236,20 @@ func run() error {
 		}
 	}
 	// Releases of active entries are checked every 15 minutes (the first a
-	// minute after start) and handed to the notifier.
+	// minute after start), each user in turn, and handed to the notifier.
 	releases := notify.NewReleaseChecker(notify.ReleaseDeps{
-		Library: lib, Settings: settingsStore, Plugins: registry, Out: notifier, Logf: log.Printf,
+		Library:  func(userID int64) notify.ReleaseLibrary { return libStore.For(userID) },
+		Settings: func(userID int64) notify.ReleaseSettings { return settingsRoot.For(userID) },
+		Users:    libStore.UserIDs,
+		Plugins:  registry, Out: notifier, Logf: log.Printf,
 	})
-	// Finished entries' sequels are checked every 7 days (the first run ten
-	// minutes after start) through the job queue's pace.
+	// Finished entries' sequels are checked every 7 days per user (the first
+	// run ten minutes after start) through the job queue's pace.
 	sequels := notify.NewSequelChecker(notify.SequelDeps{
-		UserID:  lib.UserID(),
-		Library: lib, Settings: settingsStore, Plugins: registry, Out: notifier, Logf: log.Printf,
+		Library:  func(userID int64) notify.SequelLibrary { return libStore.For(userID) },
+		Settings: func(userID int64) notify.SequelSettings { return settingsRoot.For(userID) },
+		Users:    libStore.UserIDs,
+		Plugins:  registry, Out: notifier, Logf: log.Printf,
 		EnqueueAt: queue.EnqueueAt,
 		Queued: func(ctx context.Context) ([]jobs.SequelCheckPayload, error) {
 			return jobs.QueuedSequelChecks(ctx, queue)
@@ -426,10 +429,21 @@ func sweepLoop(ctx context.Context, lock *sync.Mutex, libStore *library.Store, s
 	}
 }
 
-// backupWriter adapts backup.Write for the automatic backups: the same file as
-// the download in Settings > Backup (installed plugins and the stored General
-// settings, read at each run).
-func backupWriter(reg *plugin.Registry, lib *library.Library, st *settings.User, coversDir string, app *appearance.Service) func(context.Context, io.Writer, time.Time) error {
+// digestGiveUp hands a sync job that gave up after its retries to failed
+// (SyncDigest.Failed) with its payload's user; a job without a user is left
+// out (it is nobody's to be told about).
+func digestGiveUp(failed func(userID, itemID int64), kind string, payload json.RawMessage, retried bool) {
+	if userID, id, ok := jobs.SyncGiveUpItem(kind, payload); ok && retried {
+		failed(userID, id)
+	}
+}
+
+// backupWriter adapts backup.Write for the automatic backups of user userID:
+// the same file as that user's download in Settings > Backup (installed
+// plugins, the user's library and stored General settings, read at each
+// run).
+func backupWriter(reg *plugin.Registry, libStore *library.Store, root *settings.Store, userID int64, coversDir string, app *appearance.Service) func(context.Context, io.Writer, time.Time) error {
+	lib, st := libStore.For(userID), root.For(userID)
 	return func(ctx context.Context, w io.Writer, now time.Time) error {
 		var plugins []backup.PluginVersion
 		for _, m := range reg.Manifests() {
