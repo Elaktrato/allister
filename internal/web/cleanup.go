@@ -60,7 +60,7 @@ func (s *server) sweepAvailable(ctx context.Context) bool {
 // (it counts the references of every user, through the library root), and
 // its state is the owner's like the sweep loop's (phase-1 carry-over).
 func (s *server) sweepSettings() *settings.User {
-	return s.deps.Settings.For(auth.OwnerID)
+	return s.ownerSettings()
 }
 
 // cleanupView is the image cleanup section of the backup page.

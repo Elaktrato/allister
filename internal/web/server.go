@@ -368,6 +368,24 @@ func (s *server) setFor(ctx context.Context) *settings.User {
 	return s.deps.Settings.For(requestUser(ctx))
 }
 
+// ownerSettings is the owner's settings, for what phase 1 keeps for the
+// owner alone (see ownerOnly): the source credentials the plugins read and
+// the image sweep's state.
+func (s *server) ownerSettings() *settings.User {
+	return s.deps.Settings.For(auth.OwnerID)
+}
+
+// ownerAppearance is the appearance service for a backup or restore of the
+// request user: the appearance and its fonts are the owner's (phase-1
+// carry-over), so another user's backup leaves them out and that user's
+// restore does not write them (nil: not available).
+func (s *server) ownerAppearance(ctx context.Context) *appearance.Service {
+	if requestUser(ctx) != auth.OwnerID {
+		return nil
+	}
+	return s.appearance
+}
+
 // ownerOnly wraps a route that changes what phase 1 still keeps for the
 // owner (user 1) alone and shares with every user: the appearance and its
 // fonts, the plugins' enabled flags and the source credentials the plugins
@@ -393,7 +411,26 @@ type routeMux struct {
 
 func (m *routeMux) Handle(pattern string, h http.Handler) {
 	m.patterns = append(m.patterns, pattern)
+	if !publicPatterns[pattern] {
+		h = requireUser(h)
+	}
 	m.ServeMux.Handle(pattern, h)
+}
+
+// requireUser answers 401 to a request without a user (requestUser 0)
+// before h runs. The guard always sets one, so this only catches a request
+// that bypassed it: no handler behind a non-public route ever runs without
+// a user (the per-user views would fail closed anyway; this keeps such a
+// request from reaching a write at all).
+func requireUser(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requestUser(r.Context()) == 0 {
+			w.Header().Set("Cache-Control", "no-store")
+			http.Error(w, "login required", http.StatusUnauthorized)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
 }
 
 func (m *routeMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Request)) {

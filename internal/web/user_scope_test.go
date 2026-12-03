@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -575,14 +576,18 @@ func routeTarget(pattern string, f *userOneFixture) (method, path string) {
 	return method, path
 }
 
-// TestUserTwoWalksEveryRoute: user 2 requests every route with user 1's ids
-// in the path, the query and the form; no response shows user 1's data and
-// user 1's rows stay as they were.
-func TestUserTwoWalksEveryRoute(t *testing.T) {
-	e, f, c2 := userTwoEnv(t)
+// walkSkipped are the routes no walk requests: the login and the logouts
+// (they end the walking session) and the password lock's switches, which
+// change the instance's access for everyone (admin-only in phase 2).
+var walkSkipped = map[string]bool{"POST /login": true, "POST /logout": true, "POST /logout/all": true,
+	"POST /settings/security/enable": true, "POST /settings/security/password": true, "POST /settings/security/disable": true}
+
+// walkRoutes requests every route of e with user 1's ids in the path, the
+// query and the form through serve; no response may show user 1's data or
+// answer 5xx, and user 1's rows stay as they were.
+func walkRoutes(t *testing.T, e *env, f *userOneFixture, who string, serve func(method, target string, form url.Values) *httptest.ResponseRecorder) {
+	t.Helper()
 	before := userOneDump(t, e.d)
-	// instance-wide or session routes: the password lock and the login
-	skipped := map[string]bool{"POST /login": true, "POST /logout": true, "POST /logout/all": true}
 	ids := url.Values{}
 	for _, k := range []string{"id", "item", "ids", "a", "b", "keep", "drop", "items", "parent", "link", "series", "list", "lists", "member", "shown", "goal", "tag", "run"} {
 		ids[k] = []string{idStr(f.book), idStr(f.show), idStr(f.list)}
@@ -593,7 +598,7 @@ func TestUserTwoWalksEveryRoute(t *testing.T) {
 	ids.Set("confirm", "1")
 	walked := 0
 	for _, p := range e.srv.mux.patterns {
-		if skipped[p] || strings.Contains(p, "/settings/security") {
+		if walkSkipped[p] {
 			continue
 		}
 		method, path := routeTarget(p, f)
@@ -604,31 +609,64 @@ func TestUserTwoWalksEveryRoute(t *testing.T) {
 		} else {
 			form = ids
 		}
-		rec := e.as(c2, method, target, form)
+		rec := serve(method, target, form)
 		walked++
 		if loc := rec.Header().Get("Location"); strings.HasPrefix(loc, "/login") || rec.Header().Get("HX-Redirect") != "" && strings.HasPrefix(rec.Header().Get("HX-Redirect"), "/login") {
-			t.Fatalf("%s logged user 2 out", p)
+			t.Fatalf("%s logged %s out", p, who)
 		}
 		if rec.Code >= 500 {
-			t.Errorf("%s as user 2: %d %s", p, rec.Code, strings.TrimSpace(rec.Body.String()))
+			t.Errorf("%s as %s: %d %s", p, who, rec.Code, strings.TrimSpace(rec.Body.String()))
 		}
 		body := strings.ToLower(rec.Body.String() + rec.Header().Get("Location"))
 		if strings.Contains(body, secretMark) {
-			t.Errorf("%s as user 2 shows user 1's data", p)
+			t.Errorf("%s as %s shows user 1's data", p, who)
 		}
 		for _, link := range []string{"/list/" + idStr(f.book) + "/", "/lists/" + idStr(f.list) + `"`, "/series/" + f.seriesUID} {
 			if strings.Contains(rec.Body.String(), link) && !strings.Contains(target, link) {
-				t.Errorf("%s as user 2 links user 1's %s", p, link)
+				t.Errorf("%s as %s links user 1's %s", p, who, link)
 			}
 		}
 	}
 	if walked < 100 {
 		t.Fatalf("walked only %d routes", walked)
 	}
-	assertUserOneUnchanged(t, e.d, before, "user 2's walk")
-	if j := e.userOneJobs(t); len(j) > 0 {
-		t.Errorf("user 2 enqueued user 1's jobs: %v", j)
+	for _, p := range []string{"GET /settings/security", "POST /settings/security/calendar"} {
+		if !slices.Contains(e.srv.mux.patterns, p) {
+			t.Errorf("the walk misses %s", p)
+		}
 	}
+	assertUserOneUnchanged(t, e.d, before, who+"'s walk")
+	if j := e.userOneJobs(t); len(j) > 0 {
+		t.Errorf("%s enqueued user 1's jobs: %v", who, j)
+	}
+}
+
+// TestUserTwoWalksEveryRoute: user 2 walks every route against user 1's
+// data.
+func TestUserTwoWalksEveryRoute(t *testing.T) {
+	e, f, c2 := userTwoEnv(t)
+	walkRoutes(t, e, f, "user 2", func(method, target string, form url.Values) *httptest.ResponseRecorder {
+		return e.as(c2, method, target, form)
+	})
+}
+
+// TestNoUserWalksEveryRoute: every route reached without a user (the
+// router without the guard) answers without a 5xx and shows and changes
+// nothing of user 1.
+func TestNoUserWalksEveryRoute(t *testing.T) {
+	e := newFixtureEnv(t).env
+	f := seedUserOne(t, e)
+	walkRoutes(t, e, f, "no user", func(method, target string, form url.Values) *httptest.ResponseRecorder {
+		var r *http.Request
+		if method == http.MethodGet {
+			r = htmlReq(target)
+		} else {
+			r = formReq(method, target, form)
+		}
+		rec := httptest.NewRecorder()
+		e.srv.mux.ServeHTTP(rec, r)
+		return rec
+	})
 }
 
 // ownerCtx is a context acting for user 1, as the guard sets it (for tests
@@ -645,7 +683,7 @@ func asOwner(r *http.Request) *http.Request { return r.WithContext(ownerCtx()) }
 func TestRootsOnlyInHelpers(t *testing.T) {
 	allowed := map[string]bool{
 		"server.go:libFor": true, "server.go:setFor": true, "server.go:newServer": true,
-		"cleanup.go:sweepSettings": true, "cleanup.go:postBackupCleanup": true, "plugins.go:emptyRegistry": true,
+		"server.go:ownerSettings": true, "cleanup.go:postBackupCleanup": true, "plugins.go:emptyRegistry": true,
 	}
 	fset := token.NewFileSet()
 	files, err := filepath.Glob("*.go")
@@ -769,4 +807,115 @@ func TestOwnerOnlyRoutes(t *testing.T) {
 	if rec := e.as(e.sessionOf(t, 1), "POST", "/settings/plugins/book", url.Values{"enabled": {"0"}}); rec.Code >= 400 || e.reg.IsEnabled("book") {
 		t.Fatalf("owner's toggle: %d, enabled %v", rec.Code, e.reg.IsEnabled("book"))
 	}
+}
+
+// TestBackupAppearanceIsTheOwners: the appearance and the uploaded fonts
+// are the owner's (phase-1 carry-over), so another user's download leaves
+// them out and that user's merge restore does not write them.
+func TestBackupAppearanceIsTheOwners(t *testing.T) {
+	e := newEnv(t)
+	if rec := e.uploadFont("Mine", "m.woff2", testWoff2(t)); rec.Code != 303 {
+		t.Fatal(rec.Code)
+	}
+	if rec := e.do("POST", "/settings/appearance/preset", url.Values{"preset": {"sand"}}, false); rec.Code != 303 {
+		t.Fatal(rec.Code)
+	}
+	owners := e.download(t) // carries the appearance member and the font
+	if head, _, names := backupJSON(t, owners); head["appearance"] == nil || !strings.Contains(strings.Join(names, " "), "fonts/") {
+		t.Fatalf("the owner's backup lacks the appearance: %v", names)
+	}
+	e.lock(t)
+	e.addUser(t, 2)
+	c2 := e.sessionOf(t, 2)
+	rec := e.as(c2, "GET", "/settings/backup/download", nil)
+	if rec.Code != 200 {
+		t.Fatalf("download as user 2: %d", rec.Code)
+	}
+	if head, _, names := backupJSON(t, rec.Body.Bytes()); head["appearance"] != nil || strings.Contains(strings.Join(names, " "), "fonts/") {
+		t.Errorf("user 2's backup holds the owner's appearance: %v %v", head["appearance"], names)
+	}
+	// user 2 restores the owner's backup on an installation whose owner has
+	// no appearance of its own: nothing of it lands in the owner's settings
+	// or fonts
+	o := newEnv(t)
+	o.lock(t)
+	o.addUser(t, 2)
+	before := userOneDump(t, o.d)
+	body, ct := multipartBody(t, nil, &upload{field: "file", filename: "b.zip", ctype: "application/zip", data: owners})
+	req := httptest.NewRequest("POST", "/settings/backup/restore", body)
+	req.Header.Set("Content-Type", ct)
+	req.AddCookie(o.sessionOf(t, 2))
+	if rec := o.serve(req); rec.Code != 200 {
+		t.Fatalf("merge restore as user 2: %d %s", rec.Code, rec.Body.String())
+	}
+	assertUserOneUnchanged(t, o.d, before, "user 2's restore")
+	var n int
+	if err := o.d.QueryRow(`SELECT COUNT(*) FROM fonts`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("%d fonts after user 2's restore (%v)", n, err)
+	}
+}
+
+// TestRestoreReschedulesOnlyTheRunnersUser: a merge restore makes the
+// backup runner read its schedule again only when it is the runner's user's
+// (the restore may have changed that user's time zone).
+func TestRestoreReschedulesOnlyTheRunnersUser(t *testing.T) {
+	e, f := autoEnv(t)
+	data := e.download(t)
+	e.lock(t)
+	e.addUser(t, 2)
+	for _, tc := range []struct {
+		c    *http.Cookie
+		want int
+	}{{e.sessionOf(t, 2), 0}, {e.sessionOf(t, 1), 1}} {
+		body, ct := multipartBody(t, nil, &upload{field: "file", filename: "b.zip", ctype: "application/zip", data: data})
+		req := httptest.NewRequest("POST", "/settings/backup/restore", body)
+		req.Header.Set("Content-Type", ct)
+		req.AddCookie(tc.c)
+		if rec := e.serve(req); rec.Code != 200 {
+			t.Fatalf("restore: %d", rec.Code)
+		}
+		if f.rescheds != tc.want {
+			t.Fatalf("reschedules %d, want %d", f.rescheds, tc.want)
+		}
+	}
+}
+
+// TestFontRoutesAreTheOwners: another user can neither upload nor delete
+// fonts (the appearance is the owner's).
+func TestFontRoutesAreTheOwners(t *testing.T) {
+	e := newEnv(t)
+	if rec := e.uploadFont("Mine", "m.woff2", testWoff2(t)); rec.Code != 303 {
+		t.Fatal(rec.Code)
+	}
+	id := e.fonts(t)[0].ID
+	e.lock(t)
+	e.addUser(t, 2)
+	c2 := e.sessionOf(t, 2)
+	before := userOneDump(t, e.d)
+	if rec := e.uploadFont("Theirs", "t.woff2", testWoff2(t), "Cookie", c2.String()); rec.Code != http.StatusNotFound {
+		t.Errorf("upload as user 2: %d, want 404", rec.Code)
+	}
+	if rec := e.as(c2, "POST", "/settings/appearance/fonts/"+itoa64(id)+"/delete", url.Values{}); rec.Code != http.StatusNotFound {
+		t.Errorf("delete as user 2: %d, want 404", rec.Code)
+	}
+	assertUserOneUnchanged(t, e.d, before, "user 2's font requests")
+	var n int
+	if err := e.d.QueryRow(`SELECT COUNT(*) FROM fonts`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("%d fonts (%v)", n, err)
+	}
+}
+
+// TestSourceKeyStatusIsTheOwners: the source credentials are the owner's
+// (the plugins read them), so every user's plugins page shows the owner's
+// stored key, as the production resolver does.
+func TestSourceKeyStatusIsTheOwners(t *testing.T) {
+	e := newFixtureEnv(t).env
+	if rec := e.do("POST", "/settings/plugins/tvdata/key", url.Values{"key": {"abc"}}, false); rec.Code != 303 {
+		t.Fatal(rec.Code)
+	}
+	e.lock(t)
+	e.addUser(t, 2)
+	b := e.as(e.sessionOf(t, 2), "GET", "/settings/plugins", nil).Body.String()
+	mustContain(t, b, "A key is configured.", `name="remove" value="1"`)
+	mustNotContain(t, b, "abc")
 }

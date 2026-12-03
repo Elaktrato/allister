@@ -415,8 +415,9 @@ func TestBackupDownloadFailureIsNeverAFinishedZip(t *testing.T) {
 	e := backupEnv(t)
 	e.addFixture(t, "book", "book", bookItem("1", "B"), library.Entry{Status: library.Active})
 	e.d.Close()
-	// past the access guard, which answers 503 on the closed database
-	rec, p := serveRecover(e.srv.mux, httptest.NewRequest("GET", "/settings/backup/download", nil))
+	// past the access guard (which answers 503 on the closed database), as
+	// the owner the guard would set
+	rec, p := serveRecover(e.srv.mux, asOwner(httptest.NewRequest("GET", "/settings/backup/download", nil)))
 	if p != nil || rec.Code != http.StatusInternalServerError || rec.Header().Get("Content-Disposition") != "" {
 		t.Fatalf("closed db: panic %v, status %d, headers %v", p, rec.Code, rec.Header())
 	}

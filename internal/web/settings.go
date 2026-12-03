@@ -143,12 +143,13 @@ func (s *server) sourceKeyField(ctx context.Context, id, field string) (string, 
 
 // storedSourceKeyField is the value this install stores for one field of
 // source id (never one the environment supplies), so the page can tell a
-// configured source from a removable one.
+// configured source from a removable one. The credentials are the owner's
+// (the plugins read them; phase-1 carry-over), as Deps.SourceKeyField's.
 func (s *server) storedSourceKeyField(ctx context.Context, id, field string) (string, error) {
 	if s.deps.Settings == nil {
 		return "", nil
 	}
-	return s.setFor(ctx).SourceKeyField(ctx, id, field)
+	return s.ownerSettings().SourceKeyField(ctx, id, field)
 }
 
 // sourceConfigured reports whether si has everything it needs: a source that
