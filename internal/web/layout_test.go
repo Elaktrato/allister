@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -302,4 +303,30 @@ func TestPluginHintsLeadToSettingsPlugins(t *testing.T) {
 		t.Fatalf("home: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 	mustContain(t, e.get("/settings/import", false).Body.String(), `Enable a plugin in <a href="/settings/plugins"`)
+}
+
+// TestNavRowsWrapOnSmallScreens: on a small screen (below lg) the top bar
+// must fit a phone's width, Log out included, so every row group of the
+// main nav wraps instead of overflowing the page.
+func TestNavRowsWrapOnSmallScreens(t *testing.T) {
+	e := newEnv(t)
+	e.lock(t)
+	body := e.serve(withCookie(htmlReq("/settings"), e.login(t))).Body.String()
+	mustContain(t, body, `action="/logout"`)
+	nav := mainNav(t, body)
+	uls := regexp.MustCompile(`<ul[^>]*class="([^"]*)"`).FindAllStringSubmatch(nav, -1)
+	if len(uls) < 3 {
+		t.Fatalf("only %d row groups", len(uls))
+	}
+	for _, m := range uls {
+		var small []string
+		for _, c := range strings.Fields(m[1]) {
+			if !strings.Contains(c, ":") {
+				small = append(small, c)
+			}
+		}
+		if slices.Contains(small, "flex") && !slices.Contains(small, "flex-wrap") {
+			t.Errorf("nav row group %q does not wrap below lg", m[1])
+		}
+	}
 }
