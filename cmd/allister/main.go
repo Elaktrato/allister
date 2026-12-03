@@ -135,8 +135,8 @@ func run() error {
 	}
 
 	// One worker, at least 2s between jobs to respect the sources' rate limits.
-	// A user's jobs of a plugin that user disabled stay pending until it is
-	// enabled again.
+	// Jobs of a plugin the owner disabled stay pending until it is enabled
+	// again (the owner's switches hold for every user until phase 3).
 	queue := jobs.NewQueue(database, jobs.WithMinInterval(2*time.Second),
 		jobs.WithPluginGate(pluginGate(registry, settingsRoot)))
 	// The library root: the web layer, the jobs and the checkers reach each
@@ -314,6 +314,8 @@ func run() error {
 			BackupTarget: backupTarget,
 			Imports:      imports,
 			Library:      libStore,
+			// Settings > Users: the entries per user (numbers only)
+			EntryCounts: libStore.EntryCounts,
 			// the same resolver the plugins use: stored key, else the environment
 			SourceKey: sourceKey,
 			// named credential fields (IGDB's Client ID/Secret) resolve the same way
@@ -547,17 +549,21 @@ func scheduleJobs(reg *plugin.Registry) map[string]func(userID, itemID int64) (k
 	return out
 }
 
-// pluginGate is the job queue's gate: whether the user has the plugin
-// enabled (their own switch, else the manifest's default; a failed read
-// falls back to the default, as plugin.Registry does). A plugin that is not
-// installed is never enabled.
+// pluginGate is the job queue's gate: whether the plugin is enabled (the
+// owner's switch, else the manifest's default; a failed read falls back to
+// the default, as plugin.Registry does). Until phase 3 makes the plugin
+// switches per user, the owner's switches hold for every user's jobs, as
+// they do for the web and the registry: a user's own stored switch is not
+// read, so a default-off plugin the owner enabled never leaves another
+// user's jobs pending. A plugin that is not installed is never enabled.
 func pluginGate(reg *plugin.Registry, st *settings.Store) func(userID int64, pluginID string) bool {
-	return func(userID int64, pluginID string) bool {
+	owner := st.For(auth.OwnerID)
+	return func(_ int64, pluginID string) bool {
 		m, ok := reg.Manifest(pluginID)
 		if !ok {
 			return false
 		}
-		on, err := st.For(userID).IsEnabled(context.Background(), pluginID, m.DefaultEnabled)
+		on, err := owner.IsEnabled(context.Background(), pluginID, m.DefaultEnabled)
 		if err != nil {
 			return m.DefaultEnabled
 		}

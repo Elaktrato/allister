@@ -134,7 +134,8 @@ func newEnvWith(t *testing.T, mk func(es plugin.EnabledStore) *plugin.Registry) 
 			return "scheduled_import", map[string]any{"user_id": userID, "plugin_id": pluginID, "importer_id": importerID}
 		},
 		Registry: e.reg, Library: e.libStore, Appearance: appearance.NewService(e.set, fonts),
-		Access: e.acc, Throttle: auth.NewThrottle(5, 15*time.Minute, func() time.Time { return *e.now }), TrustedProxies: trusted,
+		EntryCounts: e.libStore.EntryCounts,
+		Access:      e.acc, Throttle: auth.NewThrottle(5, 15*time.Minute, func() time.Time { return *e.now }), TrustedProxies: trusted,
 	}, func() time.Time { return *e.now })
 	return e
 }

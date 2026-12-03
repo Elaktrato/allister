@@ -183,10 +183,11 @@ func humanSize(n int64) string {
 	return "" // unreachable
 }
 
-// flash is a one-time notice or error shown after a redirect.
+// flash is a one-time notice or error shown after a redirect; link is a
+// link shown once with the notice (a new invite link on Settings > Users).
 type flash struct {
-	notice, err string
-	at          time.Time
+	notice, err, link string
+	at                time.Time
 }
 
 // flashStore keeps flashes for the page a POST redirects to, under a random

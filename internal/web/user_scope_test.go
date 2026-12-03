@@ -581,10 +581,12 @@ func routeTarget(pattern string, f *userOneFixture) (method, path string) {
 // Security are walked: they are admin-only and answer 404 to anyone else.
 var walkSkipped = map[string]bool{"POST /login": true, "POST /logout": true, "POST /logout/all": true}
 
-// adminRoutes are the instance switches only the admin reaches: user 2's
-// walk must get 404 from each.
+// adminRoutes are the instance switches and Settings > Users, which only
+// the admin reaches: user 2's walk must get 404 from each.
 var adminRoutes = map[string]bool{"POST /settings/security/enable": true, "POST /settings/security/disable": true,
-	"POST /settings/security/accounts": true, "POST /settings/security/accounts/off": true}
+	"POST /settings/security/accounts": true, "POST /settings/security/accounts/off": true,
+	"GET /settings/users": true, "POST /settings/users": true, "POST /settings/users/{id}/password": true,
+	"POST /settings/users/{id}/delete": true, "POST /settings/users/invites": true, "POST /settings/users/invites/{id}/cancel": true}
 
 // walkRoutes requests every route of e with user 1's ids in the path, the
 // query and the form through serve; no response may show user 1's data or

@@ -118,10 +118,12 @@ func TestSyncJobsWiresAllInstalledPlugins(t *testing.T) {
 	}
 }
 
-// TestPluginGateReadsTheUsersFlag: the queue's gate reads each user's own
-// plugin switch (falling back to the manifest's default); a plugin that is
-// not installed is never allowed.
-func TestPluginGateReadsTheUsersFlag(t *testing.T) {
+// TestPluginGateFollowsOwner: until phase 3 the queue's gate reads the
+// owner's plugin switches for every user (the web and the registry do the
+// same), so a default-off plugin the owner enabled runs every user's jobs; a
+// user's own stored switch changes nothing. A plugin that is not installed
+// is never allowed.
+func TestPluginGateFollowsOwner(t *testing.T) {
 	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -130,6 +132,7 @@ func TestPluginGateReadsTheUsersFlag(t *testing.T) {
 	if _, err := d.Exec(`INSERT INTO users(id, created_at) VALUES (2, '2026-12-03T00:00:00Z')`); err != nil {
 		t.Fatal(err)
 	}
+	ctx := context.Background()
 	st := settings.New(d)
 	reg := plugin.NewRegistry(st.For(auth.OwnerID))
 	off := plugintest.BookPlugin(plugintest.WithID("off"), plugintest.WithDefaultEnabled(false))
@@ -138,29 +141,50 @@ func TestPluginGateReadsTheUsersFlag(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := st.For(2).SetEnabled(context.Background(), "book", false); err != nil {
-		t.Fatal(err)
-	}
 	gate := pluginGate(reg, st)
-	for _, tc := range []struct {
-		user int64
-		id   string
-		want bool
-	}{
-		{2, "book", false}, {1, "book", true}, {3, "book", true},
-		{1, "off", false}, {2, "off", false},
-		{1, "nope", false}, {2, "nope", false},
-	} {
-		if got := gate(tc.user, tc.id); got != tc.want {
-			t.Errorf("gate(%d, %q) = %v, want %v", tc.user, tc.id, got, tc.want)
+	check := func(stage string, want map[int64]map[string]bool) {
+		t.Helper()
+		for user, ids := range want {
+			for id, w := range ids {
+				if got := gate(user, id); got != w {
+					t.Errorf("%s: gate(%d, %q) = %v, want %v", stage, user, id, got, w)
+				}
+			}
 		}
 	}
-	if err := st.For(2).SetEnabled(context.Background(), "off", true); err != nil {
+	check("defaults", map[int64]map[string]bool{
+		1: {"book": true, "off": false, "nope": false},
+		2: {"book": true, "off": false, "nope": false},
+	})
+	// the owner enables the default-off plugin: every user's jobs run
+	if err := st.For(auth.OwnerID).SetEnabled(ctx, "off", true); err != nil {
 		t.Fatal(err)
 	}
-	if !gate(2, "off") || gate(1, "off") {
-		t.Error("user 2 enabling a default-off plugin must not enable it for user 1")
+	// user 2's own stored switches are ignored
+	if err := st.For(2).SetEnabled(ctx, "off", false); err != nil {
+		t.Fatal(err)
 	}
+	if err := st.For(2).SetEnabled(ctx, "book", false); err != nil {
+		t.Fatal(err)
+	}
+	check("owner enabled off", map[int64]map[string]bool{
+		1: {"book": true, "off": true},
+		2: {"book": true, "off": true},
+		3: {"off": true},
+	})
+	// the owner disables both: nobody's jobs run
+	for _, id := range []string{"off", "book"} {
+		if err := st.For(auth.OwnerID).SetEnabled(ctx, id, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.For(2).SetEnabled(ctx, "off", true); err != nil {
+		t.Fatal(err)
+	}
+	check("owner disabled", map[int64]map[string]bool{
+		1: {"book": false, "off": false},
+		2: {"book": false, "off": false},
+	})
 }
 
 func TestRemoveRestoreTempsDeletesOnlyRestoreSpools(t *testing.T) {

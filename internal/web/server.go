@@ -135,6 +135,10 @@ type Deps struct {
 	// was reopened at start and must not be locked again (Settings >
 	// Security).
 	AccessReset bool
+	// EntryCounts returns the number of entries per user (numbers only, no
+	// titles), for the admin's list on Settings > Users
+	// (library.Store.EntryCounts). When nil the Users page answers 404.
+	EntryCounts func(ctx context.Context) (map[int64]int, error)
 }
 
 // SequelChecks is what Settings > Notifications needs from the sequel
@@ -215,7 +219,7 @@ type server struct {
 
 // pageNames lists every page template (templates/<name>.html). Add a page by
 // dropping its file in templates/ and listing it here.
-var pageNames = []string{"calendar", "stats", "settings", "settings_appearance", "settings_plugins_page", "settings_plugin", "search", "item", "list", "series", "person", "manual_form", "details_form", "import", "error", "recommendations", "backup", "home", "settings_tags", "lists", "list_page", "changes", "bulk_confirm", "duplicates", "attention", "merge_pick", "settings_notify", "settings_security", "goals", "review"}
+var pageNames = []string{"calendar", "stats", "settings", "settings_appearance", "settings_plugins_page", "settings_plugin", "search", "item", "list", "series", "person", "manual_form", "details_form", "import", "error", "recommendations", "backup", "home", "settings_tags", "lists", "list_page", "changes", "bulk_confirm", "duplicates", "attention", "merge_pick", "settings_notify", "settings_security", "settings_users", "goals", "review"}
 
 // pagePartials lists extra template files a page needs (also rendered alone
 // for htmx requests).
@@ -341,6 +345,7 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 	s.mountAppearance(mux)
 	s.mountAccess(mux)
 	s.mountSecurity(mux)
+	s.mountUsers(mux)
 	return s, refuseCrossOrigin(s.guard(mux))
 }
 
