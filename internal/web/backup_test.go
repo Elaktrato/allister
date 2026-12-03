@@ -33,7 +33,7 @@ import (
 func backupEnv(t *testing.T) *env {
 	t.Helper()
 	e := newFixtureEnv(t).env
-	e.srv.deps.SyncJobs = map[string]func(int64) (string, any){}
+	e.srv.deps.SyncJobs = map[string]func(int64, int64) (string, any){}
 	for _, m := range e.reg.Manifests() {
 		e.srv.deps.SyncJobs[m.ID] = jobs.SyncJobFor(m.ID)
 	}

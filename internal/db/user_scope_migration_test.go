@@ -355,7 +355,9 @@ func TestUserScopeMigrationRerunIsNoop(t *testing.T) {
 	d := openAt(t, p, 29)
 	defer d.Close()
 	before := dumpTables(t, d, nil)
-	keys := map[string][]string{"settings": {"key"}}
+	// 00030 renames the settings keys and 00031 adds the user to queued
+	// job payloads (each proven by its own test): compare the rest
+	keys := map[string][]string{"settings": {"key"}, "jobs": {"payload_json"}}
 	beforeValues := dumpTables(t, d, keys)
 	schema := func() string {
 		rows, err := d.Query(`SELECT type || ' ' || name || ' ' || coalesce(sql, '') FROM sqlite_master ORDER BY name`)
@@ -391,9 +393,8 @@ func TestUserScopeMigrationRerunIsNoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d2.Close()
-	// Open goes on to 00030, which renames the settings keys (see
-	// TestSettingsKeysMoveToUserOne): compare the values only
-	if v, err := goose.GetDBVersion(d2); err != nil || v != 30 {
+	// Open goes on to the latest version (see keys above)
+	if v, err := goose.GetDBVersion(d2); err != nil || v != latestVersion {
 		t.Fatalf("version = %d, %v", v, err)
 	}
 	compareDumps(t, beforeValues, dumpTables(t, d2, keys))

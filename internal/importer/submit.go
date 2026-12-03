@@ -150,7 +150,7 @@ func (r *Runner) finishSubmit(ctx context.Context, ref *importerRef, filename st
 		return 0, fmt.Errorf("import: %w", err)
 	}
 	r.notifyFailedIDs(ctx, stopped)
-	if err := r.d.Queue.Enqueue(ctx, KindRun, Payload{ImportID: id, PluginID: ref.manifest.ID}); err != nil {
+	if err := r.d.Queue.Enqueue(ctx, KindRun, Payload{UserID: r.d.Library.UserID(), ImportID: id, PluginID: ref.manifest.ID}); err != nil {
 		note := "Stopped: could not queue the job: " + err.Error()
 		if _, uerr := r.d.DB.ExecContext(context.WithoutCancel(ctx),
 			`UPDATE imports SET state=?, finished_at=`+nowSQL+`, note=? WHERE id=?`, stateFailed, note, id); uerr != nil {

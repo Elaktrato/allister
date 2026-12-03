@@ -136,7 +136,7 @@ func newGenEnvWith(t *testing.T, fallback, manual bool, tweaks ...func(*pluginte
 	e.lib = library.New(d, e.reg).For(1)
 	e.settings = settings.New(d).For(1)
 	e.im = New(Deps{DB: d, Library: e.lib, Registry: e.reg, Queue: e.q, Settings: e.settings,
-		SyncJobs: map[string]func(int64) (string, any){
+		SyncJobs: map[string]func(int64, int64) (string, any){
 			"book": jobs.SyncJobFor("book"), "tv": jobs.SyncJobFor("tv"), "ebook": jobs.SyncJobFor("ebook")},
 		Now: e.clk.now, Sleep: e.clk.sleep})
 	e.dbh = d
@@ -154,7 +154,7 @@ func (e *genEnv) submit(pluginID, importerID string) int64 {
 }
 
 func (e *genEnv) run(pluginID string, id int64) error {
-	payload, _ := json.Marshal(Payload{ImportID: id, PluginID: pluginID})
+	payload, _ := json.Marshal(Payload{UserID: 1, ImportID: id, PluginID: pluginID})
 	return e.im.Handler()(context.Background(), payload)
 }
 
@@ -217,7 +217,7 @@ func TestRunnerWorksForBookFixture(t *testing.T) {
 		bookEntry("3", "Three", plugin.Paused, 7),
 	}}
 	id := e.submit("book", "books-csv")
-	if j := e.q.ofKind(KindRun); len(j) != 1 || j[0].Payload.(Payload) != (Payload{ImportID: id, PluginID: "book"}) {
+	if j := e.q.ofKind(KindRun); len(j) != 1 || j[0].Payload.(Payload) != (Payload{UserID: 1, ImportID: id, PluginID: "book"}) {
 		t.Fatalf("import job: %+v", e.q.jobs)
 	}
 	// four pending rows that may need a request, at 12 s each
@@ -277,6 +277,22 @@ func TestRunnerWorksForBookFixture(t *testing.T) {
 	}
 	if r := e.report(); r.Skipped != 4 {
 		t.Errorf("second report: %+v", r)
+	}
+}
+
+// TestImportJobWithoutUserIsPermanent: an import_run payload that names no
+// user fails at once and imports nothing.
+func TestImportJobWithoutUserIsPermanent(t *testing.T) {
+	e := newGenEnv(t)
+	e.bookImp.Result = plugin.ParseResult{Entries: []plugin.ParsedEntry{bookEntry("1", "One", plugin.Completed, 300)}}
+	id := e.submit("book", "books-csv")
+	for _, raw := range []string{fmt.Sprintf(`{"import_id":%d,"plugin_id":"book"}`, id), fmt.Sprintf(`{"user_id":0,"import_id":%d,"plugin_id":"book"}`, id)} {
+		if err := e.im.Handler()(context.Background(), json.RawMessage(raw)); !errors.Is(err, jobs.ErrPermanent) {
+			t.Errorf("%s: %v, want ErrPermanent", raw, err)
+		}
+	}
+	if r := e.report(); r.Remaining != 1 || r.Imported != 0 {
+		t.Fatalf("report %+v", r)
 	}
 }
 
@@ -1202,7 +1218,7 @@ func newTitleEnvWith(t *testing.T, searchOnly bool) (*genEnv, *titleSource, *plu
 	}
 	e.lib = library.New(d, e.reg).For(1)
 	e.im = New(Deps{DB: d, Library: e.lib, Registry: e.reg, Queue: e.q,
-		SyncJobs: map[string]func(int64) (string, any){"book": jobs.SyncJobFor("book")},
+		SyncJobs: map[string]func(int64, int64) (string, any){"book": jobs.SyncJobFor("book")},
 		Now:      e.clk.now, Sleep: e.clk.sleep})
 	e.bookPlugin = bk
 	return e, src, imp

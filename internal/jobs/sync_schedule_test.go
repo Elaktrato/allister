@@ -13,7 +13,7 @@ import (
 )
 
 func schedulePayload(id int64) json.RawMessage {
-	b, _ := json.Marshal(SchedulePayload{ItemID: id, PluginID: "tv"})
+	b, _ := json.Marshal(SchedulePayload{UserID: 1, ItemID: id, PluginID: "tv"})
 	return b
 }
 
@@ -32,7 +32,7 @@ func TestScheduleStoresAiringsForActiveEntries(t *testing.T) {
 	activeEntry(t, e.lib, id, library.Active)
 	at := time.Date(2026, 11, 12, 18, 30, 0, 0, time.UTC)
 	e.src.Airings = []plugin.Airing{{Season: 2, Number: 3, AirsAt: at}}
-	h := Schedule(ScheduleDeps{Library: e.lib, Registry: e.reg})
+	h := Schedule(ScheduleDeps{Library: e.store, Registry: e.reg})
 	if err := h(context.Background(), schedulePayload(id)); err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestScheduleErrors(t *testing.T) {
 	e := newSyncEnv(t)
 	id := e.save(t, "tvdata", "")
 	activeEntry(t, e.lib, id, library.Active)
-	h := Schedule(ScheduleDeps{Library: e.lib, Registry: e.reg})
+	h := Schedule(ScheduleDeps{Library: e.store, Registry: e.reg})
 	e.src.Errs = map[string]error{plugintest.OpSchedule: plugin.ErrRateLimited}
 	if err := h(context.Background(), schedulePayload(id)); !errors.Is(err, ErrRetryLater) {
 		t.Fatalf("rate limited: %v", err)
@@ -87,7 +87,7 @@ func TestScheduleNotConfiguredKeepsStoredSchedule(t *testing.T) {
 	activeEntry(t, e.lib, id, library.Active)
 	at := time.Date(2026, 11, 19, 20, 0, 0, 0, time.UTC)
 	e.src.Airings = []plugin.Airing{{Season: 1, Number: 4, AirsAt: at}}
-	h := Schedule(ScheduleDeps{Library: e.lib, Registry: e.reg})
+	h := Schedule(ScheduleDeps{Library: e.store, Registry: e.reg})
 	if err := h(context.Background(), schedulePayload(id)); err != nil {
 		t.Fatal(err)
 	}

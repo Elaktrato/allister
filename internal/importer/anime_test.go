@@ -210,7 +210,7 @@ func newEnv(t *testing.T) *env {
 	}
 	e.lib = library.New(d, e.reg).For(1)
 	e.im = New(Deps{DB: d, Library: e.lib, Registry: e.reg, Queue: e.q,
-		SyncJobs: map[string]func(int64) (string, any){animeID: jobs.SyncJobFor(animeID)},
+		SyncJobs: map[string]func(int64, int64) (string, any){animeID: jobs.SyncJobFor(animeID)},
 		Now:      e.clk.now, Sleep: e.clk.sleep})
 	return e
 }
@@ -249,7 +249,7 @@ func (e *env) run(id int64) error {
 }
 
 func (e *env) runCtx(ctx context.Context, id int64) error {
-	payload, _ := json.Marshal(Payload{ImportID: id, PluginID: animeID})
+	payload, _ := json.Marshal(Payload{UserID: 1, ImportID: id, PluginID: animeID})
 	return e.im.Handler()(ctx, payload)
 }
 
@@ -317,7 +317,7 @@ func episode(e *library.Entry) float64 { return e.Progress["episode"] }
 func TestImportSavesEntriesAndEnqueuesSync(t *testing.T) {
 	e := newEnv(t)
 	id := e.submit(csvOf("1|One|Completed|8.0|12", "2|Two|Planning||0", "3|Three|In progress|7.0|4"))
-	if jobsq := e.q.ofKind(KindRun); len(jobsq) != 1 || jobsq[0].Payload.(Payload) != (Payload{ImportID: id, PluginID: "anime"}) {
+	if jobsq := e.q.ofKind(KindRun); len(jobsq) != 1 || jobsq[0].Payload.(Payload) != (Payload{UserID: 1, ImportID: id, PluginID: "anime"}) {
 		t.Fatalf("import job not enqueued: %+v", e.q.jobs)
 	}
 	if err := e.run(id); err != nil {
@@ -337,7 +337,7 @@ func TestImportSavesEntriesAndEnqueuesSync(t *testing.T) {
 	if len(syncs) != 3 {
 		t.Fatalf("sync jobs = %d", len(syncs))
 	}
-	if p, ok := syncs[0].Payload.(jobs.SyncPayload); !ok || p.ItemID != s.ID || p.PluginID != "anime" {
+	if p, ok := syncs[0].Payload.(jobs.SyncPayload); !ok || p.UserID != 1 || p.ItemID != s.ID || p.PluginID != "anime" {
 		t.Errorf("sync payload = %#v", syncs[0].Payload)
 	}
 	r := e.report()
@@ -903,7 +903,7 @@ func TestResumeEnqueuesNewJobAndProcessesOnlyPendingRows(t *testing.T) {
 	if n := len(e.q.ofKind(KindRun)); n != 2 {
 		t.Fatalf("import jobs enqueued = %d, want 2", n)
 	}
-	if p := e.q.ofKind(KindRun)[1].Payload.(Payload); p != (Payload{ImportID: id, PluginID: "anime"}) {
+	if p := e.q.ofKind(KindRun)[1].Payload.(Payload); p != (Payload{UserID: 1, ImportID: id, PluginID: "anime"}) {
 		t.Fatalf("resume payload = %+v", p)
 	}
 	if r := e.report(); r.State != "pending" || !r.Active || r.Note != "" || r.CanResume {

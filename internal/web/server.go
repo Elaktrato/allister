@@ -40,27 +40,28 @@ type Deps struct {
 	Settings *settings.User
 	// Jobs enqueues background jobs (see package jobs).
 	Jobs JobQueue
-	// SyncJobs maps a plugin id to the sync job of a newly saved item of
-	// that plugin (kind and payload for Jobs.Enqueue), so the web layer
+	// SyncJobs maps a plugin id to the sync job of a user's newly saved item
+	// of that plugin (kind and payload for Jobs.Enqueue), so the web layer
 	// never knows the job kinds of plugins. A plugin without an entry gets no
 	// sync job. cmd/allister wires the generic sync job (jobs.SyncJobFor)
 	// for every installed plugin.
-	SyncJobs map[string]func(itemID int64) (kind string, payload any)
+	SyncJobs map[string]func(userID, itemID int64) (kind string, payload any)
 	// CoverJobs maps a plugin id to its cover-only sync job (jobs.CoverJobFor),
 	// like SyncJobs: taking a source's remote cover on "Update from source"
 	// enqueues it so the cover is downloaded. A plugin without an entry gets
 	// no job (the remote cover stays until a later sync).
-	CoverJobs map[string]func(itemID int64) (kind string, payload any)
+	CoverJobs map[string]func(userID, itemID int64) (kind string, payload any)
 	// ScheduleJobs maps a plugin id to its schedule refresh job, like
 	// SyncJobs: the calendar feed enqueues refreshes without knowing the kind.
-	ScheduleJobs map[string]func(itemID int64) (kind string, payload any)
+	ScheduleJobs map[string]func(userID, itemID int64) (kind string, payload any)
 	// RefreshJobs returns the job of one item of a plugin's bulk "Update
 	// from source" run (jobs.RefreshJobFor); nil means the plugin settings
 	// offer no bulk update.
-	RefreshJobs func(pluginID string, runID int64) func(itemID int64) (kind string, payload any)
-	// ScheduleImport returns the job that repeats a plugin importer's stored
-	// account import; nil means imports cannot be scheduled (tests).
-	ScheduleImport func(pluginID, importerID string) (kind string, payload any)
+	RefreshJobs func(userID int64, pluginID string, runID int64) func(itemID int64) (kind string, payload any)
+	// ScheduleImport returns the job that repeats a user's stored account
+	// import of a plugin importer; nil means imports cannot be scheduled
+	// (tests).
+	ScheduleImport func(userID int64, pluginID, importerID string) (kind string, payload any)
 	// CoversDir is DATA_DIR/covers; when empty /covers/ is not served.
 	CoversDir string
 	// HTTP downloads the cover URLs entered in forms into CoversDir; nil

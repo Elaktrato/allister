@@ -88,13 +88,14 @@ func newProofEnv(t *testing.T, mod ...func(book, tv *plugintest.Plugin, bc, tc *
 			t.Fatal(err)
 		}
 	}
-	e.lib = library.New(d, e.reg).For(1)
+	store := library.New(d, e.reg)
+	e.lib = store.For(1)
 
 	// cmd/allister's wiring, with a fast poll and no pacing or backoff
-	pe.queue = jobs.NewQueue(d, jobs.WithPollInterval(time.Millisecond), jobs.WithPluginGate(e.reg.IsEnabled),
+	pe.queue = jobs.NewQueue(d, jobs.WithPollInterval(time.Millisecond), jobs.WithPluginGate(func(_ int64, id string) bool { return e.reg.IsEnabled(id) }),
 		jobs.WithBackoff(func(int) time.Duration { return 0 }))
-	pe.queue.Register(jobs.KindSyncItem, jobs.SyncItem(jobs.SyncDeps{Library: e.lib, Registry: e.reg, HTTP: imgs.Client(), CoversDir: e.covers}))
-	syncJobs := map[string]func(int64) (string, any){}
+	pe.queue.Register(jobs.KindSyncItem, jobs.SyncItem(jobs.SyncDeps{Library: store, Registry: e.reg, HTTP: imgs.Client(), CoversDir: e.covers}))
+	syncJobs := map[string]func(int64, int64) (string, any){}
 	for _, m := range e.reg.Manifests() {
 		syncJobs[m.ID] = jobs.SyncJobFor(m.ID)
 	}

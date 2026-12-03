@@ -40,13 +40,14 @@ func (f *fakeScheduleQueue) EnqueueAt(ctx context.Context, kind string, payload 
 // end the chain.
 func TestScheduledImportRunsAndReschedules(t *testing.T) {
 	d := openDB(t)
-	st := settings.New(d).For(1)
+	root := settings.New(d)
+	st := root.For(1)
 	ctx := context.Background()
 	now := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
 	imports, q := &fakeImports{}, &fakeScheduleQueue{}
-	h := ScheduledImport(ScheduledImportDeps{Imports: imports, Settings: st, Queue: q, Now: func() time.Time { return now },
+	h := ScheduledImport(ScheduledImportDeps{Imports: imports, Settings: root, Queue: q, Now: func() time.Time { return now },
 		Logf: func(string, ...any) {}})
-	payload, _ := json.Marshal(ScheduledImportPayload{PluginID: "anime", ImporterID: "anilist-user"})
+	payload, _ := json.Marshal(ScheduledImportPayload{UserID: 1, PluginID: "anime", ImporterID: "anilist-user"})
 
 	// nothing stored yet: no run, no next round
 	if err := h(ctx, payload); err != nil || len(imports.calls) != 0 || len(q.next) != 0 {
@@ -105,13 +106,14 @@ func TestScheduledImportRunsAndReschedules(t *testing.T) {
 // the Failed hook with its plugin; a round that starts does not.
 func TestScheduledImportReportsFailedRounds(t *testing.T) {
 	d := openDB(t)
-	st := settings.New(d).For(1)
+	root := settings.New(d)
+	st := root.For(1)
 	ctx := context.Background()
 	imports := &fakeImports{}
 	var failed []string
-	h := ScheduledImport(ScheduledImportDeps{Imports: imports, Settings: st, Queue: &fakeScheduleQueue{},
+	h := ScheduledImport(ScheduledImportDeps{Imports: imports, Settings: root, Queue: &fakeScheduleQueue{},
 		Logf: func(string, ...any) {}, Failed: func(pluginID string, err error) { failed = append(failed, pluginID+": "+err.Error()) }})
-	payload, _ := json.Marshal(ScheduledImportPayload{PluginID: "p", ImporterID: "acc"})
+	payload, _ := json.Marshal(ScheduledImportPayload{UserID: 1, PluginID: "p", ImporterID: "acc"})
 	for _, set := range []func() error{
 		func() error { return st.SetImportAccount(ctx, "p", "acc", "someone") },
 		func() error { return st.SetImportSchedule(ctx, "p", "acc", "daily") },

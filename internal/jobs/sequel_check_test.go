@@ -14,7 +14,7 @@ import (
 )
 
 func sequelPayload(id int64, pluginID string) json.RawMessage {
-	b, _ := json.Marshal(SequelCheckPayload{ItemID: id, PluginID: pluginID})
+	b, _ := json.Marshal(SequelCheckPayload{UserID: 1, ItemID: id, PluginID: pluginID})
 	return b
 }
 
@@ -96,7 +96,7 @@ func TestSequelCheckJobErrors(t *testing.T) {
 }
 
 func TestSequelCheckNotSyncGiveUp(t *testing.T) {
-	if id, ok := SyncGiveUpItem(KindSequelCheck, json.RawMessage(`{"item_id":3,"plugin_id":"tv"}`)); ok || id != 0 {
+	if _, id, ok := SyncGiveUpItem(KindSequelCheck, json.RawMessage(`{"user_id":1,"item_id":3,"plugin_id":"tv"}`)); ok || id != 0 {
 		t.Fatalf("sequel_check counted in the sync digest: %d %v", id, ok)
 	}
 }
@@ -142,7 +142,7 @@ func TestQueuedSequelChecksCountsFutureJobs(t *testing.T) {
 	clk := newClock()
 	q := testQueue(t, d, clk)
 	ctx := context.Background()
-	p1, p2 := SequelCheckPayload{ItemID: 1, PluginID: "tv"}, SequelCheckPayload{ItemID: 2, PluginID: "book"}
+	p1, p2 := SequelCheckPayload{UserID: 1, ItemID: 1, PluginID: "tv"}, SequelCheckPayload{UserID: 1, ItemID: 2, PluginID: "book"}
 	if err := q.Enqueue(ctx, KindSequelCheck, p1); err != nil {
 		t.Fatal(err)
 	}

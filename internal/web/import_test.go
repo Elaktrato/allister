@@ -97,7 +97,7 @@ func newImpEnvWith(t *testing.T, mk func(plugin.EnabledStore) *plugin.Registry) 
 	e := &impEnv{d: d, jobs: &fakeJobs{}, set: settings.New(d).For(1)}
 	e.reg = mk(e.set)
 	e.lib = library.New(d, e.reg).For(1)
-	syncJobs := map[string]func(int64) (string, any){}
+	syncJobs := map[string]func(int64, int64) (string, any){}
 	for _, m := range e.reg.Manifests() {
 		syncJobs[m.ID] = jobs.SyncJobFor(m.ID)
 	}

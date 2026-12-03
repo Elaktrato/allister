@@ -134,9 +134,11 @@ type ActiveError struct{ ID int64 }
 func (e *ActiveError) Error() string { return fmt.Sprintf("import %d is still active", e.ID) }
 func (e *ActiveError) Unwrap() error { return ErrActive }
 
-// Payload is the payload of an import_run job. PluginID lets the queue's
-// plugin gate pause the job while the plugin is disabled (jobs.WithPluginGate).
+// Payload is the payload of an import_run job. UserID and PluginID let the
+// queue's plugin gate pause the job while the user has the plugin disabled
+// (jobs.WithPluginGate). A payload without a user fails at once.
 type Payload struct {
+	UserID   int64  `json:"user_id"`
 	ImportID int64  `json:"import_id"`
 	PluginID string `json:"plugin_id"`
 }
@@ -152,10 +154,10 @@ type Deps struct {
 	Library  *library.Library
 	Registry *plugin.Registry
 	Queue    Queue
-	// SyncJobs maps a plugin id to the sync job of a newly saved item, like
-	// web.Deps.SyncJobs (cmd/allister builds one map for both). A plugin
-	// without an entry gets no sync job.
-	SyncJobs map[string]func(itemID int64) (kind string, payload any)
+	// SyncJobs maps a plugin id to the sync job of a user's newly saved
+	// item, like web.Deps.SyncJobs (cmd/allister builds one map for both). A
+	// plugin without an entry gets no sync job.
+	SyncJobs map[string]func(userID, itemID int64) (kind string, payload any)
 	// Settings gives the idle cutoff of a plugin with an IdlePause importer
 	// and the time zone of "today"; nil means the default cutoff in UTC.
 	Settings *settings.User
@@ -523,7 +525,7 @@ func (r *Runner) Resume(ctx context.Context) (int64, error) {
 		return 0, fmt.Errorf("resume import: %w", err)
 	}
 	r.notifyFailedIDs(ctx, stopped)
-	if err := r.d.Queue.Enqueue(ctx, KindRun, Payload{ImportID: id, PluginID: pluginID}); err != nil {
+	if err := r.d.Queue.Enqueue(ctx, KindRun, Payload{UserID: r.d.Library.UserID(), ImportID: id, PluginID: pluginID}); err != nil {
 		note := "Stopped: could not queue the job: " + err.Error()
 		if _, uerr := r.d.DB.ExecContext(context.WithoutCancel(ctx),
 			`UPDATE imports SET state=?, finished_at=`+nowSQL+`, note=? WHERE id=?`, stateFailed, note, id); uerr != nil {
@@ -580,6 +582,9 @@ func (r *Runner) Handler() jobs.Handler {
 		var p Payload
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return fmt.Errorf("import: bad payload: %w", err)
+		}
+		if p.UserID <= 0 {
+			return fmt.Errorf("import %d: job without user: %w", p.ImportID, jobs.ErrPermanent)
 		}
 		var state, pluginID, importerID, mode string
 		err := r.d.DB.QueryRowContext(ctx, `SELECT state, plugin_id, importer_id, mode FROM imports WHERE id=?`, p.ImportID).
@@ -1024,7 +1029,7 @@ func (r *Runner) syncJob(ctx context.Context, pluginID string, itemID int64) str
 	if mk == nil {
 		return ""
 	}
-	kind, payload := mk(itemID)
+	kind, payload := mk(r.d.Library.UserID(), itemID)
 	if err := r.d.Queue.Enqueue(ctx, kind, payload); err != nil {
 		return "sync not queued: " + err.Error()
 	}

@@ -19,7 +19,7 @@ func TestSyncPeopleTroubleTakesPartialPath(t *testing.T) {
 		q.Register(KindSyncItem, SyncItem(e.deps))
 		id := e.save(t, "tvdata", e.srv.URL+"/ok/cover")
 		e.src.Errs = map[string]error{plugintest.OpPeople: perr}
-		jid := enqueue(t, q, KindSyncItem, SyncPayload{ItemID: id, PluginID: "tv"})
+		jid := enqueue(t, q, KindSyncItem, SyncPayload{UserID: 1, ItemID: id, PluginID: "tv"})
 		clk.Advance(time.Hour)
 		step(t, q)
 		r := row(t, e.d, jid)
@@ -47,7 +47,7 @@ func TestSyncOtherPeopleErrorStillConsumesAttempts(t *testing.T) {
 	q.Register(KindSyncItem, SyncItem(e.deps))
 	id := e.save(t, "tvdata", e.srv.URL+"/ok/cover")
 	e.src.Errs = map[string]error{plugintest.OpPeople: errors.New("boom")}
-	jid := enqueue(t, q, KindSyncItem, SyncPayload{ItemID: id, PluginID: "tv"})
+	jid := enqueue(t, q, KindSyncItem, SyncPayload{UserID: 1, ItemID: id, PluginID: "tv"})
 	clk.Advance(time.Hour)
 	step(t, q)
 	if r := row(t, e.d, jid); r.State != "pending" || r.Attempts != 1 || r.Partials != 0 {
@@ -85,15 +85,15 @@ func TestSweepEnqueuesSyncItemForPendingItems(t *testing.T) {
 	pendingLive := mk("4", "pending")
 	partialFailed := mk("5", "partial")
 	partialRunning := mk("6", "partial")
-	enqueue(t, q, KindSyncItem, SyncPayload{ItemID: pendingLive, PluginID: "tv"})
-	fj := enqueue(t, q, KindSyncItem, SyncPayload{ItemID: partialFailed, PluginID: "tv"})
+	enqueue(t, q, KindSyncItem, SyncPayload{UserID: 1, ItemID: pendingLive, PluginID: "tv"})
+	fj := enqueue(t, q, KindSyncItem, SyncPayload{UserID: 1, ItemID: partialFailed, PluginID: "tv"})
 	e.d.Exec(`UPDATE jobs SET state='failed' WHERE id=?`, fj)
-	rj := enqueue(t, q, KindSyncItem, SyncPayload{ItemID: partialRunning, PluginID: "tv"})
+	rj := enqueue(t, q, KindSyncItem, SyncPayload{UserID: 1, ItemID: partialRunning, PluginID: "tv"})
 	e.d.Exec(`UPDATE jobs SET state='running' WHERE id=?`, rj)
 	// a live job of another kind does not count
-	enqueue(t, q, "other", SyncPayload{ItemID: pendingNoJob, PluginID: "tv"})
+	enqueue(t, q, "other", SyncPayload{UserID: 1, ItemID: pendingNoJob, PluginID: "tv"})
 
-	n, err := q.SweepSync(ctx, e.lib)
+	n, err := q.SweepSync(ctx, e.store)
 	if err != nil || n != 3 {
 		t.Fatalf("n=%d err=%v", n, err)
 	}
@@ -103,7 +103,7 @@ func TestSweepEnqueuesSyncItemForPendingItems(t *testing.T) {
 		}
 	}
 	// idempotent
-	if n, err := q.SweepSync(ctx, e.lib); err != nil || n != 0 {
+	if n, err := q.SweepSync(ctx, e.store); err != nil || n != 0 {
 		t.Fatalf("second sweep n=%d err=%v", n, err)
 	}
 }
@@ -113,7 +113,7 @@ func TestRecoverResetsRunningBeforeSweep(t *testing.T) {
 	ctx := context.Background()
 	q := testQueue(t, e.d, newClock())
 	id := e.save(t, "tvdata", "")
-	jid := enqueue(t, q, KindSyncItem, SyncPayload{ItemID: id, PluginID: "tv"})
+	jid := enqueue(t, q, KindSyncItem, SyncPayload{UserID: 1, ItemID: id, PluginID: "tv"})
 	e.d.Exec(`UPDATE jobs SET state='running' WHERE id=?`, jid)
 	if err := q.Recover(ctx); err != nil {
 		t.Fatal(err)
@@ -121,7 +121,7 @@ func TestRecoverResetsRunningBeforeSweep(t *testing.T) {
 	if r := row(t, e.d, jid); r.State != "pending" {
 		t.Fatalf("%+v", r)
 	}
-	if n, err := q.SweepSync(ctx, e.lib); err != nil || n != 0 {
+	if n, err := q.SweepSync(ctx, e.store); err != nil || n != 0 {
 		t.Fatalf("n=%d err=%v", n, err)
 	}
 	if liveSyncJobs(t, e, id) != 1 {
@@ -141,8 +141,8 @@ func TestSweepCarriesPluginIDAndSkipsGatedLiveJobs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	enqueue(t, q, KindSyncItem, SyncPayload{ItemID: a, PluginID: "tv"})
-	n, err := q.SweepSync(ctx, e.lib)
+	enqueue(t, q, KindSyncItem, SyncPayload{UserID: 1, ItemID: a, PluginID: "tv"})
+	n, err := q.SweepSync(ctx, e.store)
 	if err != nil || n != 2 {
 		t.Fatalf("n=%d err=%v", n, err)
 	}

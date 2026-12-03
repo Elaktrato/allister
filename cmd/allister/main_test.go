@@ -111,9 +111,54 @@ func TestSyncJobsWiresAllInstalledPlugins(t *testing.T) {
 		if job == nil {
 			t.Fatalf("no sync job for %s", id)
 		}
-		if kind, payload := job(int64(i + 7)); kind != jobs.KindSyncItem || payload != (jobs.SyncPayload{ItemID: int64(i + 7), PluginID: id}) {
+		if kind, payload := job(3, int64(i+7)); kind != jobs.KindSyncItem || payload != (jobs.SyncPayload{UserID: 3, ItemID: int64(i + 7), PluginID: id}) {
 			t.Fatalf("%s: got %q %+v", id, kind, payload)
 		}
+	}
+}
+
+// TestPluginGateReadsTheUsersFlag: the queue's gate reads each user's own
+// plugin switch (falling back to the manifest's default); a plugin that is
+// not installed is never allowed.
+func TestPluginGateReadsTheUsersFlag(t *testing.T) {
+	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, err := d.Exec(`INSERT INTO users(id, created_at) VALUES (2, '2026-12-03T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	st := settings.New(d)
+	reg := plugin.NewRegistry(st.For(auth.OwnerID))
+	off := plugintest.BookPlugin(plugintest.WithID("off"), plugintest.WithDefaultEnabled(false))
+	for _, p := range []plugin.Plugin{plugintest.BookPlugin(), off} {
+		if err := reg.Register(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.For(2).SetEnabled(context.Background(), "book", false); err != nil {
+		t.Fatal(err)
+	}
+	gate := pluginGate(reg, st)
+	for _, tc := range []struct {
+		user int64
+		id   string
+		want bool
+	}{
+		{2, "book", false}, {1, "book", true}, {3, "book", true},
+		{1, "off", false}, {2, "off", false},
+		{1, "nope", false}, {2, "nope", false},
+	} {
+		if got := gate(tc.user, tc.id); got != tc.want {
+			t.Errorf("gate(%d, %q) = %v, want %v", tc.user, tc.id, got, tc.want)
+		}
+	}
+	if err := st.For(2).SetEnabled(context.Background(), "off", true); err != nil {
+		t.Fatal(err)
+	}
+	if !gate(2, "off") || gate(1, "off") {
+		t.Error("user 2 enabling a default-off plugin must not enable it for user 1")
 	}
 }
 

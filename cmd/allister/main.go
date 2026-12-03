@@ -132,9 +132,10 @@ func run() error {
 	}
 
 	// One worker, at least 2s between jobs to respect the sources' rate limits.
-	// Jobs of a disabled plugin stay pending until it is enabled again.
+	// A user's jobs of a plugin that user disabled stay pending until it is
+	// enabled again.
 	queue := jobs.NewQueue(database, jobs.WithMinInterval(2*time.Second),
-		jobs.WithPluginGate(registry.IsEnabled))
+		jobs.WithPluginGate(pluginGate(registry, settingsRoot)))
 	// Everything works on the owner's library for now (user 1); the web layer
 	// and the jobs take the user explicitly in later steps.
 	libStore := library.New(database, registry)
@@ -148,21 +149,22 @@ func run() error {
 	if n > 0 {
 		log.Printf("startup: %d items track new progress keys", n)
 	}
+	// the jobs work on the library of their payload's user
 	syncDeps := jobs.SyncDeps{
-		Library:   lib,
+		Library:   libStore,
 		Registry:  registry,
 		CoversDir: coversDir,
 	}
 	queue.Register(jobs.KindSyncItem, jobs.SyncItem(syncDeps))
 	// the bulk "Update from source" run; images it fills in are downloaded
 	// by the plugin's cover-only sync
-	queue.Register(jobs.KindRefreshItem, jobs.RefreshItem(syncDeps, func(ctx context.Context, pluginID string, itemID int64) error {
-		kind, payload := jobs.CoverJobFor(pluginID)(itemID)
+	queue.Register(jobs.KindRefreshItem, jobs.RefreshItem(syncDeps, func(ctx context.Context, userID int64, pluginID string, itemID int64) error {
+		kind, payload := jobs.CoverJobFor(pluginID)(userID, itemID)
 		return queue.Enqueue(ctx, kind, payload)
 	}))
 	// the weekly sequel check asks each chain end once and only fills relations
 	queue.Register(jobs.KindSequelCheck, jobs.SequelCheck(syncDeps))
-	queue.Register(jobs.KindSchedule, jobs.Schedule(jobs.ScheduleDeps{Library: lib, Registry: registry}))
+	queue.Register(jobs.KindSchedule, jobs.Schedule(jobs.ScheduleDeps{Library: libStore, Registry: registry}))
 	syncJobsByPlugin := syncJobs(registry)
 	imports := importer.New(importer.Deps{
 		DB: database, Library: lib, Registry: registry, Queue: queue, SyncJobs: syncJobsByPlugin, Settings: settingsStore,
@@ -170,7 +172,7 @@ func run() error {
 	})
 	queue.Register(importer.KindRun, imports.Handler())
 	queue.Register(jobs.KindScheduledImport, jobs.ScheduledImport(jobs.ScheduledImportDeps{
-		Imports: imports, Settings: settingsStore, Queue: queue,
+		Imports: imports, Settings: settingsRoot, Queue: queue,
 		// a round that could not start notifies (not one with nothing to import)
 		Failed: imports.SubmitFailed,
 	}))
@@ -182,7 +184,9 @@ func run() error {
 		Out:    notifier,
 	})
 	queue.OnFailed(func(kind string, payload json.RawMessage, retried bool) {
-		if id, ok := jobs.SyncGiveUpItem(kind, payload); ok && retried {
+		// the digest is user 1's until notify takes the user (the item id
+		// alone is unique across users)
+		if _, id, ok := jobs.SyncGiveUpItem(kind, payload); ok && retried {
 			syncDigest.Failed(id)
 		}
 		if kind == importer.KindRun {
@@ -195,7 +199,7 @@ func run() error {
 	// (jobs that gave up, or were lost) so the "partially synced" state heals.
 	if err := queue.Recover(workerCtx); err != nil {
 		log.Printf("startup: %v", err)
-	} else if n, err := queue.SweepSync(workerCtx, lib); err != nil {
+	} else if n, err := queue.SweepSync(workerCtx, libStore); err != nil {
 		log.Printf("startup: %v", err)
 	} else if n > 0 {
 		log.Printf("startup: queued %d unfinished item syncs", n)
@@ -289,8 +293,8 @@ func run() error {
 			// the plugin settings' bulk "Update from source" enqueues these
 			RefreshJobs: jobs.RefreshJobFor,
 			// saving an import schedule starts its repeat chain
-			ScheduleImport: func(pluginID, importerID string) (string, any) {
-				return jobs.KindScheduledImport, jobs.ScheduledImportPayload{PluginID: pluginID, ImporterID: importerID}
+			ScheduleImport: func(userID int64, pluginID, importerID string) (string, any) {
+				return jobs.KindScheduledImport, jobs.ScheduledImportPayload{UserID: userID, PluginID: pluginID, ImporterID: importerID}
 			},
 			CoversDir:    coversDir,
 			DataDir:      cfg.DataDir,
@@ -494,8 +498,8 @@ func serveListener(ctx context.Context, srv *http.Server, ln net.Listener, shutd
 // saved item (web.Deps.SyncJobs). All plugins get one, with or without a
 // source: the job downloads a remote cover of any item and fetches credits
 // only when the item's source exists.
-func syncJobs(reg *plugin.Registry) map[string]func(itemID int64) (kind string, payload any) {
-	out := map[string]func(int64) (string, any){}
+func syncJobs(reg *plugin.Registry) map[string]func(userID, itemID int64) (kind string, payload any) {
+	out := map[string]func(int64, int64) (string, any){}
 	for _, m := range reg.Manifests() {
 		out[m.ID] = jobs.SyncJobFor(m.ID)
 	}
@@ -504,8 +508,8 @@ func syncJobs(reg *plugin.Registry) map[string]func(itemID int64) (kind string, 
 
 // coverJobs maps every installed plugin to its cover-only sync job
 // (web.Deps.CoverJobs).
-func coverJobs(reg *plugin.Registry) map[string]func(itemID int64) (kind string, payload any) {
-	out := map[string]func(int64) (string, any){}
+func coverJobs(reg *plugin.Registry) map[string]func(userID, itemID int64) (kind string, payload any) {
+	out := map[string]func(int64, int64) (string, any){}
 	for _, m := range reg.Manifests() {
 		out[m.ID] = jobs.CoverJobFor(m.ID)
 	}
@@ -514,12 +518,30 @@ func coverJobs(reg *plugin.Registry) map[string]func(itemID int64) (kind string,
 
 // scheduleJobs wires the schedule refresh job of every installed plugin for
 // the calendar feed.
-func scheduleJobs(reg *plugin.Registry) map[string]func(itemID int64) (kind string, payload any) {
-	out := map[string]func(int64) (string, any){}
+func scheduleJobs(reg *plugin.Registry) map[string]func(userID, itemID int64) (kind string, payload any) {
+	out := map[string]func(int64, int64) (string, any){}
 	for _, m := range reg.Manifests() {
 		out[m.ID] = jobs.ScheduleJobFor(m.ID)
 	}
 	return out
+}
+
+// pluginGate is the job queue's gate: whether the user has the plugin
+// enabled (their own switch, else the manifest's default; a failed read
+// falls back to the default, as plugin.Registry does). A plugin that is not
+// installed is never enabled.
+func pluginGate(reg *plugin.Registry, st *settings.Store) func(userID int64, pluginID string) bool {
+	return func(userID int64, pluginID string) bool {
+		m, ok := reg.Manifest(pluginID)
+		if !ok {
+			return false
+		}
+		on, err := st.For(userID).IsEnabled(context.Background(), pluginID, m.DefaultEnabled)
+		if err != nil {
+			return m.DefaultEnabled
+		}
+		return on
+	}
 }
 
 // removeRestoreTemps deletes upload spools a backup restore left in

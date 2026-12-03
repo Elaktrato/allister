@@ -24,13 +24,14 @@ import (
 // former AniList provider, its People result for the former cast.
 
 type syncEnv struct {
-	d    *sql.DB
-	lib  *library.Library
-	reg  *plugin.Registry
-	deps SyncDeps
-	src  *plugintest.FakeSource
-	tv   *plugintest.Plugin
-	srv  *httptest.Server
+	d     *sql.DB
+	store *library.Store
+	lib   *library.Library
+	reg   *plugin.Registry
+	deps  SyncDeps
+	src   *plugintest.FakeSource
+	tv    *plugintest.Plugin
+	srv   *httptest.Server
 }
 
 // newSyncEnv serves /ok/<n> as images and everything else as 404.
@@ -53,10 +54,11 @@ func newSyncEnv(t *testing.T) *syncEnv {
 			t.Fatal(err)
 		}
 	}
-	lib := library.New(d, reg).For(1)
+	store := library.New(d, reg)
+	lib := store.For(1)
 	src := tv.Sources["tvdata"].(*plugintest.FakeSource)
-	return &syncEnv{d: d, lib: lib, reg: reg, src: src, tv: tv, srv: srv, deps: SyncDeps{
-		Library:   lib,
+	return &syncEnv{d: d, store: store, lib: lib, reg: reg, src: src, tv: tv, srv: srv, deps: SyncDeps{
+		Library:   store,
 		Registry:  reg,
 		HTTP:      srv.Client(),
 		CoversDir: t.TempDir(),
@@ -86,7 +88,7 @@ func person(id, img string) plugin.PersonRef {
 }
 
 func payload(id int64, pluginID string) json.RawMessage {
-	b, _ := json.Marshal(SyncPayload{ItemID: id, PluginID: pluginID})
+	b, _ := json.Marshal(SyncPayload{UserID: 1, ItemID: id, PluginID: pluginID})
 	return b
 }
 
@@ -110,6 +112,15 @@ func (e *syncEnv) people(t *testing.T, id int64) []library.Person {
 		t.Fatal(err)
 	}
 	return ppl
+}
+
+// calls is how often the tv source was asked anything.
+func (e *syncEnv) calls() int {
+	n := 0
+	for _, op := range []string{plugintest.OpSearch, plugintest.OpDetails, plugintest.OpPeople, plugintest.OpSchedule, plugintest.OpRecommendations, plugintest.OpLookup} {
+		n += e.src.Calls(op)
+	}
+	return n
 }
 
 func isLocal(p string) bool { return p != "" && !strings.HasPrefix(p, "http") }
@@ -384,7 +395,7 @@ func TestSyncItemPluginMismatchFailsPermanently(t *testing.T) {
 	clk := newClock()
 	q := testQueue(t, e.d, clk)
 	q.Register(KindSyncItem, SyncItem(e.deps))
-	jid := enqueue(t, q, KindSyncItem, SyncPayload{ItemID: id, PluginID: "book"})
+	jid := enqueue(t, q, KindSyncItem, SyncPayload{UserID: 1, ItemID: id, PluginID: "book"})
 	step(t, q)
 	if r := row(t, e.d, jid); r.State != "failed" || r.Attempts != 0 || !strings.Contains(r.LastError, "plugin") {
 		t.Fatalf("%+v", r)
@@ -406,12 +417,12 @@ func TestSyncItemStopsOnCancelledContext(t *testing.T) {
 }
 
 func TestSyncJobFor(t *testing.T) {
-	kind, p := SyncJobFor("tv")(42)
-	if kind != KindSyncItem || p != (SyncPayload{ItemID: 42, PluginID: "tv"}) {
+	kind, p := SyncJobFor("tv")(1, 42)
+	if kind != KindSyncItem || p != (SyncPayload{UserID: 1, ItemID: 42, PluginID: "tv"}) {
 		t.Fatalf("got %q %+v", kind, p)
 	}
 	b, _ := json.Marshal(p)
-	if string(b) != `{"item_id":42,"plugin_id":"tv"}` {
+	if string(b) != `{"user_id":1,"item_id":42,"plugin_id":"tv"}` {
 		t.Fatalf("payload json %s", b)
 	}
 }
@@ -548,7 +559,7 @@ func TestSyncItemCoverOnlyLeavesCreditsAndSchedule(t *testing.T) {
 		if peopleErr != nil {
 			e.src.Errs = map[string]error{plugintest.OpPeople: peopleErr}
 		}
-		b, _ := json.Marshal(SyncPayload{ItemID: id, PluginID: "tv", CoverOnly: true})
+		b, _ := json.Marshal(SyncPayload{UserID: 1, ItemID: id, PluginID: "tv", CoverOnly: true})
 		if err := SyncItem(e.deps)(ctx, b); err != nil {
 			t.Fatal(err)
 		}
@@ -572,7 +583,7 @@ func TestSyncItemCoverOnlyLeavesCreditsAndSchedule(t *testing.T) {
 func TestSyncItemCoverOnlyFailureKeepsStateAndRetries(t *testing.T) {
 	e := newSyncEnv(t)
 	id := e.save(t, "tvdata", e.srv.URL+"/missing")
-	b, _ := json.Marshal(SyncPayload{ItemID: id, PluginID: "tv", CoverOnly: true})
+	b, _ := json.Marshal(SyncPayload{UserID: 1, ItemID: id, PluginID: "tv", CoverOnly: true})
 	if err := SyncItem(e.deps)(context.Background(), b); !errors.Is(err, ErrRetryLater) {
 		t.Fatalf("err = %v", err)
 	}
@@ -589,12 +600,12 @@ func TestSyncItemCoverOnlyFailureKeepsStateAndRetries(t *testing.T) {
 }
 
 func TestCoverJobFor(t *testing.T) {
-	kind, p := CoverJobFor("tv")(42)
-	if kind != KindSyncItem || p != (SyncPayload{ItemID: 42, PluginID: "tv", CoverOnly: true}) {
+	kind, p := CoverJobFor("tv")(1, 42)
+	if kind != KindSyncItem || p != (SyncPayload{UserID: 1, ItemID: 42, PluginID: "tv", CoverOnly: true}) {
 		t.Fatalf("got %q %+v", kind, p)
 	}
 	b, _ := json.Marshal(p)
-	if string(b) != `{"item_id":42,"plugin_id":"tv","cover_only":true}` {
+	if string(b) != `{"user_id":1,"item_id":42,"plugin_id":"tv","cover_only":true}` {
 		t.Fatalf("payload json %s", b)
 	}
 }
@@ -669,7 +680,7 @@ func TestSyncItemBannerFailureIsNotPartial(t *testing.T) {
 func TestSyncItemCoverOnlyDownloadsBannerAndThumbnail(t *testing.T) {
 	e := newSyncEnv(t)
 	id := e.saveExtras(t, "tvdata", e.srv.URL+"/ok/banner", e.srv.URL+"/ok/thumb")
-	b, _ := json.Marshal(SyncPayload{ItemID: id, PluginID: "tv", CoverOnly: true})
+	b, _ := json.Marshal(SyncPayload{UserID: 1, ItemID: id, PluginID: "tv", CoverOnly: true})
 	if err := SyncItem(e.deps)(context.Background(), b); err != nil {
 		t.Fatal(err)
 	}
@@ -680,7 +691,7 @@ func TestSyncItemCoverOnlyDownloadsBannerAndThumbnail(t *testing.T) {
 	// a failing banner keeps the state and its URL, and asks for no retry
 	e2 := newSyncEnv(t)
 	id2 := e2.saveExtras(t, "tvdata", e2.srv.URL+"/missing", e2.srv.URL+"/ok/thumb")
-	b2, _ := json.Marshal(SyncPayload{ItemID: id2, PluginID: "tv", CoverOnly: true})
+	b2, _ := json.Marshal(SyncPayload{UserID: 1, ItemID: id2, PluginID: "tv", CoverOnly: true})
 	if err := SyncItem(e2.deps)(context.Background(), b2); err != nil {
 		t.Fatalf("err = %v", err)
 	}

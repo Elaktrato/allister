@@ -24,13 +24,15 @@ func (g *gate) set(id string, off bool) {
 	g.disabled[id] = off
 }
 
-func (g *gate) allow(id string) bool {
+// allow refuses a disabled plugin for every user.
+func (g *gate) allow(_ int64, id string) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return !g.disabled[id]
 }
 
 type pl struct {
+	UserID   int64  `json:"user_id,omitempty"`
 	PluginID string `json:"plugin_id,omitempty"`
 	N        int    `json:"n"`
 }
@@ -47,9 +49,9 @@ func TestDisabledPluginJobsPauseAndResume(t *testing.T) {
 		ran = append(ran, fmt.Sprintf("%s/%d", v.PluginID, v.N))
 		return nil
 	})
-	a := enqueue(t, q, "k", pl{PluginID: "anime", N: 1})
+	a := enqueue(t, q, "k", pl{UserID: 1, PluginID: "anime", N: 1})
 	free := enqueue(t, q, "k", pl{N: 2}) // no plugin_id
-	b := enqueue(t, q, "k", pl{PluginID: "book", N: 3})
+	b := enqueue(t, q, "k", pl{UserID: 1, PluginID: "book", N: 3})
 	before := row(t, d, a)
 
 	g.set("anime", true)
@@ -84,7 +86,7 @@ func TestGateWithoutDisabledPluginsOrOptionClaimsEverything(t *testing.T) {
 	clk := newClock()
 	q := testQueue(t, d, clk) // no gate
 	q.Register("k", func(context.Context, json.RawMessage) error { return nil })
-	enqueue(t, q, "k", pl{PluginID: "anime"})
+	enqueue(t, q, "k", pl{UserID: 1, PluginID: "anime"})
 	if !step(t, q) {
 		t.Fatal("ungated queue must claim")
 	}
@@ -105,9 +107,9 @@ func TestGateManyDisabledPluginsAndJobs(t *testing.T) {
 	var n atomic.Int64
 	q.Register("k", func(context.Context, json.RawMessage) error { n.Add(1); return nil })
 	for i := 0; i < 600; i++ {
-		enqueue(t, q, "k", pl{PluginID: ids[i%len(ids)], N: i})
+		enqueue(t, q, "k", pl{UserID: 1, PluginID: ids[i%len(ids)], N: i})
 	}
-	enqueue(t, q, "k", pl{PluginID: "p7"})
+	enqueue(t, q, "k", pl{UserID: 1, PluginID: "p7"})
 	for step(t, q) {
 	}
 	if n.Load() != 2 { // i%600 == 7 once, plus the extra
@@ -137,8 +139,8 @@ func TestGatedClaimIsAtomicAcrossWorkers(t *testing.T) {
 	q2.Register("k", h)
 	const total = 40
 	for i := 0; i < total; i++ {
-		enqueue(t, q1, "k", pl{PluginID: "on"})
-		enqueue(t, q1, "k", pl{PluginID: "off"})
+		enqueue(t, q1, "k", pl{UserID: 1, PluginID: "on"})
+		enqueue(t, q1, "k", pl{UserID: 1, PluginID: "off"})
 	}
 	var wg sync.WaitGroup
 	for _, q := range []*Queue{q1, q2} {
@@ -187,8 +189,8 @@ func TestGateToleratesMalformedPayload(t *testing.T) {
 		t.Fatal(err)
 	}
 	bad, _ := res.LastInsertId()
-	gated := enqueue(t, q, "k", pl{PluginID: "anime", N: 1})
-	free := enqueue(t, q, "k", pl{PluginID: "book", N: 2})
+	gated := enqueue(t, q, "k", pl{UserID: 1, PluginID: "anime", N: 1})
+	free := enqueue(t, q, "k", pl{UserID: 1, PluginID: "book", N: 2})
 	g.set("anime", true)
 	for step(t, q) {
 	}

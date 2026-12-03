@@ -117,7 +117,7 @@ func TestManualEntryAndPersonFlow(t *testing.T) {
 	}
 	raw, _ := json.Marshal(e.jobs.got[0].Payload)
 	sync := jobs.SyncItem(jobs.SyncDeps{
-		Library: e.lib, Registry: e.reg, HTTP: imgs.Client(), CoversDir: e.covers,
+		Library: library.New(e.d, e.reg), Registry: e.reg, HTTP: imgs.Client(), CoversDir: e.covers,
 	})
 	if err := sync(context.Background(), raw); err != nil {
 		t.Fatal(err)
@@ -258,7 +258,7 @@ func TestMatchFlowEndToEnd(t *testing.T) {
 	}
 	raw, _ := json.Marshal(e.jobs.got[0].Payload)
 	sync := jobs.SyncItem(jobs.SyncDeps{
-		Library: e.lib, Registry: e.reg, HTTP: imgs.Client(), CoversDir: e.covers,
+		Library: library.New(e.d, e.reg), Registry: e.reg, HTTP: imgs.Client(), CoversDir: e.covers,
 	})
 	if err := sync(context.Background(), raw); err != nil {
 		t.Fatal(err)

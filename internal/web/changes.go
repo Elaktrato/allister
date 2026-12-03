@@ -15,6 +15,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/allister/allister/internal/auth"
 	"github.com/allister/allister/internal/covers"
 	"github.com/allister/allister/internal/library"
 	"github.com/allister/allister/internal/plugin"
@@ -269,7 +270,7 @@ func (s *server) enqueueCover(ctx context.Context, pluginID string, itemID int64
 	if job == nil || s.deps.Jobs == nil {
 		return
 	}
-	kind, payload := job(itemID)
+	kind, payload := job(auth.OwnerID, itemID)
 	if err := s.deps.Jobs.Enqueue(ctx, kind, payload); err != nil {
 		log.Printf("enqueue cover for %s item %d: %v", pluginID, itemID, err)
 	}

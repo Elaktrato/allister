@@ -21,20 +21,22 @@ const KindSchedule = "sync_schedule"
 
 // SchedulePayload is the payload of a sync_schedule job.
 type SchedulePayload struct {
+	UserID   int64  `json:"user_id"`
 	ItemID   int64  `json:"item_id"`
 	PluginID string `json:"plugin_id"`
 }
 
 // ScheduleJobFor returns the schedule job of a plugin, like SyncJobFor.
-func ScheduleJobFor(pluginID string) func(itemID int64) (kind string, payload any) {
-	return func(itemID int64) (string, any) {
-		return KindSchedule, SchedulePayload{ItemID: itemID, PluginID: pluginID}
+func ScheduleJobFor(pluginID string) func(userID, itemID int64) (kind string, payload any) {
+	return func(userID, itemID int64) (string, any) {
+		return KindSchedule, SchedulePayload{UserID: userID, ItemID: itemID, PluginID: pluginID}
 	}
 }
 
 // ScheduleDeps are the dependencies of the Schedule handler.
 type ScheduleDeps struct {
-	Library  *library.Library
+	// Library is the instance root; each job uses its user's view.
+	Library  *library.Store
 	Registry *plugin.Registry
 }
 
@@ -43,14 +45,19 @@ type ScheduleDeps struct {
 // stores an empty schedule (the marker keeps it from being asked again), rate
 // limits and outages ask for a later retry, an unusable answer fails the job
 // permanently; a source without a usable credential keeps the stored schedule
-// and finishes done.
+// and finishes done. It works on the payload's user's library (another
+// user's item reads as deleted); a payload without a user fails at once.
 func Schedule(deps ScheduleDeps) Handler {
 	return func(ctx context.Context, raw json.RawMessage) error {
 		var p SchedulePayload
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return fmt.Errorf("schedule: bad payload: %w", err)
 		}
-		it, err := deps.Library.Item(ctx, p.ItemID)
+		if err := checkUser(fmt.Sprintf("schedule item %d", p.ItemID), p.UserID); err != nil {
+			return err
+		}
+		lib := deps.Library.For(p.UserID)
+		it, err := lib.Item(ctx, p.ItemID)
 		if err != nil {
 			return fmt.Errorf("schedule item %d: %w", p.ItemID, err)
 		}
@@ -61,7 +68,7 @@ func Schedule(deps ScheduleDeps) Handler {
 			return fmt.Errorf("schedule item %d: job names plugin %q but the item belongs to plugin %q: %w",
 				it.ID, p.PluginID, it.PluginID, ErrPermanent)
 		}
-		if err := refreshSchedule(ctx, deps.Library, deps.Registry, it); err != nil {
+		if err := refreshSchedule(ctx, lib, deps.Registry, it); err != nil {
 			return fmt.Errorf("schedule item %d: %w", it.ID, err)
 		}
 		return nil

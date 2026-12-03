@@ -21,6 +21,7 @@ const KindScheduledImport = "scheduled_import"
 
 // ScheduledImportPayload names the importer whose stored account is imported.
 type ScheduledImportPayload struct {
+	UserID     int64  `json:"user_id"`
 	PluginID   string `json:"plugin_id"`
 	ImporterID string `json:"importer_id"`
 }
@@ -37,8 +38,9 @@ type ScheduledQueue interface {
 
 // ScheduledImportDeps are the dependencies of the ScheduledImport handler.
 type ScheduledImportDeps struct {
-	Imports  ImportScheduler
-	Settings *settings.User
+	Imports ImportScheduler
+	// Settings is the instance root; each round reads its user's settings.
+	Settings *settings.Store
 	Queue    ScheduledQueue
 	// Now replaces time.Now (tests); nil gets the real clock.
 	Now  func() time.Time
@@ -63,7 +65,8 @@ func scheduleInterval(schedule string) time.Duration {
 // round (another import is active, the account is unknown, the source is
 // down) is logged and handed to Failed, and the next round is still
 // scheduled; the chain only ends when the schedule is turned off or no
-// account is stored.
+// account is stored. A round reads the settings of the payload's user; a
+// payload without a user fails at once.
 func ScheduledImport(deps ScheduledImportDeps) Handler {
 	now := deps.Now
 	if now == nil {
@@ -78,15 +81,19 @@ func ScheduledImport(deps ScheduledImportDeps) Handler {
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return fmt.Errorf("scheduled import: bad payload: %w", err)
 		}
-		every := scheduleInterval(deps.Settings.ImportSchedule(ctx, p.PluginID, p.ImporterID))
+		if err := checkUser(fmt.Sprintf("scheduled import %s/%s", p.PluginID, p.ImporterID), p.UserID); err != nil {
+			return err
+		}
+		st := deps.Settings.For(p.UserID)
+		every := scheduleInterval(st.ImportSchedule(ctx, p.PluginID, p.ImporterID))
 		if every <= 0 {
 			return nil // off: the chain ends here
 		}
-		account := deps.Settings.ImportAccount(ctx, p.PluginID, p.ImporterID)
+		account := st.ImportAccount(ctx, p.PluginID, p.ImporterID)
 		if account == "" {
 			return nil // nothing stored: saving the settings starts the chain again
 		}
-		mode := deps.Settings.ImportMode(ctx, p.PluginID, p.ImporterID)
+		mode := st.ImportMode(ctx, p.PluginID, p.ImporterID)
 		if _, err := deps.Imports.SubmitAccount(ctx, p.PluginID, p.ImporterID, account, mode); err != nil {
 			logf("scheduled import %s/%s: %v", p.PluginID, p.ImporterID, err)
 			if deps.Failed != nil {

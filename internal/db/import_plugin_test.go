@@ -124,13 +124,14 @@ func TestImportPluginMigrationUpgradesDBAtVersion9(t *testing.T) {
 		t.Errorf("legacy pending rows left: %d", n)
 	}
 	// jobs: queued legacy import jobs become import_run with a plugin_id;
-	// history and unreadable payloads stay as they were
+	// history and unreadable payloads stay as they were (00031 then gives
+	// the queued ones user 1)
 	wantJobs := map[int64][2]string{
-		1: {"import_run", `{"import_id":2,"plugin_id":"anime"}`},
-		2: {"import_run", `{"import_id":4,"plugin_id":"anime"}`},
+		1: {"import_run", `{"import_id":2,"plugin_id":"anime","user_id":1}`},
+		2: {"import_run", `{"import_id":4,"plugin_id":"anime","user_id":1}`},
 		3: {"import_yamtrack", `{"import_id":1}`},
 		4: {"import_yamtrack", `not json`},
-		5: {"sync_item", `{"item_id":5,"plugin_id":"anime"}`},
+		5: {"sync_item", `{"item_id":5,"plugin_id":"anime","user_id":1}`},
 	}
 	for id, w := range wantJobs {
 		var kind, payload string

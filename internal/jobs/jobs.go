@@ -60,17 +60,20 @@ func WithBackoff(f func(attempt int) time.Duration) Option {
 }
 
 // WithPluginGate makes the queue skip pending jobs whose JSON payload has a
-// non-empty "plugin_id" for which allow returns false. Such a job stays
-// pending (no attempt counted, run_after unchanged) and is claimed on a later
-// poll once allow returns true; jobs without plugin_id are never blocked.
-// allow is called once per distinct pending plugin_id at every claim.
-func WithPluginGate(allow func(pluginID string) bool) Option {
+// positive integer "user_id" and a non-empty "plugin_id" for which allow
+// returns false: a plugin one user disabled pauses only that user's jobs.
+// Such a job stays pending (no attempt counted, run_after unchanged) and is
+// claimed on a later poll once allow returns true. Jobs without plugin_id
+// or without a user are never blocked (the handler of a job without a user
+// ends it). allow is called once per distinct pending (user, plugin) pair
+// at every claim.
+func WithPluginGate(allow func(userID int64, pluginID string) bool) Option {
 	return func(q *Queue) { q.gate = allow }
 }
 
 // Queue is a persistent job queue.
 type Queue struct {
-	gate        func(string) bool
+	gate        func(int64, string) bool
 	db          *sql.DB
 	poll        time.Duration
 	minInterval time.Duration
@@ -253,15 +256,16 @@ func (q *Queue) runOnce(ctx context.Context) (bool, error) {
 		kind, payload      string
 		attempts, partials int
 	)
-	// One atomic statement. The disabled plugin ids are bound parameters; a
-	// job without plugin_id (NULL or empty) is never excluded.
+	// One atomic statement. The disabled (user, plugin) pairs are bound
+	// parameters compared as row values; a job without plugin_id or user
+	// (NULL, empty or 0) never matches a pair, so it is never excluded.
 	args := []any{q.stamp(now)}
 	gateSQL := ""
 	if len(disabled) > 0 {
-		gateSQL = ` AND COALESCE(` + pluginIDSQL + `, '') NOT IN (?` +
-			strings.Repeat(",?", len(disabled)-1) + `)`
-		for _, id := range disabled {
-			args = append(args, id)
+		gateSQL = ` AND (COALESCE(` + userIDSQL + `, 0), COALESCE(` + pluginIDSQL + `, '')) NOT IN (VALUES (?,?)` +
+			strings.Repeat(",(?,?)", len(disabled)-1) + `)`
+		for _, p := range disabled {
+			args = append(args, p.userID, p.pluginID)
 		}
 	}
 	err = q.db.QueryRowContext(ctx, `UPDATE jobs SET state='running' WHERE id = (
@@ -319,37 +323,50 @@ const (
 // must not stop the queue (it is claimed and fails on its own).
 const pluginIDSQL = `CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.plugin_id') END`
 
-// disabledPlugins returns the plugin ids of pending jobs that the gate refuses.
-// A plugin whose first job is enqueued between this read and the claim can be
-// claimed once; the gate is a pause for the common case, not a barrier.
-func (q *Queue) disabledPlugins(ctx context.Context) ([]string, error) {
+// userIDSQL is a job row's user_id, like pluginIDSQL.
+const userIDSQL = `CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.user_id') END`
+
+// gatePair is a (user, plugin) pair the gate refuses.
+type gatePair struct {
+	userID   int64
+	pluginID string
+}
+
+// disabledPlugins returns the (user, plugin) pairs of pending jobs that the
+// gate refuses. Only pairs with a positive integer user and a non-empty
+// plugin are asked about. A pair whose first job is enqueued between this
+// read and the claim can be claimed once; the gate is a pause for the
+// common case, not a barrier.
+func (q *Queue) disabledPlugins(ctx context.Context) ([]gatePair, error) {
 	if q.gate == nil {
 		return nil, nil
 	}
-	rows, err := q.db.QueryContext(ctx, `SELECT DISTINCT `+pluginIDSQL+` FROM jobs
+	rows, err := q.db.QueryContext(ctx, `SELECT DISTINCT `+userIDSQL+`, `+pluginIDSQL+` FROM jobs
 		WHERE state='pending' AND `+pluginIDSQL+` IS NOT NULL AND `+pluginIDSQL+` <> ''`)
 	if err != nil {
 		return nil, fmt.Errorf("read plugin ids: %w", err)
 	}
-	var ids []string
+	var pairs []gatePair
 	for rows.Next() {
-		var v any
-		if err := rows.Scan(&v); err != nil {
+		var u, p any
+		if err := rows.Scan(&u, &p); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("read plugin ids: %w", err)
 		}
-		if s, ok := v.(string); ok {
-			ids = append(ids, s)
+		uid, ok := u.(int64)
+		id, isText := p.(string)
+		if ok && uid > 0 && isText {
+			pairs = append(pairs, gatePair{uid, id})
 		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read plugin ids: %w", err)
 	}
-	var disabled []string
-	for _, id := range ids {
-		if !q.gate(id) {
-			disabled = append(disabled, id)
+	var disabled []gatePair
+	for _, p := range pairs {
+		if !q.gate(p.userID, p.pluginID) {
+			disabled = append(disabled, p)
 		}
 	}
 	return disabled, nil
@@ -414,20 +431,34 @@ func (q *Queue) finish(id int64, kind string, attempts, partials int, herr error
 	return end, nil
 }
 
-// SyncGiveUpItem returns the item of a job that gave up when it is one of
-// the background syncs of an item (sync_item, sync_schedule, refresh_item);
-// false for other kinds or an unreadable payload.
-func SyncGiveUpItem(kind string, payload json.RawMessage) (int64, bool) {
+// SyncGiveUpItem returns the user and the item of a job that gave up when
+// it is one of the background syncs of an item (sync_item, sync_schedule,
+// refresh_item); false for other kinds, an unreadable payload or a payload
+// without a user.
+func SyncGiveUpItem(kind string, payload json.RawMessage) (userID, itemID int64, ok bool) {
 	switch kind {
 	case KindSyncItem, KindSchedule, KindRefreshItem:
 	default:
-		return 0, false
+		return 0, 0, false
 	}
 	var p struct {
+		UserID int64 `json:"user_id"`
 		ItemID int64 `json:"item_id"`
 	}
-	if json.Unmarshal(payload, &p) != nil || p.ItemID <= 0 {
-		return 0, false
+	if json.Unmarshal(payload, &p) != nil || p.ItemID <= 0 || p.UserID <= 0 {
+		return 0, 0, false
 	}
-	return p.ItemID, true
+	return p.UserID, p.ItemID, true
+}
+
+// errNoUser ends a per-user job whose payload names no user: it fails at
+// once instead of falling back to any user.
+var errNoUser = fmt.Errorf("job without user: %w", ErrPermanent)
+
+// checkUser returns errNoUser, wrapped with what, unless userID is a user id.
+func checkUser(what string, userID int64) error {
+	if userID <= 0 {
+		return fmt.Errorf("%s: %w", what, errNoUser)
+	}
+	return nil
 }

@@ -25,6 +25,10 @@ const manualSource = "manual"
 
 // SyncPayload is the payload of a sync_item job.
 type SyncPayload struct {
+	// UserID is the item's user: the job works on that user's library and
+	// the queue's gate reads that user's plugin switch. A payload without
+	// one fails at once (ErrPermanent).
+	UserID int64 `json:"user_id"`
 	ItemID int64 `json:"item_id"`
 	// PluginID names the item's plugin. It must match the stored item, and
 	// the queue pauses the job while the plugin is disabled (WithPluginGate).
@@ -37,24 +41,26 @@ type SyncPayload struct {
 }
 
 // SyncJobFor returns the web.Deps.SyncJobs entry of a plugin: the kind and
-// payload of the sync job of its newly saved item itemID.
-func SyncJobFor(pluginID string) func(itemID int64) (kind string, payload any) {
-	return func(itemID int64) (string, any) {
-		return KindSyncItem, SyncPayload{ItemID: itemID, PluginID: pluginID}
+// payload of the sync job of user userID's newly saved item itemID.
+func SyncJobFor(pluginID string) func(userID, itemID int64) (kind string, payload any) {
+	return func(userID, itemID int64) (string, any) {
+		return KindSyncItem, SyncPayload{UserID: userID, ItemID: itemID, PluginID: pluginID}
 	}
 }
 
-// CoverJobFor returns the kind and payload of a cover-only sync job of the
-// plugin's item itemID (see SyncPayload.CoverOnly).
-func CoverJobFor(pluginID string) func(itemID int64) (kind string, payload any) {
-	return func(itemID int64) (string, any) {
-		return KindSyncItem, SyncPayload{ItemID: itemID, PluginID: pluginID, CoverOnly: true}
+// CoverJobFor returns the kind and payload of a cover-only sync job of user
+// userID's item itemID of the plugin (see SyncPayload.CoverOnly).
+func CoverJobFor(pluginID string) func(userID, itemID int64) (kind string, payload any) {
+	return func(userID, itemID int64) (string, any) {
+		return KindSyncItem, SyncPayload{UserID: userID, ItemID: itemID, PluginID: pluginID, CoverOnly: true}
 	}
 }
 
 // SyncDeps are the dependencies of the SyncItem handler.
 type SyncDeps struct {
-	Library  *library.Library
+	// Library is the instance root: each job works on the view of its
+	// payload's user (Library.For).
+	Library  *library.Store
 	Registry *plugin.Registry
 	// HTTP downloads the images; nil gets covers.Download's default client.
 	HTTP *http.Client
@@ -81,14 +87,19 @@ func isRemote(p string) bool {
 // finishes done. A deleted item is a success; a payload whose plugin id does
 // not match the item fails at once (ErrPermanent). A manual item, or an item
 // whose plugin does not provide its source, has nothing to fetch: only its
-// remote images are downloaded.
+// remote images are downloaded. The job works on the library of the
+// payload's user, so another user's item reads as deleted; a payload
+// without a user fails at once.
 func SyncItem(deps SyncDeps) Handler {
 	return func(ctx context.Context, raw json.RawMessage) error {
 		var p SyncPayload
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return fmt.Errorf("sync item: bad payload: %w", err)
 		}
-		lib := deps.Library
+		if err := checkUser(fmt.Sprintf("sync item %d", p.ItemID), p.UserID); err != nil {
+			return err
+		}
+		lib := deps.Library.For(p.UserID)
 		it, err := lib.Item(ctx, p.ItemID)
 		if err != nil {
 			return fmt.Errorf("sync item %d: %w", p.ItemID, err)
@@ -101,7 +112,7 @@ func SyncItem(deps SyncDeps) Handler {
 				it.ID, p.PluginID, it.PluginID, ErrPermanent)
 		}
 		if p.CoverOnly {
-			return downloadCoverOnly(ctx, deps, it)
+			return downloadCoverOnly(ctx, deps, lib, it)
 		}
 		pl, ok := deps.Registry.Get(it.PluginID)
 		if !ok {
@@ -112,10 +123,10 @@ func SyncItem(deps SyncDeps) Handler {
 			src = pl.Source(it.Source)
 		}
 		if src == nil {
-			return syncCoverOnly(ctx, deps, it)
+			return syncCoverOnly(ctx, deps, lib, it)
 		}
 
-		failures, err := downloadItemImages(ctx, deps, it)
+		failures, err := downloadItemImages(ctx, deps, lib, it)
 		if err != nil {
 			return fmt.Errorf("sync item %d: %w", it.ID, err)
 		}
@@ -187,7 +198,7 @@ func SyncItem(deps SyncDeps) Handler {
 
 		// the calendar feed's schedule: best effort, the feed reports stale
 		// ones and the sync_schedule job retries them
-		if err := refreshSchedule(ctx, deps.Library, deps.Registry, it); err != nil {
+		if err := refreshSchedule(ctx, lib, deps.Registry, it); err != nil {
 			log.Printf("sync item %d: schedule: %v", it.ID, err)
 		}
 
@@ -207,26 +218,26 @@ func SyncItem(deps SyncDeps) Handler {
 // thumbnail) are downloaded. A failed cover download leaves the URL in
 // place, marks the item partial and asks for a later retry (a failed
 // banner or thumbnail is only logged, see downloadItemImages).
-func syncCoverOnly(ctx context.Context, deps SyncDeps, it *library.Item) error {
-	failures, err := downloadItemImages(ctx, deps, it)
+func syncCoverOnly(ctx context.Context, deps SyncDeps, lib *library.Library, it *library.Item) error {
+	failures, err := downloadItemImages(ctx, deps, lib, it)
 	if err != nil {
 		return fmt.Errorf("sync item %d: %w", it.ID, err)
 	}
 	if len(failures) > 0 {
-		if serr := setState(ctx, deps.Library, it.ID, "partial"); serr != nil {
+		if serr := setState(ctx, lib, it.ID, "partial"); serr != nil {
 			return serr
 		}
 		return fmt.Errorf("sync item %d: %s: %w", it.ID, failures[0], ErrRetryLater)
 	}
-	return setState(ctx, deps.Library, it.ID, "done")
+	return setState(ctx, lib, it.ID, "done")
 }
 
 // downloadCoverOnly downloads the item's remote cover, banner and trailer
 // thumbnail and stores them; the sync state is left as it is. A failed
 // cover download keeps the URL and asks for a later retry (a failed banner
 // or thumbnail is only logged).
-func downloadCoverOnly(ctx context.Context, deps SyncDeps, it *library.Item) error {
-	failures, err := downloadItemImages(ctx, deps, it)
+func downloadCoverOnly(ctx context.Context, deps SyncDeps, lib *library.Library, it *library.Item) error {
+	failures, err := downloadItemImages(ctx, deps, lib, it)
 	if err != nil {
 		return fmt.Errorf("sync item %d: %w", it.ID, err)
 	}
@@ -243,7 +254,7 @@ func downloadCoverOnly(ctx context.Context, deps SyncDeps, it *library.Item) err
 // thumbnail are optional decoration: a failed download of either keeps its
 // URL and is logged, never returned, so it does not hold the item partial.
 // A cancelled context or a storage error is the returned error.
-func downloadItemImages(ctx context.Context, deps SyncDeps, it *library.Item) ([]string, error) {
+func downloadItemImages(ctx context.Context, deps SyncDeps, lib *library.Library, it *library.Item) ([]string, error) {
 	type image struct {
 		what     string
 		url      string
@@ -251,11 +262,11 @@ func downloadItemImages(ctx context.Context, deps SyncDeps, it *library.Item) ([
 		optional bool
 	}
 	images := []image{
-		{"cover", it.CoverPath, deps.Library.SetCoverPathIf, false},
-		{"banner", it.BannerPath, deps.Library.SetBannerPath, true},
+		{"cover", it.CoverPath, lib.SetCoverPathIf, false},
+		{"banner", it.BannerPath, lib.SetBannerPath, true},
 	}
 	if it.Trailer != nil {
-		images = append(images, image{"trailer thumbnail", it.Trailer.ThumbnailURL, deps.Library.SetTrailerThumb, true})
+		images = append(images, image{"trailer thumbnail", it.Trailer.ThumbnailURL, lib.SetTrailerThumb, true})
 	}
 	var failures []string
 	for _, img := range images {
@@ -293,7 +304,8 @@ func setState(ctx context.Context, lib *library.Library, id int64, state string)
 }
 
 // discardDownload removes a downloaded file that lost its compare-and-set,
-// unless another row references the same content-hash name. Failures only
+// unless another row (of any user: the files are shared) references the
+// same content-hash name. Failures only
 // leave a harmless orphan and are logged.
 func discardDownload(ctx context.Context, deps SyncDeps, name string) {
 	used, err := deps.Library.ImageReferenced(ctx, name)

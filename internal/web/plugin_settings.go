@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/allister/allister/internal/auth"
 	"github.com/allister/allister/internal/importer"
 	"github.com/allister/allister/internal/library"
 	"github.com/allister/allister/internal/plugin"
@@ -565,7 +566,7 @@ func (s *server) postPluginImport(w http.ResponseWriter, r *http.Request) {
 		}
 		// saving a schedule starts the repeat chain (the job re-enqueues)
 		if schedule != "" && schedule != "off" && s.deps.ScheduleImport != nil {
-			kind, payload := s.deps.ScheduleImport(m.ID, impID)
+			kind, payload := s.deps.ScheduleImport(auth.OwnerID, m.ID, impID)
 			if err := s.deps.Jobs.Enqueue(ctx, kind, payload); err != nil {
 				log.Printf("settings %s: schedule import: %v", m.ID, err)
 			}
@@ -978,7 +979,7 @@ func (s *server) postPluginRefresh(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	job := s.deps.RefreshJobs(m.ID, run.ID)
+	job := s.deps.RefreshJobs(auth.OwnerID, m.ID, run.ID)
 	pace := refreshPace(m, s.now())
 	for _, it := range ids {
 		kind, payload := job(it.ID)

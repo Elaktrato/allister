@@ -125,8 +125,8 @@ func newEnvWith(t *testing.T, mk func(es plugin.EnabledStore) *plugin.Registry) 
 	e.srv, e.h = newServer(Deps{
 		Imports:  imports,
 		Settings: e.set, Jobs: e.jobs, SyncJobs: testSyncJobs(), CoverJobs: testCoverJobs(), ScheduleJobs: testScheduleJobs(), RefreshJobs: jobs.RefreshJobFor, CoversDir: e.covers, DataDir: filepath.Dir(e.covers),
-		ScheduleImport: func(pluginID, importerID string) (string, any) {
-			return "scheduled_import", map[string]string{"plugin_id": pluginID, "importer_id": importerID}
+		ScheduleImport: func(userID int64, pluginID, importerID string) (string, any) {
+			return "scheduled_import", map[string]any{"user_id": userID, "plugin_id": pluginID, "importer_id": importerID}
 		},
 		Registry: e.reg, Library: e.lib, Appearance: appearance.NewService(e.set, fonts),
 		Access: e.acc, Throttle: auth.NewThrottle(5, 15*time.Minute, func() time.Time { return *e.now }), TrustedProxies: trusted,
@@ -138,17 +138,17 @@ func newEnvWith(t *testing.T, mk func(es plugin.EnabledStore) *plugin.Registry) 
 // (cmd/allister wires the same generic job for every installed plugin). The
 // fixture plugins get none here, so their tests can assert that nothing was
 // enqueued.
-func testSyncJobs() map[string]func(int64) (string, any) {
-	return map[string]func(int64) (string, any){"anime": jobs.SyncJobFor("anime")}
+func testSyncJobs() map[string]func(int64, int64) (string, any) {
+	return map[string]func(int64, int64) (string, any){"anime": jobs.SyncJobFor("anime")}
 }
 
 // testCoverJobs wires the cover-only job of the fixture tv plugin.
-func testCoverJobs() map[string]func(int64) (string, any) {
-	return map[string]func(int64) (string, any){"tv": jobs.CoverJobFor("tv")}
+func testCoverJobs() map[string]func(int64, int64) (string, any) {
+	return map[string]func(int64, int64) (string, any){"tv": jobs.CoverJobFor("tv")}
 }
 
-func testScheduleJobs() map[string]func(int64) (string, any) {
-	return map[string]func(int64) (string, any){"tv": jobs.ScheduleJobFor("tv")}
+func testScheduleJobs() map[string]func(int64, int64) (string, any) {
+	return map[string]func(int64, int64) (string, any){"tv": jobs.ScheduleJobFor("tv")}
 }
 
 func sampleAnimeProvider() *animeProvider {

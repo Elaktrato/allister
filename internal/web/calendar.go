@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/allister/allister/internal/auth"
 	"github.com/allister/allister/internal/library"
 	"github.com/allister/allister/internal/plugin"
 )
@@ -159,7 +160,7 @@ func (s *server) enqueueStaleSchedules(ctx context.Context, now time.Time) {
 		if mk == nil {
 			return
 		}
-		kind, payload := mk(st.ItemID)
+		kind, payload := mk(auth.OwnerID, st.ItemID)
 		if err := s.deps.Jobs.Enqueue(ctx, kind, payload); err != nil {
 			log.Printf("calendar: enqueue schedule for %d: %v", st.ItemID, err)
 			return
