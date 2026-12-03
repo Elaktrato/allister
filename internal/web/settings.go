@@ -57,6 +57,7 @@ func (s *server) renderPlugins(w http.ResponseWriter, r *http.Request, status in
 		"Plugins":    s.pluginRows(),
 		"Problems":   s.deps.Registry.Problems(),
 		"SourceKeys": keys,
+		"ReadOnly":   !s.managesShared(r.Context()),
 	}
 	if keyError != "" {
 		view["KeyError"] = keyError

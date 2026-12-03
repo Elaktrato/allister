@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/allister/allister/internal/auth"
 	"github.com/allister/allister/internal/autobackup"
 	"github.com/allister/allister/internal/backup"
 )
@@ -423,7 +424,22 @@ func (s *server) pendingReplace(token string) string {
 // for the request user: the safety backup is the backup runner's, so only
 // its user can replace (phase-1 carry-over).
 func (s *server) canReplace(ctx context.Context) bool {
-	return s.deps.SafetyBackup != nil && s.backupsUser(ctx)
+	return s.deps.SafetyBackup != nil && s.replaceUser(ctx)
+}
+
+// replaceUser reports whether the request user may replace their library:
+// the backup runner's user, or the owner without a runner. Anyone else
+// gets the 404 page, like the other owner-only routes.
+func (s *server) replaceUser(ctx context.Context) bool {
+	if s.deps.Backups != nil {
+		return s.backupsUser(ctx)
+	}
+	return requestUser(ctx) == auth.OwnerID
+}
+
+// replaceNotFound answers a replace request of a user who may not replace.
+func (s *server) replaceNotFound(w http.ResponseWriter, r *http.Request) {
+	s.errorPage(w, r, http.StatusNotFound, "Not found", "This page does not exist.", "")
 }
 
 // noSafetyBackup refuses a replace when no safety backup can be written.
@@ -435,6 +451,10 @@ const noSafetyBackup = "Replacing the library needs the backup folder (BACKUP_DI
 func (s *server) askReplace(w http.ResponseWriter, r *http.Request, path string) {
 	refuse := func(status int, msg string) {
 		s.renderStatus(w, r, status, "backup", s.backupPage(r.Context(), backupPage{Error: msg}))
+	}
+	if !s.replaceUser(r.Context()) {
+		s.replaceNotFound(w, r)
+		return
 	}
 	if !s.canReplace(r.Context()) {
 		refuse(http.StatusUnprocessableEntity, noSafetyBackup)
@@ -484,6 +504,10 @@ const maxConfirmBody = 4 << 10
 func (s *server) postBackupReplace(w http.ResponseWriter, r *http.Request) {
 	if s.deps.DataDir == "" || s.deps.Library == nil {
 		http.NotFound(w, r)
+		return
+	}
+	if !s.replaceUser(r.Context()) {
+		s.replaceNotFound(w, r)
 		return
 	}
 	refuse := func(status int, msg string) {

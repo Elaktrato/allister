@@ -10,6 +10,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -783,8 +784,11 @@ func TestBackupRoutesAreTheRunnersUser(t *testing.T) {
 	req := httptest.NewRequest("POST", "/settings/backup/restore", body)
 	req.Header.Set("Content-Type", ct)
 	req.AddCookie(c2)
-	if rec := e.serve(req); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "backup folder") {
-		t.Errorf("replace as user 2: %d", rec.Code)
+	if rec := e.serve(req); rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "BACKUP_DIR") {
+		t.Errorf("replace as user 2: %d, want 404", rec.Code)
+	}
+	if rec := e.as(c2, "POST", "/settings/backup/restore/replace", url.Values{"token": {strings.Repeat("ab", 16)}}); rec.Code != http.StatusNotFound {
+		t.Errorf("confirming a replace as user 2: %d, want 404", rec.Code)
 	}
 	if f.now != 0 || f.rescheds != 0 || f.holds != 0 || safety.calls != 0 {
 		t.Fatalf("user 2 reached the runner: now %d, reschedules %d, holds %d, safety backups %d", f.now, f.rescheds, f.holds, safety.calls)
@@ -954,7 +958,8 @@ func TestFontRoutesAreTheOwners(t *testing.T) {
 
 // TestSourceKeyStatusIsTheOwners: the source credentials are the owner's
 // (the plugins read them), so every user's plugins page shows the owner's
-// stored key, as the production resolver does.
+// stored key, as the production resolver does: read only for anyone but
+// the owner (no form, which would answer 404).
 func TestSourceKeyStatusIsTheOwners(t *testing.T) {
 	e := newFixtureEnv(t).env
 	if rec := e.do("POST", "/settings/plugins/tvdata/key", url.Values{"key": {"abc"}}, false); rec.Code != 303 {
@@ -963,8 +968,9 @@ func TestSourceKeyStatusIsTheOwners(t *testing.T) {
 	e.lock(t)
 	e.addUser(t, 2)
 	b := e.as(e.sessionOf(t, 2), "GET", "/settings/plugins", nil).Body.String()
-	mustContain(t, b, "A key is configured.", `name="remove" value="1"`)
-	mustNotContain(t, b, "abc")
+	mustContain(t, b, "A key is configured.")
+	mustNotContain(t, b, "abc", `name="remove" value="1"`)
+	mustContain(t, e.as(e.sessionOf(t, 1), "GET", "/settings/plugins", nil).Body.String(), "A key is configured.", `name="remove" value="1"`)
 }
 
 // accountsEnv is a fixture env with user 1's data, switched to Accounts mode
@@ -1211,4 +1217,110 @@ func TestDeletedUserWalkIsLoggedOut(t *testing.T) {
 			t.Errorf("%s: %d (%v)", q, c, err)
 		}
 	}
+}
+
+// ownerOnlyRoutes are the routes that change what is still the admin's
+// (owner's) alone: the appearance and fonts, the plugin switches and source
+// keys, the automatic backups, the replace restore and the image cleanup.
+// With adminRoutes they answer 404 to every other user.
+var ownerOnlyRoutes = map[string]bool{
+	"POST /settings/appearance/preset": true, "POST /settings/appearance/palette": true,
+	"POST /settings/appearance/palette/reset": true, "POST /settings/appearance/font": true,
+	"POST /settings/appearance/fonts": true, "POST /settings/appearance/fonts/{id}/delete": true,
+	"POST /settings/plugins/{id}": true, "POST /settings/plugins/{source}/key": true,
+	"POST /settings/backup/cleanup": true, "POST /settings/backup/now": true, "POST /settings/backup/schedule": true,
+	"POST /settings/backup/target": true, "POST /settings/backup/password": true, "POST /settings/backup/test": true,
+	"POST /settings/backup/restore/replace": true,
+}
+
+// formTargets are the POST targets of the forms and htmx posts in page.
+var formTargets = regexp.MustCompile(`(?:action|formaction|hx-post)="([^"]+)"`)
+
+// postTargets maps every form target in body to its route pattern.
+func postTargets(t *testing.T, e *env, body string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, m := range formTargets.FindAllStringSubmatch(body, -1) {
+		target := html.UnescapeString(m[1])
+		req := httptest.NewRequest("POST", target, nil)
+		_, pattern := e.srv.mux.Handler(req)
+		out[target] = pattern
+	}
+	return out
+}
+
+// TestNonAdminSeesNoOwnerForms: in Accounts mode another user's pages show
+// the admin's settings read only, with a note, and offer no form that posts
+// to a route only the admin reaches (it would answer 404); the admin still
+// sees every form.
+func TestNonAdminSeesNoOwnerForms(t *testing.T) {
+	fe, f, c1 := accountsEnv(t)
+	e := fe.env
+	if rec := e.uploadFont("Mine", "m.woff2", testWoff2(t), "Cookie", c1.String()); rec.Code != 303 {
+		t.Fatalf("the admin's font upload: %d", rec.Code)
+	}
+	if rec := e.as(c1, "POST", "/settings/plugins/tvdata/key", url.Values{"key": {"admin-key-secret"}}); rec.Code != 303 {
+		t.Fatalf("the admin's key: %d", rec.Code)
+	}
+	c2 := inviteUser(t, e, c1, "Second")
+	owned := func(pattern string) bool { return ownerOnlyRoutes[pattern] || adminRoutes[pattern] }
+	for _, p := range e.srv.mux.patterns {
+		if !strings.HasPrefix(p, "GET ") {
+			continue
+		}
+		_, path := routeTarget(p, f)
+		rec := e.as(c2, "GET", path, nil)
+		for target, pattern := range postTargets(t, e, rec.Body.String()) {
+			if owned(pattern) {
+				t.Errorf("GET %s as user 2 offers a form to %s (%s)", path, target, pattern)
+			}
+		}
+		mustNotContain(t, rec.Body.String(), "admin-key-secret")
+	}
+	for _, path := range []string{"/settings/plugins", "/settings/appearance"} {
+		rec := e.as(c2, "GET", path, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s as user 2: %d", path, rec.Code)
+		}
+		mustContain(t, rec.Body.String(), "Your admin manages these settings.")
+	}
+	if rec := e.as(c2, "POST", "/settings/backup/restore/replace", url.Values{"token": {strings.Repeat("ab", 16)}}); rec.Code != http.StatusNotFound {
+		t.Errorf("confirming a replace as user 2: %d, want 404", rec.Code)
+	}
+	plugins := e.as(c2, "GET", "/settings/plugins", nil).Body.String()
+	mustContain(t, plugins, "A key is configured.", `data-plugin="book"`, "enabled")
+	appear := e.as(c2, "GET", "/settings/appearance", nil).Body.String()
+	mustContain(t, appear, "data-appearance-current", "Font</dt>")
+	// the admin keeps every form
+	want := map[string]bool{"POST /settings/plugins/{id}": false, "POST /settings/plugins/{source}/key": false,
+		"POST /settings/appearance/preset": false, "POST /settings/appearance/palette": false,
+		"POST /settings/appearance/font": false, "POST /settings/appearance/fonts": false,
+		"POST /settings/appearance/fonts/{id}/delete": false}
+	for _, path := range []string{"/settings/plugins", "/settings/appearance"} {
+		rec := e.as(c1, "GET", path, nil)
+		mustNotContain(t, rec.Body.String(), "Your admin manages these settings.")
+		for _, pattern := range postTargets(t, e, rec.Body.String()) {
+			if _, ok := want[pattern]; ok {
+				want[pattern] = true
+			}
+		}
+	}
+	for pattern, seen := range want {
+		if !seen {
+			t.Errorf("the admin's pages lack a form to %s", pattern)
+		}
+	}
+}
+
+// TestSecurityIntroForAUser: another user's Security page explains only
+// what applies to them (their own login and calendar link), not the modes
+// only the admin switches; the admin still reads about every mode.
+func TestSecurityIntroForAUser(t *testing.T) {
+	fe, _, c1 := accountsEnv(t)
+	e := fe.env
+	c2 := inviteUser(t, e, c1, "Second")
+	b := e.as(c2, "GET", "/settings/security", nil).Body.String()
+	mustContain(t, b, "You log in with your own username and password.", "private link")
+	mustNotContain(t, b, "By default anyone who can reach Allister", "password lock")
+	mustContain(t, e.as(c1, "GET", "/settings/security", nil).Body.String(), "By default anyone who can reach Allister")
 }

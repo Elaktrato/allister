@@ -4,7 +4,11 @@
   {{settingsTabsMarker}}
   <div class="min-w-0 flex-1">
     <h1 class="mb-2 text-2xl font-semibold">Security</h1>
+    {{if .Admin}}
     <p class="mb-6 max-w-2xl text-sm text-slate-300">By default anyone who can reach Allister can use it. With the password lock on, every page asks for the password first; with accounts, everyone logs in with their own username and password. Calendar apps cannot log in, so they use a private link instead.</p>
+    {{else}}
+    <p class="mb-6 max-w-2xl text-sm text-slate-300">You log in with your own username and password. Calendar apps cannot log in, so they use a private link instead.</p>
+    {{end}}
     {{if .Error}}
     <div class="mb-4 max-w-2xl rounded border border-amber-700 bg-amber-950 p-3 text-amber-200" role="alert">
       <p class="break-words">{{.Error}}</p>

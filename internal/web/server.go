@@ -391,6 +391,14 @@ func (s *server) ownerAppearance(ctx context.Context) *appearance.Service {
 	return s.appearance
 }
 
+// managesShared reports whether the request user changes what phase 1
+// still keeps for the owner alone (see ownerOnly). Pages show those
+// settings to every other user read only, without the forms ownerOnly
+// would refuse.
+func (s *server) managesShared(ctx context.Context) bool {
+	return requestUser(ctx) == auth.OwnerID
+}
+
 // ownerOnly wraps a route that changes what phase 1 still keeps for the
 // owner (user 1) alone and shares with every user: the appearance and its
 // fonts, the plugins' enabled flags and the source credentials the plugins
@@ -399,7 +407,7 @@ func (s *server) ownerAppearance(ctx context.Context) *appearance.Service {
 // owner's settings.
 func (s *server) ownerOnly(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if requestUser(r.Context()) != auth.OwnerID {
+		if !s.managesShared(r.Context()) {
 			s.errorPage(w, r, http.StatusNotFound, "Not found", "This page does not exist.", "")
 			return
 		}

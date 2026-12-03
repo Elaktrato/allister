@@ -71,6 +71,9 @@ type appearancePage struct {
 	UploadMax  int
 	UploadFull bool
 	NameMax    int
+	// ReadOnly shows the settings without their forms: the appearance is
+	// the admin's (see ownerOnly), and other users only see it.
+	ReadOnly bool
 }
 
 type colourGroup struct {
@@ -105,7 +108,7 @@ func (s *server) appearancePage(ctx context.Context, msg string, typed map[strin
 	uploads := s.appearance.Uploads(ctx)
 	res := appearance.Resolve(s.appearance.Config(ctx), uploads)
 	p := appearancePage{Error: msg, Presets: appearance.PresetChoices(), Preset: res.Preset, System: res.Preset == appearance.SystemPreset && !res.Custom,
-		Custom: res.Custom, OpenAdvanced: res.Custom || typed != nil}
+		Custom: res.Custom, OpenAdvanced: res.Custom || typed != nil, ReadOnly: !s.managesShared(ctx)}
 	for _, c := range p.Presets {
 		if c.ID == res.Preset {
 			p.PresetName = c.Name
