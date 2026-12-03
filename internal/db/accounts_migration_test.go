@@ -30,6 +30,7 @@ func TestAccountsMigration(t *testing.T) {
 		t.Errorf("invites has %d rows after the migration", n)
 	}
 	delete(after, "invites")
+	delete(after, "user_ids") // 00033, TestUserIDsMigration
 	compareDumps(t, before, after)
 	if n := rowCount(t, d, `SELECT count(*) FROM users WHERE id = 1 AND is_admin = 1 AND last_active_at IS NULL AND username = 'owner'`); n != 1 {
 		t.Error("user 1 is not the admin with its name kept")
@@ -50,7 +51,7 @@ func TestAccountsMigration(t *testing.T) {
 	mustExec(t, d, `DELETE FROM users WHERE id = 2`)
 
 	usersBefore := dumpTables(t, d, nil)["users"]
-	if err := goose.Down(d, "migrations"); err != nil {
+	if err := goose.DownTo(d, "migrations", 31); err != nil {
 		t.Fatal(err)
 	}
 	if hasColumn(t, d, "users", "is_admin") || hasColumn(t, d, "users", "last_active_at") {
@@ -94,6 +95,7 @@ var instanceTables = map[string]string{
 	"settings":          "keys are u.<id>.<key>; the purge deletes them by prefix",
 	"jobs":              "user is in the payload; the purge deletes them",
 	"progress_upgrades": "instance-wide upgrade bookkeeping",
+	"user_ids":          "the highest user id ever given out; it must outlive deleted users",
 	"goose_db_version":  "migration bookkeeping",
 	"sqlite_sequence":   "SQLite internals",
 }

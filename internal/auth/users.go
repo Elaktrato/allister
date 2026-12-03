@@ -226,19 +226,45 @@ func (s *Store) createUser(ctx context.Context, username, enc string) (int64, er
 	if mode != ModeAccounts {
 		return 0, ErrNotAccounts
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO users(username, password_hash, created_at, is_admin) VALUES(?, ?, ?, 0)`,
-		username, enc, s.stamp(s.now()))
+	id, err := InsertUserTx(ctx, tx, username, enc, s.now())
 	if err != nil {
+		return 0, err
+	}
+	return id, tx.Commit()
+}
+
+// InsertUserTx inserts a user (never the admin) named username with the
+// password hash enc inside tx and returns the new id. The id is one above
+// both the highest id ever given out (user_ids) and the highest existing
+// one, and becomes the new mark in the same transaction, so a deleted
+// user's id is never given out again. A name taken in any case is
+// ErrUsernameTaken (the mark stays when tx is rolled back). Every way of
+// making a user (CreateUser, accepting an invite) goes through it; the
+// caller checks the mode and commits.
+func InsertUserTx(ctx context.Context, tx *sql.Tx, username, enc string, now time.Time) (int64, error) {
+	var id int64
+	if err := tx.QueryRowContext(ctx, `SELECT MAX(COALESCE((SELECT MAX(high) FROM user_ids), 0), COALESCE((SELECT MAX(id) FROM users), 0)) + 1`).Scan(&id); err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO users(id, username, password_hash, created_at, is_admin) VALUES(?, ?, ?, ?, 0)`,
+		id, username, enc, now.UTC().Format(time.RFC3339)); err != nil {
 		if isUniqueViolation(err) {
 			return 0, ErrUsernameTaken
 		}
 		return 0, err
 	}
-	id, err := res.LastInsertId()
+	res, err := tx.ExecContext(ctx, `UPDATE user_ids SET high = ?`, id)
 	if err != nil {
 		return 0, err
 	}
-	return id, tx.Commit()
+	if n, err := res.RowsAffected(); err != nil {
+		return 0, err
+	} else if n == 0 {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO user_ids(high) VALUES(?)`, id); err != nil {
+			return 0, err
+		}
+	}
+	return id, nil
 }
 
 // SetUserPassword is the admin's reset of userID's password: the new hash

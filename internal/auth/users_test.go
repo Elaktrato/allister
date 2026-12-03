@@ -465,3 +465,39 @@ func TestCreateUserWaitsForDisable(t *testing.T) {
 		t.Errorf("%d users in mode %q", n, modeOf(t, s))
 	}
 }
+
+// TestUserIDsAreNeverReused: a deleted user's id never comes back, even
+// when it was the highest one, and the high-water mark follows each create.
+func TestUserIDsAreNeverReused(t *testing.T) {
+	s, _, d := newStore(t)
+	toAccounts(t, s)
+	id, err := s.CreateUser(bg, "Anna", annaPW)
+	if err != nil || id != 2 {
+		t.Fatalf("first = %d, %v", id, err)
+	}
+	if err := s.DeleteUser(bg, id); err != nil {
+		t.Fatal(err)
+	}
+	again, err := s.CreateUser(bg, "Anna", annaPW)
+	if err != nil || again != 3 {
+		t.Fatalf("after deleting 2: id %d, %v, want 3", again, err)
+	}
+	// a user inserted past the mark (as a restore of an old database
+	// might) still moves the next id beyond it
+	addUser(t, d, 9, "nine", "")
+	next, err := s.CreateUser(bg, "Bob", annaPW)
+	if err != nil || next != 10 {
+		t.Fatalf("after user 9: id %d, %v, want 10", next, err)
+	}
+	var high int64
+	if err := d.QueryRow(`SELECT high FROM user_ids`).Scan(&high); err != nil || high != 10 {
+		t.Errorf("high = %d, %v, want 10", high, err)
+	}
+	// a refused create does not move the mark
+	if _, err := s.CreateUser(bg, "bob", annaPW); !errors.Is(err, ErrUsernameTaken) {
+		t.Fatal(err)
+	}
+	if err := d.QueryRow(`SELECT high FROM user_ids`).Scan(&high); err != nil || high != 10 {
+		t.Errorf("high after a refusal = %d, %v", high, err)
+	}
+}

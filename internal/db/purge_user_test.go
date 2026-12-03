@@ -81,9 +81,9 @@ func TestPurgeUserLeavesNothing(t *testing.T) {
 			if n := rowCount(t, d, `SELECT count(*) FROM jobs WHERE state = 'done'`); n != 6 {
 				t.Errorf("%d finished jobs without a user, want the fixture's 6", n)
 			}
-		case "progress_upgrades":
+		case "progress_upgrades", "user_ids":
 			if !slices.Equal(rows, before[tbl]) {
-				t.Errorf("progress_upgrades changed: %v", rows)
+				t.Errorf("%s changed: %v", tbl, rows)
 			}
 		default:
 			if len(rows) != 0 {
@@ -164,7 +164,7 @@ func TestPurgeSecondUserKeepsTheFirst(t *testing.T) {
 	seedSecondUser(t, d)
 	with := dumpTables(t, d, nil)
 	for tbl, rows := range with {
-		if _, instance := map[string]bool{"progress_upgrades": true}[tbl]; instance {
+		if _, instance := map[string]bool{"progress_upgrades": true, "user_ids": true}[tbl]; instance {
 			continue
 		}
 		if len(rows) <= len(before[tbl]) {
