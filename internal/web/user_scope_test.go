@@ -577,10 +577,14 @@ func routeTarget(pattern string, f *userOneFixture) (method, path string) {
 }
 
 // walkSkipped are the routes no walk requests: the login and the logouts
-// (they end the walking session) and the password lock's switches, which
-// change the instance's access for everyone (admin-only in phase 2).
-var walkSkipped = map[string]bool{"POST /login": true, "POST /logout": true, "POST /logout/all": true,
-	"POST /settings/security/enable": true, "POST /settings/security/password": true, "POST /settings/security/disable": true}
+// (they end the walking session). The instance switches on Settings >
+// Security are walked: they are admin-only and answer 404 to anyone else.
+var walkSkipped = map[string]bool{"POST /login": true, "POST /logout": true, "POST /logout/all": true}
+
+// adminRoutes are the instance switches only the admin reaches: user 2's
+// walk must get 404 from each.
+var adminRoutes = map[string]bool{"POST /settings/security/enable": true, "POST /settings/security/disable": true,
+	"POST /settings/security/accounts": true, "POST /settings/security/accounts/off": true}
 
 // walkRoutes requests every route of e with user 1's ids in the path, the
 // query and the form through serve; no response may show user 1's data or
@@ -617,6 +621,9 @@ func walkRoutes(t *testing.T, e *env, f *userOneFixture, who string, serve func(
 		if rec.Code >= 500 {
 			t.Errorf("%s as %s: %d %s", p, who, rec.Code, strings.TrimSpace(rec.Body.String()))
 		}
+		if adminRoutes[p] && who == "user 2" && rec.Code != http.StatusNotFound {
+			t.Errorf("%s as %s: %d, want 404", p, who, rec.Code)
+		}
 		body := strings.ToLower(rec.Body.String() + rec.Header().Get("Location"))
 		if strings.Contains(body, secretMark) {
 			t.Errorf("%s as %s shows user 1's data", p, who)
@@ -645,6 +652,11 @@ func walkRoutes(t *testing.T, e *env, f *userOneFixture, who string, serve func(
 // data.
 func TestUserTwoWalksEveryRoute(t *testing.T) {
 	e, f, c2 := userTwoEnv(t)
+	for p := range adminRoutes {
+		if !slices.Contains(e.srv.mux.patterns, p) {
+			t.Errorf("admin route %s is not mounted", p)
+		}
+	}
 	walkRoutes(t, e, f, "user 2", func(method, target string, form url.Values) *httptest.ResponseRecorder {
 		return e.as(c2, method, target, form)
 	})

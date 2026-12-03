@@ -402,6 +402,45 @@ func (s *server) ownerOnly(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// isAdmin reports whether the request user is the admin: the owner without
+// an access store, else the user's stored admin flag (user 1 is the admin
+// from migration 00032 on). A read error counts as not the admin.
+func (s *server) isAdmin(ctx context.Context) bool {
+	uid := requestUser(ctx)
+	if s.deps.Access == nil {
+		return uid == auth.OwnerID
+	}
+	ok, err := s.deps.Access.IsAdmin(ctx, uid)
+	if err != nil {
+		log.Printf("access: admin flag: %s", logSafe(err))
+		return false
+	}
+	return ok
+}
+
+// adminOnly wraps a route that changes the instance for everyone (the
+// access mode and its switches): anyone but the admin gets the same 404
+// page as ownerOnly gives.
+func (s *server) adminOnly(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.isAdmin(r.Context()) {
+			s.errorPage(w, r, http.StatusNotFound, "Not found", "This page does not exist.", "")
+			return
+		}
+		h(w, r)
+	}
+}
+
+// accountsMode reports whether the instance is in Accounts mode (a read
+// error counts as not).
+func (s *server) accountsMode(r *http.Request) bool {
+	if s.deps.Access == nil {
+		return false
+	}
+	mode, err := s.deps.Access.Mode(r.Context())
+	return err == nil && mode == auth.ModeAccounts
+}
+
 // routeMux is the server's router. It records every pattern registered on it,
 // so the tests can prove that each one sits behind the access guard.
 type routeMux struct {

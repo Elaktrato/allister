@@ -67,7 +67,8 @@ func (s *server) mountAccess(mux *routeMux) {
 	mux.HandleFunc("POST /logout/all", s.postLogoutAll)
 }
 
-// accessMode reports whether the instance is in password mode. The mode is
+// accessMode reports whether the instance is locked (Password or Accounts
+// mode). The mode is
 // read on every request (one settings read), so a switch takes effect at
 // once. The read ignores the request's cancellation: a client that has gone
 // away does not change what the instance is. An error (a failed read or an
@@ -290,6 +291,8 @@ func (s *server) overTLS(r *http.Request) bool {
 type loginView struct {
 	Next  string
 	Error string
+	// Accounts: the page asks for a username as well (Accounts mode).
+	Accounts bool
 }
 
 // renderLogin writes the login page. It is a page of its own (not
@@ -328,16 +331,19 @@ func (s *server) getLogin(w http.ResponseWriter, r *http.Request) {
 		redirect(w, next)
 		return
 	}
-	s.renderLogin(w, r, http.StatusOK, loginView{Next: next})
+	s.renderLogin(w, r, http.StatusOK, loginView{Next: next, Accounts: s.accountsMode(r)})
 }
 
-// postLogin checks the password. The client address may try loginMaxFailures
+// postLogin checks the password (Password mode) or the username and
+// password (Accounts mode: every refusal reads the same, whether the
+// username exists or not). The client address may try loginMaxFailures
 // times per loginWindow; while it waits even the right password is refused.
 // Each attempt is checked and counted in one step (Throttle.Attempt) before
 // the slow check, so parallel guesses cannot exceed the limit; a success
 // clears the count and replaces the session the browser presented. A failed
 // attempt is logged with the address, never with the password; a throttled
-// address once per wait.
+// address once per wait. The throttle counts by address only, so trying
+// many usernames from one address is limited too.
 func (s *server) postLogin(w http.ResponseWriter, r *http.Request) {
 	if locked, ok := s.publicLocked(w, r); !ok {
 		return
@@ -357,16 +363,38 @@ func (s *server) postLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	next := auth.SafeNext(r.PostFormValue("next"))
+	mode, err := s.deps.Access.Mode(context.WithoutCancel(r.Context()))
+	if err != nil {
+		log.Printf("access: %s", logSafe(err))
+		accessUnavailable(w)
+		return
+	}
+	accounts := mode == auth.ModeAccounts
 	addr := auth.ClientAddr(r, s.deps.TrustedProxies)
 	if wait := s.throttle.Attempt(addr); wait > 0 {
 		if s.refusals.first(addr, s.now(), wait) {
 			log.Printf("login: refused from %s: too many failed attempts", logSafe(addr))
 		}
 		w.Header().Set("Retry-After", retryAfter(wait))
-		s.renderLogin(w, r, http.StatusTooManyRequests, loginView{Next: next, Error: tooManyAttempts(wait)})
+		s.renderLogin(w, r, http.StatusTooManyRequests, loginView{Next: next, Error: tooManyAttempts(wait), Accounts: accounts})
 		return
 	}
-	if !s.deps.Access.Check(r.Context(), r.PostFormValue("password")) {
+	uid := auth.OwnerID
+	if accounts {
+		id, err := s.deps.Access.Login(r.Context(), r.PostFormValue("username"), r.PostFormValue("password"))
+		switch {
+		case errors.Is(err, auth.ErrWrongLogin):
+			// the username is not logged either: it may be a password typed
+			// into the wrong field
+			log.Printf("login: wrong username or password from %s", logSafe(addr))
+			s.renderLogin(w, r, http.StatusUnauthorized, loginView{Next: next, Error: "Wrong username or password.", Accounts: true})
+			return
+		case err != nil:
+			s.internalError(w, r, err)
+			return
+		}
+		uid = id
+	} else if !s.deps.Access.Check(r.Context(), r.PostFormValue("password")) {
 		log.Printf("login: wrong password from %s", logSafe(addr))
 		s.renderLogin(w, r, http.StatusUnauthorized, loginView{Next: next, Error: "Wrong password."})
 		return
@@ -379,7 +407,7 @@ func (s *server) postLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	token, err := s.deps.Access.CreateSession(r.Context(), auth.OwnerID, sessionLabel(r.UserAgent()))
+	token, err := s.deps.Access.CreateSession(r.Context(), uid, sessionLabel(r.UserAgent()))
 	if err != nil {
 		s.internalError(w, r, err)
 		return
