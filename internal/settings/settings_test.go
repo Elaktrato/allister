@@ -1098,3 +1098,44 @@ func TestKnownLanguagesPerUser(t *testing.T) {
 		t.Errorf("user 2 = %v, %v", got, err)
 	}
 }
+
+// TestWritesForAGoneUserAreRefused: once a user's row is gone (deleted, its
+// settings purged), a late write through a view of that user is refused
+// with ErrNoUser and leaves no u.<id>.* row behind, through every writer.
+func TestWritesForAGoneUserAreRefused(t *testing.T) {
+	st, d := newRoot(t)
+	ctx := context.Background()
+	u2, u3 := st.For(2), st.For(3) // user 3 never existed
+	if err := u2.Set(ctx, "k", "v"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`DELETE FROM settings WHERE key GLOB 'u.2.*'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`DELETE FROM users WHERE id = 2`); err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []*User{u2, u3} {
+		if err := u.Set(ctx, "k", "v"); !errors.Is(err, ErrNoUser) {
+			t.Errorf("Set for user %d: %v, want ErrNoUser", u.UserID(), err)
+		}
+		if err := u.SetSourceKeyFields(ctx, "src", map[string]string{"a": "1"}); !errors.Is(err, ErrNoUser) {
+			t.Errorf("SetSourceKeyFields for user %d: %v, want ErrNoUser", u.UserID(), err)
+		}
+		cfg, err := u.BackupConfig(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := u.SetBackupTarget(ctx, cfg, map[string]string{"webdav_password": "pw"}); !errors.Is(err, ErrNoUser) {
+			t.Errorf("SetBackupTarget for user %d: %v, want ErrNoUser", u.UserID(), err)
+		}
+	}
+	var n int
+	if err := d.QueryRow(`SELECT COUNT(*) FROM settings WHERE key GLOB 'u.2.*' OR key GLOB 'u.3.*'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("%d settings rows of gone users (%v)", n, err)
+	}
+	// the users that exist still write
+	if err := st.For(1).Set(ctx, "k", "v"); err != nil {
+		t.Fatal(err)
+	}
+}
