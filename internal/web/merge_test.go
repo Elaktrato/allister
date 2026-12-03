@@ -205,8 +205,8 @@ func TestMergePageShowsCoversAsThumbnails(t *testing.T) {
 // cover-only job; a manual survivor that takes over a source link is synced.
 func TestMergeQueuesCoverAndSyncJobs(t *testing.T) {
 	fe := newFixtureEnv(t)
-	fe.srv.deps.SyncJobs = map[string]func(int64) (string, any){"book": jobs.SyncJobFor("book")}
-	fe.srv.deps.CoverJobs = map[string]func(int64) (string, any){"book": jobs.CoverJobFor("book")}
+	fe.srv.deps.SyncJobs = map[string]func(int64, int64) (string, any){"book": jobs.SyncJobFor("book")}
+	fe.srv.deps.CoverJobs = map[string]func(int64, int64) (string, any){"book": jobs.CoverJobFor("book")}
 	a := fe.addFixture(t, "book", "book", bookItem("d1", "Earthsea"), library.Entry{Status: library.Planned})
 	withCover := bookItem("d2", "Earthsea")
 	withCover.CoverURL = "https://img.example/d2.jpg"
@@ -214,7 +214,7 @@ func TestMergeQueuesCoverAndSyncJobs(t *testing.T) {
 	if rec := fe.do("POST", "/book/merge", url.Values{"keep": {idStr(a)}, "other": {idStr(b)}, "key": {"cover"}}, false); rec.Code != http.StatusSeeOther {
 		t.Fatalf("merge: %d %s", rec.Code, rec.Body.String())
 	}
-	want := []enqueued{{jobs.KindSyncItem, jobs.SyncPayload{ItemID: a, PluginID: "book", CoverOnly: true}}}
+	want := []enqueued{{jobs.KindSyncItem, jobs.SyncPayload{UserID: 1, ItemID: a, PluginID: "book", CoverOnly: true}}}
 	if !reflect.DeepEqual(fe.jobs.got, want) {
 		t.Fatalf("cover merge enqueued %+v, want %+v", fe.jobs.got, want)
 	}
@@ -238,7 +238,7 @@ func TestMergeQueuesCoverAndSyncJobs(t *testing.T) {
 	if rec := fe.do("POST", "/book/merge", url.Values{"keep": {idStr(keep)}, "other": {idStr(d)}}, false); rec.Code != http.StatusSeeOther {
 		t.Fatalf("takeover merge: %d", rec.Code)
 	}
-	want = []enqueued{{jobs.KindSyncItem, jobs.SyncPayload{ItemID: keep, PluginID: "book"}}}
+	want = []enqueued{{jobs.KindSyncItem, jobs.SyncPayload{UserID: 1, ItemID: keep, PluginID: "book"}}}
 	if !reflect.DeepEqual(fe.jobs.got, want) {
 		t.Fatalf("takeover enqueued %+v, want %+v", fe.jobs.got, want)
 	}

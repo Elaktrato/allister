@@ -15,37 +15,40 @@ import (
 // for writes (they would wait for the transaction's write lock).
 func (l *Library) InTransaction(ctx context.Context, fn func(tx *Library) error) error {
 	return db.InTransaction(ctx, l.db, func(tx *sql.DB) error {
-		return fn(&Library{db: tx, reg: l.reg})
+		return fn(&Library{db: tx, reg: l.reg, userID: l.userID})
 	})
 }
 
-// wipeSQL empties the library for a replace, children first (deleting
-// items cascades to their fields, titles, terms, credits, entries, runs,
-// progress, notes, events, list rows, series parts, aliases, dismissed
-// pairs, dismissed problems and goals; the statements name them anyway so nothing depends on the order of
-// cascades). Settings, fonts, jobs, imports and refresh runs stay.
+// wipeSQL empties the view user's library for a replace, children first
+// (deleting items cascades to their fields, titles, terms, credits, entries,
+// runs, progress, notes, events, list rows, series parts, aliases, dismissed
+// pairs and dismissed problems; the statements name them anyway so nothing
+// depends on the order of cascades). Each statement binds the user once and
+// reaches a child table only through the user's own roots. Other users'
+// rows, settings, fonts, jobs, imports, refresh runs and the instance-wide
+// progress-upgrade record stay.
 var wipeSQL = []string{
-	`DELETE FROM list_items`,
-	`DELETE FROM lists`,
-	`DELETE FROM series_parts`,
-	`DELETE FROM series_fields`,
-	`DELETE FROM series`,
-	`DELETE FROM entry_user_tags`,
-	`DELETE FROM user_tags`,
-	`DELETE FROM item_aliases`,
-	`DELETE FROM dismissed_duplicates`,
-	`DELETE FROM dismissed_attention`,
-	`DELETE FROM items`,
-	`DELETE FROM people`,
-	`DELETE FROM progress_upgrades`,
-	`DELETE FROM goals`,
+	`DELETE FROM list_items WHERE list_id IN (SELECT id FROM lists WHERE user_id = ?)`,
+	`DELETE FROM lists WHERE user_id = ?`,
+	`DELETE FROM series_parts WHERE series_id IN (SELECT id FROM series WHERE user_id = ?)`,
+	`DELETE FROM series_fields WHERE series_id IN (SELECT id FROM series WHERE user_id = ?)`,
+	`DELETE FROM series WHERE user_id = ?`,
+	`DELETE FROM entry_user_tags WHERE tag_id IN (SELECT id FROM user_tags WHERE user_id = ?)`,
+	`DELETE FROM user_tags WHERE user_id = ?`,
+	`DELETE FROM item_aliases WHERE user_id = ?`,
+	`DELETE FROM dismissed_duplicates WHERE item_a IN (SELECT id FROM items WHERE user_id = ?)`,
+	`DELETE FROM dismissed_attention WHERE item_id IN (SELECT id FROM items WHERE user_id = ?)`,
+	`DELETE FROM items WHERE user_id = ?`,
+	`DELETE FROM people WHERE user_id = ?`,
+	`DELETE FROM goals WHERE user_id = ?`,
 }
 
-// WipeForReplace deletes the whole library in one transaction: items with
-// everything stored for them (entries, runs, notes, own tags, events,
-// credits), series, custom lists, aliases, dismissed duplicate pairs, dismissed problems, people
-// and the progress-upgrade record. No setting changes and no file is
-// deleted. It is the first step of a replace restore, run inside
+// WipeForReplace deletes the view user's whole library in one transaction:
+// items with everything stored for them (entries, runs, notes, own tags,
+// events, credits), series, custom lists, aliases, dismissed duplicate
+// pairs, dismissed problems, people and goals. Other users' rows, the
+// instance-wide progress-upgrade record and every setting stay, and no file
+// is deleted. It is the first step of a replace restore, run inside
 // InTransaction so that a failing restore leaves the library as it was.
 func (l *Library) WipeForReplace(ctx context.Context) error {
 	tx, err := l.db.BeginTx(ctx, nil)
@@ -54,7 +57,7 @@ func (l *Library) WipeForReplace(ctx context.Context) error {
 	}
 	defer tx.Rollback()
 	for _, q := range wipeSQL {
-		if _, err := tx.ExecContext(ctx, q); err != nil {
+		if _, err := tx.ExecContext(ctx, q, l.userID); err != nil {
 			return fmt.Errorf("wipe library: %w", err)
 		}
 	}

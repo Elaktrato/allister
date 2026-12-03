@@ -20,16 +20,17 @@ const KindRefreshItem = library.RefreshJobKind
 // item's plugin: the queue pauses the job while the plugin is disabled
 // (WithPluginGate).
 type RefreshPayload struct {
+	UserID   int64  `json:"user_id"`
 	RunID    int64  `json:"run_id"`
 	ItemID   int64  `json:"item_id"`
 	PluginID string `json:"plugin_id"`
 }
 
 // RefreshJobFor returns the kind and payload of the refresh_item job of
-// the plugin's item itemID in run runID.
-func RefreshJobFor(pluginID string, runID int64) func(itemID int64) (kind string, payload any) {
+// user userID's item itemID of the plugin in run runID.
+func RefreshJobFor(userID int64, pluginID string, runID int64) func(itemID int64) (kind string, payload any) {
 	return func(itemID int64) (string, any) {
-		return KindRefreshItem, RefreshPayload{RunID: runID, ItemID: itemID, PluginID: pluginID}
+		return KindRefreshItem, RefreshPayload{UserID: userID, RunID: runID, ItemID: itemID, PluginID: pluginID}
 	}
 }
 
@@ -49,14 +50,19 @@ func RefreshJobFor(pluginID string, runID int64) func(itemID int64) (kind string
 // other than a rate limit, unavailability or a missing credential fills
 // without credits. When the fill wrote a cover, banner or trailer whose
 // stored image is a remote URL, enqueueSync is asked to download it (the
-// plugin's cover-only sync); its failure is logged.
-func RefreshItem(deps SyncDeps, enqueueSync func(ctx context.Context, pluginID string, itemID int64) error) Handler {
+// plugin's cover-only sync of the same user); its failure is logged. The
+// job works on the payload's user's library, so another user's run or item
+// reads as gone; a payload without a user fails at once.
+func RefreshItem(deps SyncDeps, enqueueSync func(ctx context.Context, userID int64, pluginID string, itemID int64) error) Handler {
 	return func(ctx context.Context, raw json.RawMessage) error {
 		var p RefreshPayload
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return fmt.Errorf("refresh item: bad payload: %w: %w", err, ErrPermanent)
 		}
-		lib := deps.Library
+		if err := checkUser(fmt.Sprintf("refresh item %d", p.ItemID), p.UserID); err != nil {
+			return err
+		}
+		lib := deps.Library.For(p.UserID)
 		run, err := lib.RefreshRunByID(ctx, p.RunID)
 		if err != nil {
 			return fmt.Errorf("refresh item %d: %w", p.ItemID, err)
@@ -164,7 +170,7 @@ func RefreshItem(deps SyncDeps, enqueueSync func(ctx context.Context, pluginID s
 			return nil
 		}
 		// counted already: a failed enqueue must not count the item again
-		if err := enqueueSync(ctx, it.PluginID, it.ID); err != nil {
+		if err := enqueueSync(ctx, p.UserID, it.PluginID, it.ID); err != nil {
 			log.Printf("refresh item %d: image sync: %v", it.ID, err)
 		}
 		return nil

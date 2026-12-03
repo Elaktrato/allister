@@ -19,6 +19,7 @@ const KindSequelCheck = "sequel_check"
 // the item's plugin: the queue pauses the job while the plugin is disabled
 // (WithPluginGate).
 type SequelCheckPayload struct {
+	UserID   int64  `json:"user_id"`
 	ItemID   int64  `json:"item_id"`
 	PluginID string `json:"plugin_id"`
 }
@@ -47,14 +48,20 @@ func QueuedSequelChecks(ctx context.Context, q *Queue) ([]SequelCheckPayload, er
 // unavailability retry later; an unknown item, a missing credential and an
 // unusable answer are permanent (the next weekly run asks again). A gone
 // item, another plugin's item or an item without a source end the job
-// quietly. A sequel check never counts in the sync digest.
+// quietly. A sequel check never counts in the sync digest. It works on the
+// payload's user's library (another user's item reads as gone); a payload
+// without a user fails at once.
 func SequelCheck(deps SyncDeps) Handler {
 	return func(ctx context.Context, raw json.RawMessage) error {
 		var p SequelCheckPayload
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return fmt.Errorf("sequel check: bad payload: %w: %w", err, ErrPermanent)
 		}
-		it, err := deps.Library.Item(ctx, p.ItemID)
+		if err := checkUser(fmt.Sprintf("sequel check %d", p.ItemID), p.UserID); err != nil {
+			return err
+		}
+		lib := deps.Library.For(p.UserID)
+		it, err := lib.Item(ctx, p.ItemID)
 		if err != nil {
 			return fmt.Errorf("sequel check %d: %w", p.ItemID, err)
 		}
@@ -80,7 +87,7 @@ func SequelCheck(deps SyncDeps) Handler {
 		default:
 			return fmt.Errorf("sequel check %d: details: %w", it.ID, err)
 		}
-		_, err = deps.Library.FillFromSource(ctx, it.ID, plugin.ItemData{Relations: d.Relations}, nil, false)
+		_, err = lib.FillFromSource(ctx, it.ID, plugin.ItemData{Relations: d.Relations}, nil, false)
 		switch {
 		case errors.Is(err, library.ErrNoEntry):
 			return nil

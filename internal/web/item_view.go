@@ -196,7 +196,7 @@ func (s *server) itemView(ctx context.Context, li *loadedItem) (itemView, error)
 		if li.entry != nil {
 			v.Entry = entrySummary(k, it, li.entry)
 			v.Entry.EditHXURL = v.Entry.EditURL + "?" + url.Values{"return": {overview}}.Encode()
-			tags, err := s.deps.Library.EntryTags(ctx, []int64{it.ID})
+			tags, err := s.libFor(ctx).EntryTags(ctx, []int64{it.ID})
 			if err != nil {
 				return itemView{}, err
 			}
@@ -205,7 +205,7 @@ func (s *server) itemView(ctx context.Context, li *loadedItem) (itemView, error)
 					Href: filteredListURL(m, it.Kind, "all", "", 1, listFilters{UserTags: []string{name}})})
 			}
 			if li.entry.Status == library.Completed {
-				if v.Entry.StillAiring, err = s.deps.Library.StillAiring(ctx, it.ID); err != nil {
+				if v.Entry.StillAiring, err = s.libFor(ctx).StillAiring(ctx, it.ID); err != nil {
 					return itemView{}, err
 				}
 			}
@@ -279,7 +279,7 @@ func itemLinks(m plugin.Manifest, d plugin.ItemData) []extLink {
 // the part navigation, or the "Make this a series" form.
 func (s *server) seriesBlock(ctx context.Context, v *itemView, li *loadedItem, lang string) error {
 	m, k, it := li.man, li.kind, li.saved
-	ser, pos, spinOff, err := s.deps.Library.SeriesOfItem(ctx, it.ID)
+	ser, pos, spinOff, err := s.libFor(ctx).SeriesOfItem(ctx, it.ID)
 	if err != nil {
 		return err
 	}
@@ -293,12 +293,12 @@ func (s *server) seriesBlock(ctx context.Context, v *itemView, li *loadedItem, l
 		v.MakeSeries = &makeSeriesView{Action: itemAction(m, it.Source, it.SourceID, it.Kind, "series", nil), Title: title}
 		return nil
 	}
-	rows, err := s.deps.Library.SeriesParts(ctx, ser.ID, lang)
+	rows, err := s.libFor(ctx).SeriesParts(ctx, ser.ID, lang)
 	if err != nil {
 		return err
 	}
 	base := seriesURL(m.ID, ser.UID)
-	order, err := s.deps.Library.SeriesPartsOrder(ctx, ser.ID)
+	order, err := s.libFor(ctx).SeriesPartsOrder(ctx, ser.ID)
 	if err != nil {
 		return err
 	}

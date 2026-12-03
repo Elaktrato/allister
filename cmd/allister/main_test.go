@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -111,9 +112,54 @@ func TestSyncJobsWiresAllInstalledPlugins(t *testing.T) {
 		if job == nil {
 			t.Fatalf("no sync job for %s", id)
 		}
-		if kind, payload := job(int64(i + 7)); kind != jobs.KindSyncItem || payload != (jobs.SyncPayload{ItemID: int64(i + 7), PluginID: id}) {
+		if kind, payload := job(3, int64(i+7)); kind != jobs.KindSyncItem || payload != (jobs.SyncPayload{UserID: 3, ItemID: int64(i + 7), PluginID: id}) {
 			t.Fatalf("%s: got %q %+v", id, kind, payload)
 		}
+	}
+}
+
+// TestPluginGateReadsTheUsersFlag: the queue's gate reads each user's own
+// plugin switch (falling back to the manifest's default); a plugin that is
+// not installed is never allowed.
+func TestPluginGateReadsTheUsersFlag(t *testing.T) {
+	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, err := d.Exec(`INSERT INTO users(id, created_at) VALUES (2, '2026-12-03T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	st := settings.New(d)
+	reg := plugin.NewRegistry(st.For(auth.OwnerID))
+	off := plugintest.BookPlugin(plugintest.WithID("off"), plugintest.WithDefaultEnabled(false))
+	for _, p := range []plugin.Plugin{plugintest.BookPlugin(), off} {
+		if err := reg.Register(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.For(2).SetEnabled(context.Background(), "book", false); err != nil {
+		t.Fatal(err)
+	}
+	gate := pluginGate(reg, st)
+	for _, tc := range []struct {
+		user int64
+		id   string
+		want bool
+	}{
+		{2, "book", false}, {1, "book", true}, {3, "book", true},
+		{1, "off", false}, {2, "off", false},
+		{1, "nope", false}, {2, "nope", false},
+	} {
+		if got := gate(tc.user, tc.id); got != tc.want {
+			t.Errorf("gate(%d, %q) = %v, want %v", tc.user, tc.id, got, tc.want)
+		}
+	}
+	if err := st.For(2).SetEnabled(context.Background(), "off", true); err != nil {
+		t.Fatal(err)
+	}
+	if !gate(2, "off") || gate(1, "off") {
+		t.Error("user 2 enabling a default-off plugin must not enable it for user 1")
 	}
 }
 
@@ -287,7 +333,7 @@ func TestBackupWriterWritesTheUniversalBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	st := settings.New(database)
+	st := settings.New(database).For(1)
 	if err := st.SetTimeZone(ctx, "Europe/Berlin"); err != nil {
 		t.Fatal(err)
 	}
@@ -295,11 +341,20 @@ func TestBackupWriterWritesTheUniversalBackup(t *testing.T) {
 	if err := reg.Register(anime.New(anime.Options{})); err != nil {
 		t.Fatal(err)
 	}
-	lib := library.New(database, reg)
-	app := appearance.NewService(st, appearance.NewFontStore(database, t.TempDir()))
-	var buf bytes.Buffer
+	libStore := library.New(database, reg)
+	app := appearance.NewService(st, appearance.NewFontStore(database, t.TempDir()).For(1))
 	now := time.Date(2026, 11, 30, 3, 30, 0, 0, time.UTC)
-	if err := backupWriter(reg, lib, st, t.TempDir(), app)(ctx, &buf, now); err != nil {
+	head := backupHead(t, backupWriter(reg, libStore, settings.New(database), 1, t.TempDir(), app), now)
+	if len(head.Plugins) != 1 || head.Plugins[0].ID != "anime" || head.TimeZone != "Europe/Berlin" {
+		t.Fatalf("backup head = %+v", head)
+	}
+}
+
+// backupHead runs write and decodes the head of the backup it wrote.
+func backupHead(t *testing.T, write func(context.Context, io.Writer, time.Time) error, now time.Time) backupHeadView {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := write(context.Background(), &buf, now); err != nil {
 		t.Fatal(err)
 	}
 	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
@@ -311,15 +366,76 @@ func TestBackupWriterWritesTheUniversalBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	var head struct {
-		Plugins  []backup.PluginVersion `json:"plugins"`
-		TimeZone string                 `json:"time_zone"`
-	}
+	var head backupHeadView
 	if err := json.NewDecoder(f).Decode(&head); err != nil {
 		t.Fatal(err)
 	}
-	if len(head.Plugins) != 1 || head.Plugins[0].ID != "anime" || head.TimeZone != "Europe/Berlin" {
-		t.Fatalf("backup head = %+v", head)
+	return head
+}
+
+type backupHeadView struct {
+	Plugins  []backup.PluginVersion `json:"plugins"`
+	TimeZone string                 `json:"time_zone"`
+	Items    []json.RawMessage      `json:"items"`
+}
+
+// The automatic backup writer backs up its user: that user's items and
+// General settings, never another user's.
+func TestBackupWriterIsTheUsers(t *testing.T) {
+	ctx := context.Background()
+	database, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	if _, err := database.Exec(`INSERT INTO users(id, created_at) VALUES (2, '2026-12-03T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	root := settings.New(database)
+	if err := root.For(1).SetTimeZone(ctx, "Europe/Berlin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.For(2).SetTimeZone(ctx, "Asia/Tokyo"); err != nil {
+		t.Fatal(err)
+	}
+	reg := plugin.NewRegistry(root.For(1))
+	if err := reg.Register(plugintest.BookPlugin()); err != nil {
+		t.Fatal(err)
+	}
+	libStore := library.New(database, reg)
+	d := plugin.ItemData{ItemSummary: plugin.ItemSummary{Source: "books", ID: "b1", Kind: "book", Titles: []plugin.Title{{Lang: "en", Text: "One's"}}}}
+	if _, err := libStore.For(1).AddToList(ctx, "book", "book", d, library.Entry{Status: library.Active}); err != nil {
+		t.Fatal(err)
+	}
+	app := appearance.NewService(root.For(2), appearance.NewFontStore(database, t.TempDir()).For(2))
+	head := backupHead(t, backupWriter(reg, libStore, root, 2, t.TempDir(), app), time.Now())
+	if head.TimeZone != "Asia/Tokyo" || len(head.Items) != 0 {
+		t.Fatalf("user 2's backup: zone %q, %d items", head.TimeZone, len(head.Items))
+	}
+	if head := backupHead(t, backupWriter(reg, libStore, root, 1, t.TempDir(), app), time.Now()); len(head.Items) != 1 {
+		t.Fatalf("user 1's backup has %d items", len(head.Items))
+	}
+}
+
+// A sync that gave up goes into its payload user's digest.
+func TestSyncGiveUpGoesToItsUsersDigest(t *testing.T) {
+	var got [][2]int64
+	digest := func(userID, itemID int64) { got = append(got, [2]int64{userID, itemID}) }
+	payload := func(v any) json.RawMessage {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	kind, p2 := jobs.SyncJobFor("book")(2, 20)
+	digestGiveUp(digest, kind, payload(p2), true)
+	_, p1 := jobs.SyncJobFor("book")(1, 10)
+	digestGiveUp(digest, kind, payload(p1), true)
+	digestGiveUp(digest, kind, payload(p1), false)                      // not given up after retries
+	digestGiveUp(digest, kind, json.RawMessage(`{"item_id":30}`), true) // no user
+	if want := [][2]int64{{2, 20}, {1, 10}}; !slices.Equal(got, want) {
+		t.Fatalf("digest got %v, want %v", got, want)
 	}
 }
 
@@ -332,7 +448,7 @@ func TestResetAccessOnStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	st := auth.NewStore(d, settings.New(d), time.Now)
+	st := auth.NewStore(d, settings.New(d), func(id int64) auth.SettingsStore { return settings.New(d).For(id) }, time.Now)
 	if err := st.EnablePassword(ctx, "a long password"); err != nil {
 		t.Fatal(err)
 	}
@@ -368,7 +484,7 @@ func TestResetAccessOnStart(t *testing.T) {
 		if st.Check(ctx, "a long password") {
 			t.Errorf("%s: password survived", v)
 		}
-		if cal, err := st.CalendarToken(ctx); err != nil || cal != "" {
+		if cal, err := st.CalendarToken(ctx, auth.OwnerID); err != nil || cal != "" {
 			t.Errorf("%s: calendar token %q %v", v, cal, err)
 		}
 		if len(logged) == 0 || !strings.Contains(strings.Join(logged, "\n"), "ALLISTER_RESET_ACCESS") {
@@ -389,7 +505,7 @@ func TestAccessDeps(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	st := auth.NewStore(d, settings.New(d), time.Now)
+	st := auth.NewStore(d, settings.New(d), func(id int64) auth.SettingsStore { return settings.New(d).For(id) }, time.Now)
 	trusted, err := trustedProxies("10.0.0.0/8")
 	if err != nil {
 		t.Fatal(err)

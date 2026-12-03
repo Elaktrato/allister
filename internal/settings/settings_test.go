@@ -3,6 +3,8 @@ package settings
 import (
 	"bytes"
 	"context"
+	"database/sql"
+	"errors"
 	"log"
 	"os"
 	"path/filepath"
@@ -15,14 +17,14 @@ import (
 	"github.com/allister/allister/internal/plugin"
 )
 
-func newStore(t *testing.T) (*Store, func(string, ...any)) {
+func newStore(t *testing.T) (*User, func(string, ...any)) {
 	t.Helper()
 	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { d.Close() })
-	return New(d), func(q string, a ...any) {
+	return New(d).For(1), func(q string, a ...any) {
 		if _, err := d.Exec(q, a...); err != nil {
 			t.Fatal(err)
 		}
@@ -123,7 +125,7 @@ func TestEnabledStoreDefaultsAndRoundTrip(t *testing.T) {
 	if got, _ := s.IsEnabled(ctx, "book", false); got {
 		t.Fatal("book leaked from anime")
 	}
-	exec(`INSERT INTO settings(key, value) VALUES('plugin.book.enabled','maybe')`)
+	exec(`INSERT INTO settings(key, value) VALUES('u.1.plugin.book.enabled','maybe')`)
 	if got, err := s.IsEnabled(ctx, "book", true); err != nil || !got {
 		t.Fatalf("garbage value: %v %v", got, err)
 	}
@@ -134,7 +136,7 @@ func TestEnabledStoreReportsDBErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := New(d)
+	s := New(d).For(1)
 	d.Close()
 	if _, err := s.IsEnabled(context.Background(), "anime", true); err == nil {
 		t.Fatal("want error")
@@ -266,7 +268,7 @@ func TestSetSourceKeyFieldsIsAllOrNothing(t *testing.T) {
 
 	// the second write fails: neither field changes
 	exec(`CREATE TRIGGER refuse_secret BEFORE UPDATE ON settings
-		WHEN NEW.key = 'source.igdb.client_secret' BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+		WHEN NEW.key = 'u.1.source.igdb.client_secret' BEGIN SELECT RAISE(ABORT, 'refused'); END`)
 	if err := s.SetSourceKeyFields(ctx, "igdb", map[string]string{"client_id": "new-id", "client_secret": "new-secret"}); err == nil {
 		t.Fatal("want error")
 	}
@@ -282,7 +284,7 @@ func TestSourceKeyFieldsReportDBErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := New(d)
+	s := New(d).For(1)
 	d.Close()
 	if _, err := s.SourceKeyField(context.Background(), "igdb", "client_id"); err == nil {
 		t.Fatal("want error")
@@ -295,7 +297,7 @@ func TestSourceKeyFieldsReportDBErrors(t *testing.T) {
 	}
 }
 
-var _ plugin.EnabledStore = (*Store)(nil)
+var _ plugin.EnabledStore = (*User)(nil)
 
 // TestColumnsRoundTrip: the visible columns of a plugin's kind are stored as
 // a JSON list under plugin.<id>.columns.<kind>; nothing stored (or an
@@ -339,7 +341,7 @@ func TestColumnsRoundTrip(t *testing.T) {
 	}
 	// garbage is ignored (the defaults apply)
 	for _, bad := range []string{`not json`, `{"a":1}`, `[1,2]`, `null`} {
-		exec(`INSERT INTO settings(key, value) VALUES('plugin.tv.columns.show', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, bad)
+		exec(`INSERT INTO settings(key, value) VALUES('u.1.plugin.tv.columns.show', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, bad)
 		if got, ok := s.Columns(ctx, "tv", "show"); ok {
 			t.Errorf("%s: %v %v", bad, got, ok)
 		}
@@ -484,7 +486,7 @@ func TestIdleDays(t *testing.T) {
 		}
 	}
 	for _, junk := range []string{"x", "-5", "99999", ""} {
-		exec(`INSERT INTO settings(key, value) VALUES('plugin.c.idle_days', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, junk)
+		exec(`INSERT INTO settings(key, value) VALUES('u.1.plugin.c.idle_days', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, junk)
 		if got := s.IdleDays(ctx, "c"); got != DefaultIdleDays {
 			t.Fatalf("stored %q read as %d", junk, got)
 		}
@@ -862,7 +864,7 @@ func TestSetNotifyTargetIsAtomic(t *testing.T) {
 	}
 	check("unknown secret")
 	exec(`CREATE TRIGGER refuse_secret BEFORE UPDATE ON settings
-		WHEN NEW.key = 'notify.secret.webhook_secret' BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+		WHEN NEW.key = 'u.1.notify.secret.webhook_secret' BEGIN SELECT RAISE(ABORT, 'refused'); END`)
 	if err := s.SetNotifyTarget(ctx, next, map[string]string{"webhook_secret": "new"}); err == nil {
 		t.Fatal("want error")
 	}
@@ -925,5 +927,174 @@ func TestNotifyConfigWithoutSequelKeyReadsOn(t *testing.T) {
 	}
 	if c, err = s.NotifyConfig(ctx); err != nil || c.Sequel {
 		t.Fatalf("explicit off = %+v, %v", c, err)
+	}
+}
+
+// newRoot opens a database with users 1 and 2 and returns the root store and
+// the raw database.
+func newRoot(t *testing.T) (*Store, *sql.DB) {
+	t.Helper()
+	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	if _, err := d.Exec(`INSERT INTO users(id, created_at) VALUES(2, '2026-12-03T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	return New(d), d
+}
+
+func TestUserSettingsAreSeparate(t *testing.T) {
+	st, d := newRoot(t)
+	ctx := context.Background()
+	u1, u2 := st.For(1), st.For(2)
+	if u1.UserID() != 1 || u2.UserID() != 2 {
+		t.Fatalf("UserID = %d, %d", u1.UserID(), u2.UserID())
+	}
+	if err := u1.SetTitleLang(ctx, "x", "ja"); err != nil {
+		t.Fatal(err)
+	}
+	if got := u2.TitleLang(ctx, "x"); got != "" {
+		t.Errorf("user 2 sees user 1's title language %q", got)
+	}
+	if got := u1.TitleLang(ctx, "x"); got != "ja" {
+		t.Errorf("user 1 title language = %q", got)
+	}
+	var key string
+	if err := d.QueryRow(`SELECT key FROM settings WHERE value = 'ja'`).Scan(&key); err != nil || key != "u.1.plugin.x.title_lang" {
+		t.Errorf("raw key = %q, %v", key, err)
+	}
+	if UserKey(2, "time_zone") != "u.2.time_zone" {
+		t.Errorf("UserKey = %q", UserKey(2, "time_zone"))
+	}
+	// every raw statement stays in the user's keys
+	if err := u2.SetTimeZone(ctx, "UTC"); err != nil {
+		t.Fatal(err)
+	}
+	if err := u1.SetTimeZone(ctx, "Europe/Berlin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := u1.SetTimeZone(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	if tz, _ := u2.StoredTimeZone(ctx); tz != "UTC" {
+		t.Errorf("user 1 clearing its zone changed user 2's: %q", tz)
+	}
+	if err := u1.SetColumns(ctx, "x", "k", []string{"title"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := u2.SetColumns(ctx, "x", "k", []string{"title"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := u1.ResetColumns(ctx, "x", "k"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := u2.Columns(ctx, "x", "k"); !ok {
+		t.Error("user 1's ResetColumns removed user 2's columns")
+	}
+	if err := u1.SetSourceKey(ctx, "tmdb", "k1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := u2.SetSourceKey(ctx, "tmdb", "k2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := u1.ClearSourceKey(ctx, "tmdb"); err != nil {
+		t.Fatal(err)
+	}
+	if k, _ := u2.SourceKey(ctx, "tmdb"); k != "k2" {
+		t.Errorf("user 2's key = %q after user 1 cleared its own", k)
+	}
+	if err := u2.SetNotifyTarget(ctx, DefaultNotifyConfig(), map[string]string{"gotify_token": "t2"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := u1.ClearNotifySecret(ctx, "gotify_token"); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := u2.NotifySecret(ctx, "gotify_token"); v != "t2" {
+		t.Errorf("user 2's notify secret = %q", v)
+	}
+	if v, _ := u1.NotifySecret(ctx, "gotify_token"); v != "" {
+		t.Errorf("user 1 reads user 2's notify secret %q", v)
+	}
+	// nothing but access.mode is ever global
+	var n int
+	if err := d.QueryRow(`SELECT count(*) FROM settings WHERE key NOT GLOB 'u.[12].*'`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("%d global keys written, %v", n, err)
+	}
+}
+
+func TestClearSourceKeysStaysInUser(t *testing.T) {
+	st, _ := newRoot(t)
+	ctx := context.Background()
+	u1, u2 := st.For(1), st.For(2)
+	for _, u := range []*User{u1, u2} {
+		if err := u.SetSourceKeyFields(ctx, "igdb", map[string]string{"client_id": "id", "client_secret": "sec"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := u1.ClearSourceKeys(ctx, "igdb"); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := u1.SourceKeyField(ctx, "igdb", "client_id"); v != "" {
+		t.Errorf("user 1 still has %q", v)
+	}
+	for _, f := range []string{"client_id", "client_secret"} {
+		if v, _ := u2.SourceKeyField(ctx, "igdb", f); v == "" {
+			t.Errorf("user 2 lost %s", f)
+		}
+	}
+}
+
+func TestRootRefusesUserKeys(t *testing.T) {
+	st, _ := newRoot(t)
+	ctx := context.Background()
+	if err := st.Set(ctx, "time_zone", "UTC"); !errors.Is(err, ErrNotInstanceKey) {
+		t.Errorf("Set(time_zone) = %v, want ErrNotInstanceKey", err)
+	}
+	if _, _, err := st.Get(ctx, "u.1.time_zone"); !errors.Is(err, ErrNotInstanceKey) {
+		t.Errorf("Get(u.1.time_zone) = %v, want ErrNotInstanceKey", err)
+	}
+	if err := st.Set(ctx, "access.mode", "open"); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok, err := st.Get(ctx, "access.mode"); err != nil || !ok || v != "open" {
+		t.Errorf("Get(access.mode) = %q %v %v", v, ok, err)
+	}
+	// a user view never reaches the instance key
+	if _, ok, _ := st.For(1).Get(ctx, "access.mode"); ok {
+		t.Error("user 1 reads the instance access.mode")
+	}
+	// a view of no user fails closed
+	for _, id := range []int64{0, -1} {
+		u := st.For(id)
+		if err := u.Set(ctx, "time_zone", "UTC"); !errors.Is(err, ErrNoUser) {
+			t.Errorf("For(%d).Set = %v", id, err)
+		}
+		if err := u.SetSourceKeyFields(ctx, "igdb", map[string]string{"client_id": "x"}); !errors.Is(err, ErrNoUser) {
+			t.Errorf("For(%d).SetSourceKeyFields = %v", id, err)
+		}
+		if err := u.SetNotifyTarget(ctx, DefaultNotifyConfig(), nil); !errors.Is(err, ErrNoUser) {
+			t.Errorf("For(%d).SetNotifyTarget = %v", id, err)
+		}
+	}
+}
+
+func TestKnownLanguagesPerUser(t *testing.T) {
+	st, d := newRoot(t)
+	ctx := context.Background()
+	for _, q := range []string{
+		`INSERT INTO items(id, user_id, plugin_id, kind, source, source_id) VALUES(1, 1, 'anime', 'anime', 'x', '1'), (2, 2, 'anime', 'anime', 'x', '1')`,
+		`INSERT INTO item_titles(item_id, lang, text) VALUES(1, 'fr', 'a'), (2, 'de', 'b')`,
+	} {
+		if _, err := d.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := st.For(1).KnownLanguages(ctx, "anime"); err != nil || !reflect.DeepEqual(got, []string{"fr"}) {
+		t.Errorf("user 1 = %v, %v", got, err)
+	}
+	if got, err := st.For(2).KnownLanguages(ctx, "anime"); err != nil || !reflect.DeepEqual(got, []string{"de"}) {
+		t.Errorf("user 2 = %v, %v", got, err)
 	}
 }

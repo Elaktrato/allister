@@ -217,7 +217,7 @@ func TestRefreshCoverEnqueuesCoverJob(t *testing.T) {
 	if got := e.item(t, id).CoverPath; got != "https://img.example/new.jpg" {
 		t.Fatalf("cover %q", got)
 	}
-	want := []enqueued{{jobs.KindSyncItem, jobs.SyncPayload{ItemID: id, PluginID: "tv", CoverOnly: true}}}
+	want := []enqueued{{jobs.KindSyncItem, jobs.SyncPayload{UserID: 1, ItemID: id, PluginID: "tv", CoverOnly: true}}}
 	if !reflect.DeepEqual(e.jobs.got, want) {
 		t.Fatalf("enqueued %+v", e.jobs.got)
 	}
@@ -313,7 +313,7 @@ func TestRefreshBannerTrailerLinks(t *testing.T) {
 	if rec.Code != 303 || rec.Header().Get("Location") != "/tv/tvdata/1?updated=2" {
 		t.Fatalf("got %d %q", rec.Code, rec.Header().Get("Location"))
 	}
-	want := []enqueued{{jobs.KindSyncItem, jobs.SyncPayload{ItemID: id, PluginID: "tv", CoverOnly: true}}}
+	want := []enqueued{{jobs.KindSyncItem, jobs.SyncPayload{UserID: 1, ItemID: id, PluginID: "tv", CoverOnly: true}}}
 	if !reflect.DeepEqual(e.jobs.got, want) {
 		t.Fatalf("enqueued %+v", e.jobs.got)
 	}

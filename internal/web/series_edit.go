@@ -67,7 +67,7 @@ func (s *server) linkedTitle(r *http.Request, m plugin.Manifest, id int64) strin
 	if id == 0 {
 		return ""
 	}
-	it, err := s.deps.Library.Item(r.Context(), id)
+	it, err := s.libFor(r.Context()).Item(r.Context(), id)
 	if err != nil || it == nil {
 		return "(unknown entry)"
 	}
@@ -141,13 +141,13 @@ func (s *server) linkPick(r *http.Request, m plugin.Manifest, k plugin.KindDef, 
 	ctx := r.Context()
 	if current != 0 {
 		v.Current = &pickItem{ID: strconv.FormatInt(current, 10), Title: s.linkedTitle(r, m, current)}
-		en, err := s.deps.Library.Entry(ctx, current)
+		en, err := s.libFor(ctx).Entry(ctx, current)
 		if err != nil {
 			return v, err
 		}
 		v.Current.Unlisted = en == nil
 	}
-	rows, err := s.deps.Library.Rows(ctx, library.Query{PluginID: m.ID, Kind: k.SeriesLink.Kind, Text: text, Sort: library.Sort{Kind: library.SortTitle}}, s.titleLang(ctx, m), maxCandidates+1, 0)
+	rows, err := s.libFor(ctx).Rows(ctx, library.Query{PluginID: m.ID, Kind: k.SeriesLink.Kind, Text: text, Sort: library.Sort{Kind: library.SortTitle}}, s.titleLang(ctx, m), maxCandidates+1, 0)
 	if err != nil {
 		return v, err
 	}
@@ -170,7 +170,7 @@ func (s *server) linkPick(r *http.Request, m plugin.Manifest, k plugin.KindDef, 
 func (s *server) parentPick(r *http.Request, m plugin.Manifest, ser *library.Series, text string, current int64) (seriesPickView, error) {
 	v := seriesPickView{Name: "parent"}
 	ctx := r.Context()
-	kids, err := s.deps.Library.SpinOffsOf(ctx, ser.ID)
+	kids, err := s.libFor(ctx).SpinOffsOf(ctx, ser.ID)
 	if err != nil {
 		return v, err
 	}
@@ -179,7 +179,7 @@ func (s *server) parentPick(r *http.Request, m plugin.Manifest, ser *library.Ser
 		return v, nil
 	}
 	if current != 0 {
-		p, err := s.deps.Library.SeriesByID(ctx, current)
+		p, err := s.libFor(ctx).SeriesByID(ctx, current)
 		switch {
 		case err == nil:
 			v.Current = &pickItem{ID: strconv.FormatInt(p.ID, 10), Title: p.Title}
@@ -187,7 +187,7 @@ func (s *server) parentPick(r *http.Request, m plugin.Manifest, ser *library.Ser
 			return v, err
 		}
 	}
-	rows, err := s.deps.Library.ParentCandidates(ctx, m.ID, text, maxCandidates, ser.ID, current)
+	rows, err := s.libFor(ctx).ParentCandidates(ctx, m.ID, text, maxCandidates, ser.ID, current)
 	if err != nil {
 		return v, err
 	}
@@ -365,7 +365,7 @@ func (s *server) postSeriesEdit(w http.ResponseWriter, r *http.Request, m plugin
 			return
 		}
 	}
-	switch err := s.deps.Library.UpdateSeriesDetails(ctx, ser.ID, k, det); {
+	switch err := s.libFor(ctx).UpdateSeriesDetails(ctx, ser.ID, k, det); {
 	case errors.Is(err, library.ErrInvalid):
 		s.cleanupCover(ctx, stored)
 		s.seriesFail(w, r, m, k, ser, d, seriesInvalidMessage(err))
@@ -419,7 +419,7 @@ func (s *server) postSeriesSpinOff(w http.ResponseWriter, r *http.Request, m plu
 		s.errorPage(w, r, http.StatusUnprocessableEntity, "Series", "Choose whether the part is a spin-off.", "")
 		return
 	}
-	switch err := s.deps.Library.SetPartSpinOff(r.Context(), ser.ID, id, spin); {
+	switch err := s.libFor(r.Context()).SetPartSpinOff(r.Context(), ser.ID, id, spin); {
 	case errors.Is(err, library.ErrNoSeries):
 		s.errorPage(w, r, http.StatusNotFound, "Not found", "There is no such part.", "")
 		return

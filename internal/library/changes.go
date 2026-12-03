@@ -135,7 +135,7 @@ func (l *Library) applyChangesTx(ctx context.Context, tx *sql.Tx, itemID int64, 
 		}
 	}
 	if len(todo) > 0 {
-		if _, err := tx.ExecContext(ctx, `UPDATE items SET updated_at = `+nowSQL+` WHERE id = ?`, itemID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE items SET updated_at = `+nowSQL+` WHERE id = ? AND user_id = ?`, itemID, l.userID); err != nil {
 			return nil, fmt.Errorf("apply changes: %w", err)
 		}
 	}
@@ -151,7 +151,7 @@ func (l *Library) applyChangesTx(ctx context.Context, tx *sql.Tx, itemID int64, 
 // taking it keeps that item's recorded origin (source).
 type mergeCover struct{ source string }
 
-// changeParts loads the item through q and builds its comparable parts in
+// changeParts loads the view user's item through q and builds its comparable parts in
 // Change order. Only database errors and ErrNoEntry are returned; the
 // validation error of an incoming value is kept on its part. mc, when set,
 // is a merge's cover rule.
@@ -183,16 +183,16 @@ func (l *Library) changeParts(ctx context.Context, q queryer, itemID int64, in p
 		parts = append(parts, p)
 	}
 	var coverSource string
-	if err := q.QueryRowContext(ctx, `SELECT cover_source FROM items WHERE id = ?`, itemID).Scan(&coverSource); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT cover_source FROM items WHERE id = ? AND user_id = ?`, itemID, l.userID).Scan(&coverSource); err != nil {
 		return plugin.KindDef{}, nil, fmt.Errorf("item changes: %w", err)
 	}
-	if p, ok := coverPart(it, coverSource, in.CoverURL, mc); ok {
+	if p, ok := coverPart(l.userID, it, coverSource, in.CoverURL, mc); ok {
 		parts = append(parts, p)
 	}
-	if p, ok := bannerPart(it, in.BannerURL, mc != nil); ok {
+	if p, ok := bannerPart(l.userID, it, in.BannerURL, mc != nil); ok {
 		parts = append(parts, p)
 	}
-	if p, ok := trailerPart(it, in.Trailer, mc != nil); ok {
+	if p, ok := trailerPart(l.userID, it, in.Trailer, mc != nil); ok {
 		parts = append(parts, p)
 	}
 	if p, ok := linksPart(it, in.Links); ok {
@@ -202,11 +202,11 @@ func (l *Library) changeParts(ctx context.Context, q queryer, itemID int64, in p
 		parts = append(parts, p)
 	}
 	if withCredits && len(credits) > 0 {
-		stored, err := loadCredits(ctx, q, itemID)
+		stored, err := loadCredits(ctx, q, l.userID, itemID)
 		if err != nil {
 			return plugin.KindDef{}, nil, err
 		}
-		parts = append(parts, creditsPart(it, stored, credits))
+		parts = append(parts, creditsPart(l.userID, it, stored, credits))
 	}
 	return def, parts, nil
 }
@@ -477,8 +477,8 @@ func coverDiffers(stored, origin, in string) bool {
 
 // coverPart is the cover part; with a merge's rule (mc) the covers differ
 // whenever their stored values do, and the write keeps the incoming item's
-// origin.
-func coverPart(it *Item, origin, in string, mc *mergeCover) (changePart, bool) {
+// origin. it is user userID's item.
+func coverPart(userID int64, it *Item, origin, in string, mc *mergeCover) (changePart, bool) {
 	if in == "" {
 		return changePart{}, false
 	}
@@ -494,7 +494,7 @@ func coverPart(it *Item, origin, in string, mc *mergeCover) (changePart, bool) {
 		change:  Change{Key: "cover", Label: "Cover", Stored: coverText(it.CoverPath), Incoming: coverText(in), StoredEmpty: it.CoverPath == ""},
 		differs: differs,
 		write: func(ctx context.Context, tx *sql.Tx) error {
-			if _, err := tx.ExecContext(ctx, `UPDATE items SET cover_path = ?, cover_source = ? WHERE id = ?`, in, source, id); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE items SET cover_path = ?, cover_source = ? WHERE id = ? AND user_id = ?`, in, source, id, userID); err != nil {
 				return fmt.Errorf("apply changes: %w", err)
 			}
 			return nil
@@ -522,8 +522,8 @@ func imageText(s string) string {
 }
 
 // bannerPart is the banner part (see imageDiffers); an empty incoming
-// banner is none.
-func bannerPart(it *Item, in string, byValue bool) (changePart, bool) {
+// banner is none. it is user userID's item.
+func bannerPart(userID int64, it *Item, in string, byValue bool) (changePart, bool) {
 	in = strings.TrimSpace(in)
 	if in == "" {
 		return changePart{}, false
@@ -538,7 +538,7 @@ func bannerPart(it *Item, in string, byValue bool) (changePart, bool) {
 			StoredEmpty: it.BannerPath == ""},
 		differs: imageDiffers(it.BannerPath, banner, byValue),
 		write: func(ctx context.Context, tx *sql.Tx) error {
-			if _, err := tx.ExecContext(ctx, `UPDATE items SET banner_path = ? WHERE id = ?`, banner, id); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE items SET banner_path = ? WHERE id = ? AND user_id = ?`, banner, id, userID); err != nil {
 				return fmt.Errorf("apply changes: %w", err)
 			}
 			return nil
@@ -548,8 +548,8 @@ func bannerPart(it *Item, in string, byValue bool) (changePart, bool) {
 
 // trailerPart is the trailer part, shown by its link: it differs when the
 // link does or the thumbnail does (see imageDiffers). An incoming trailer
-// without link and thumbnail is none.
-func trailerPart(it *Item, in *plugin.Trailer, byValue bool) (changePart, bool) {
+// without link and thumbnail is none. it is user userID's item.
+func trailerPart(userID int64, it *Item, in *plugin.Trailer, byValue bool) (changePart, bool) {
 	if in == nil || (strings.TrimSpace(in.URL) == "" && strings.TrimSpace(in.ThumbnailURL) == "") {
 		return changePart{}, false
 	}
@@ -568,7 +568,7 @@ func trailerPart(it *Item, in *plugin.Trailer, byValue bool) (changePart, bool) 
 		change:  Change{Key: "trailer", Label: "Trailer", Stored: stored.URL, Incoming: tr.URL, StoredEmpty: it.Trailer == nil},
 		differs: stored.URL != tr.URL || thumbDiffers,
 		write: func(ctx context.Context, tx *sql.Tx) error {
-			if _, err := tx.ExecContext(ctx, `UPDATE items SET trailer_url = ?, trailer_thumb = ? WHERE id = ?`, tr.URL, tr.ThumbnailURL, id); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE items SET trailer_url = ?, trailer_thumb = ? WHERE id = ? AND user_id = ?`, tr.URL, tr.ThumbnailURL, id, userID); err != nil {
 				return fmt.Errorf("apply changes: %w", err)
 			}
 			return nil
@@ -674,7 +674,7 @@ func creditLabel(role, name, withName string) string {
 	return s
 }
 
-func creditsPart(it *Item, stored []SavedCredit, in []plugin.Credit) changePart {
+func creditsPart(userID int64, it *Item, stored []SavedCredit, in []plugin.Credit) changePart {
 	if err := checkCredits(in); err != nil {
 		return changePart{change: Change{Key: "credits", Label: "Credits"}, err: err}
 	}
@@ -717,7 +717,7 @@ func creditsPart(it *Item, stored []SavedCredit, in []plugin.Credit) changePart 
 		if _, err := tx.ExecContext(ctx, `DELETE FROM credits WHERE item_id = ?`, id); err != nil {
 			return fmt.Errorf("apply changes: %w", err)
 		}
-		return insertCredits(ctx, tx, id, pluginID, source, in)
+		return insertCredits(ctx, tx, userID, id, pluginID, source, in)
 	}
 	return p
 }

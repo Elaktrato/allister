@@ -42,7 +42,7 @@ func normalTitle(s string) string {
 
 type pairKey struct{ a, b int64 }
 
-// Duplicates lists the likely duplicate pairs of a plugin, external-id
+// Duplicates lists the likely duplicate pairs of the view user's items of a plugin, external-id
 // reasons first (then by item ids), without dismissed pairs.
 func (l *Library) Duplicates(ctx context.Context, pluginID string) ([]DuplicatePair, error) {
 	seen := map[pairKey]bool{}
@@ -59,7 +59,7 @@ func (l *Library) Duplicates(ctx context.Context, pluginID string) ([]DuplicateP
 		out = append(out, DuplicatePair{A: a, B: b, Reason: reason})
 	}
 	dismissed := map[pairKey]bool{}
-	if err := l.scanRows(ctx, `SELECT d.item_a, d.item_b FROM dismissed_duplicates d JOIN items i ON i.id = d.item_a WHERE i.plugin_id = ?`, []any{pluginID},
+	if err := l.scanRows(ctx, `SELECT d.item_a, d.item_b FROM dismissed_duplicates d JOIN items i ON i.id = d.item_a WHERE i.user_id = ? AND i.plugin_id = ?`, []any{l.userID, pluginID},
 		func(r *sql.Rows) error {
 			var k pairKey
 			if err := r.Scan(&k.a, &k.b); err != nil {
@@ -70,14 +70,16 @@ func (l *Library) Duplicates(ctx context.Context, pluginID string) ([]DuplicateP
 		}); err != nil {
 		return nil, err
 	}
+	// the unary + keeps b off the (user_id, plugin_id, kind) index: b is
+	// reached by its id from y, not scanned once per external id
 	if err := l.scanRows(ctx, `SELECT x.item_id, y.item_id, x.type
 FROM external_ids x
 JOIN external_ids y ON y.type = x.type AND y.value = x.value AND y.item_id > x.item_id
 JOIN items a ON a.id = x.item_id
 JOIN items b ON b.id = y.item_id
-WHERE a.plugin_id = ?1 AND b.plugin_id = ?1 AND a.kind = b.kind
+WHERE a.user_id = ?2 AND +b.user_id = ?2 AND a.plugin_id = ?1 AND b.plugin_id = ?1 AND a.kind = b.kind
   AND (EXISTS (SELECT 1 FROM entries WHERE item_id = a.id) OR EXISTS (SELECT 1 FROM entries WHERE item_id = b.id))
-ORDER BY x.type, x.item_id, y.item_id`, []any{pluginID},
+ORDER BY x.type, x.item_id, y.item_id`, []any{pluginID, l.userID},
 		func(r *sql.Rows) error {
 			var a, b int64
 			var typ string
@@ -100,7 +102,7 @@ ORDER BY x.type, x.item_id, y.item_id`, []any{pluginID},
 	groups := map[string][]cand{}
 	years := map[int64]float64{}
 	if err := l.scanRows(ctx, `SELECT f.item_id, f.num FROM item_fields f JOIN items i ON i.id = f.item_id
-WHERE i.plugin_id = ? AND f.key = 'year' AND f.num IS NOT NULL`, []any{pluginID},
+WHERE i.user_id = ? AND i.plugin_id = ? AND f.key = 'year' AND f.num IS NOT NULL`, []any{l.userID, pluginID},
 		func(r *sql.Rows) error {
 			var id int64
 			var y float64
@@ -115,7 +117,7 @@ WHERE i.plugin_id = ? AND f.key = 'year' AND f.num IS NOT NULL`, []any{pluginID}
 	hasYear := map[string]bool{}
 	titles := map[int64][]plugin.Title{}
 	if err := l.scanRows(ctx, `SELECT t.item_id, t.lang, t.text FROM item_titles t JOIN items i ON i.id = t.item_id
-WHERE i.plugin_id = ? ORDER BY t.rowid`, []any{pluginID},
+WHERE i.user_id = ? AND i.plugin_id = ? ORDER BY t.rowid`, []any{l.userID, pluginID},
 		func(r *sql.Rows) error {
 			var id int64
 			var t plugin.Title
@@ -128,7 +130,7 @@ WHERE i.plugin_id = ? ORDER BY t.rowid`, []any{pluginID},
 		return nil, err
 	}
 	fallbacks := map[string][]string{}
-	if err := l.scanRows(ctx, `SELECT i.id, i.kind, EXISTS (SELECT 1 FROM entries e WHERE e.item_id = i.id) FROM items i WHERE i.plugin_id = ? ORDER BY i.id`, []any{pluginID},
+	if err := l.scanRows(ctx, `SELECT i.id, i.kind, EXISTS (SELECT 1 FROM entries e WHERE e.item_id = i.id) FROM items i WHERE i.user_id = ? AND i.plugin_id = ? ORDER BY i.id`, []any{l.userID, pluginID},
 		func(r *sql.Rows) error {
 			var id int64
 			var kind string
@@ -191,8 +193,8 @@ WHERE i.plugin_id = ? ORDER BY t.rowid`, []any{pluginID},
 }
 
 // DismissDuplicate hides a pair from Duplicates for good. Either order; a
-// second dismissal is a no-op; the same id twice or an unknown item is
-// ErrInvalid.
+// second dismissal is a no-op; the same id twice is ErrInvalid, an unknown
+// item (or another user's) errUnknownItem (ErrInvalid and ErrNoEntry).
 func (l *Library) DismissDuplicate(ctx context.Context, a, b int64) error {
 	if a == b {
 		return invalid("an item is not a duplicate of itself")
@@ -201,11 +203,11 @@ func (l *Library) DismissDuplicate(ctx context.Context, a, b int64) error {
 		a, b = b, a
 	}
 	var n int
-	if err := l.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM items WHERE id IN (?, ?)`, a, b).Scan(&n); err != nil {
+	if err := l.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM items WHERE id IN (?, ?) AND user_id = ?`, a, b, l.userID).Scan(&n); err != nil {
 		return err
 	}
 	if n != 2 {
-		return invalid("unknown item")
+		return errUnknownItem
 	}
 	_, err := l.db.ExecContext(ctx, `INSERT OR IGNORE INTO dismissed_duplicates(item_a, item_b, dismissed_at)
 VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%SZ','now'))`, a, b)

@@ -94,7 +94,7 @@ func (s *server) notifyPageFor(ctx context.Context, p notifyPage) notifyPage {
 }
 
 func (s *server) fillNotify(ctx context.Context, p *notifyPage) error {
-	set := s.deps.Settings
+	set := s.setFor(ctx)
 	cfg, err := set.NotifyConfig(ctx)
 	if err != nil {
 		return err
@@ -116,10 +116,10 @@ func (s *server) fillNotify(ctx context.Context, p *notifyPage) error {
 	}
 	if sc := s.deps.SequelChecks; sc != nil {
 		p.CanCheck = true
-		p.SequelLine = sequelLine(sc.Status(ctx), set.TimeLocation(ctx))
+		p.SequelLine = sequelLine(sc.Status(ctx, set.UserID()), set.TimeLocation(ctx))
 	}
 	if s.deps.Notifier != nil {
-		if at, msg := s.deps.Notifier.LastDelivery(); !at.IsZero() {
+		if at, msg := s.deps.Notifier.LastDelivery(set.UserID()); !at.IsZero() {
 			p.LastAt = at.In(set.TimeLocation(ctx)).Format(backupTimeLayout)
 			p.LastError = msg
 		}
@@ -205,7 +205,7 @@ func (s *server) postNotifyTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	saved, err := s.deps.Settings.NotifyConfig(ctx)
+	saved, err := s.setFor(ctx).NotifyConfig(ctx)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -289,7 +289,7 @@ func (s *server) postNotifyTarget(w http.ResponseWriter, r *http.Request) {
 		if entered[sec.field] != "" {
 			continue
 		}
-		stored, err := s.deps.Settings.NotifySecret(ctx, sec.field)
+		stored, err := s.setFor(ctx).NotifySecret(ctx, sec.field)
 		if err != nil {
 			s.internalError(w, r, err)
 			return
@@ -313,7 +313,7 @@ func (s *server) postNotifyTarget(w http.ResponseWriter, r *http.Request) {
 	}
 	// one transaction: a failed write never leaves a new server with the old
 	// secret
-	if err := s.deps.Settings.SetNotifyTarget(ctx, cfg, entered); err != nil {
+	if err := s.setFor(ctx).SetNotifyTarget(ctx, cfg, entered); err != nil {
 		log.Printf("notification settings: %s", logSafe(err))
 		refuse("These settings could not be saved (see the log).")
 		return
@@ -333,7 +333,7 @@ func (s *server) postNotifyTypes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	cfg, err := s.deps.Settings.NotifyConfig(ctx)
+	cfg, err := s.setFor(ctx).NotifyConfig(ctx)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -345,7 +345,7 @@ func (s *server) postNotifyTypes(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg.Release, cfg.Import, cfg.Sync, cfg.Backup = release, f.Get("import") == "1", f.Get("sync") == "1", f.Get("backup") == "1"
 	cfg.Sequel = f.Get("sequel") == "1"
-	if err := s.deps.Settings.SetNotifyConfig(ctx, cfg); err != nil {
+	if err := s.setFor(ctx).SetNotifyConfig(ctx, cfg); err != nil {
 		s.internalError(w, r, err)
 		return
 	}
@@ -368,12 +368,12 @@ func (s *server) postNotifyClear(w http.ResponseWriter, r *http.Request) {
 		s.refuseNotify(w, r, "There is no such secret.", nil)
 		return
 	}
-	cfg, err := s.deps.Settings.NotifyConfig(ctx)
+	cfg, err := s.setFor(ctx).NotifyConfig(ctx)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
-	if err := s.deps.Settings.ClearNotifySecret(ctx, sec.field); err != nil {
+	if err := s.setFor(ctx).ClearNotifySecret(ctx, sec.field); err != nil {
 		s.internalError(w, r, err)
 		return
 	}
@@ -392,7 +392,7 @@ func (s *server) postNotifyTest(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	cfg, err := s.deps.Settings.NotifyConfig(r.Context())
+	cfg, err := s.setFor(r.Context()).NotifyConfig(r.Context())
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -403,7 +403,7 @@ func (s *server) postNotifyTest(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), testTimeout)
 	defer cancel()
-	if err := s.deps.Notifier.SendTest(ctx); err != nil {
+	if err := s.deps.Notifier.SendTest(ctx, requestUser(ctx)); err != nil {
 		msg := err.Error()
 		if errors.Is(err, context.DeadlineExceeded) {
 			msg = "the target did not answer in time"
@@ -424,7 +424,7 @@ func (s *server) postNotifySequelCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var note string
-	switch err := sc.CheckNow(r.Context()); {
+	switch err := sc.CheckNow(r.Context(), requestUser(r.Context())); {
 	case err == nil:
 		s.redirectNotify(w, r, "The sequel check was started.", "")
 		return

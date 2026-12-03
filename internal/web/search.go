@@ -408,7 +408,7 @@ func (s *server) listedResults(r *http.Request, m plugin.Manifest, k plugin.Kind
 			ids = append(ids, it.ID)
 		}
 	}
-	listed, err := s.listedLookup(r.Context(), m.ID, k.Key, si.ID, ids)
+	listed, err := s.listedLookup(r.Context(), requestUser(r.Context()), m.ID, k.Key, si.ID, ids)
 	if err != nil {
 		log.Printf("search %s/%s: listed results: %s", logSafe(m.ID), logSafe(si.ID), logSafe(err))
 		return nil

@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/allister/allister/internal/covers"
+	"github.com/allister/allister/internal/library"
+	"github.com/allister/allister/internal/plugin"
 	"github.com/allister/allister/internal/settings"
 )
 
@@ -126,5 +128,43 @@ func TestSweepCancelKeepsPreviousResult(t *testing.T) {
 	got, _ := e.set.CoverSweep(context.Background())
 	if got.Removed != 7 || got.Error != "" || !got.At.Equal(want.At) {
 		t.Fatalf("overwritten: %+v", got)
+	}
+}
+
+// The sweep counts the references of every user: a file only user 2's item
+// uses survives, and the result is stored in the sweeping user's settings.
+func TestSweepKeepsFilesOfEveryUser(t *testing.T) {
+	e := backupEnv(t)
+	ctx := context.Background()
+	if _, err := e.d.Exec(`INSERT INTO users(id, created_at) VALUES(2, '2026-12-03T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	kept := e.oldImage(t, "e", 10)
+	gone := e.oldImage(t, "f", 10)
+	two := library.New(e.d, e.reg).For(2)
+	d := plugin.ItemData{ItemSummary: plugin.ItemSummary{Source: "books", ID: "b-1", Kind: "book",
+		Titles: []plugin.Title{{Lang: "en", Text: "Two's"}}}}
+	id, err := two.AddToList(ctx, "book", "book", d, library.Entry{Status: library.Active})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.d.Exec(`UPDATE items SET cover_path = ? WHERE id = ?`, filepath.Base(kept), id); err != nil {
+		t.Fatal(err)
+	}
+	res, err := SweepImages(ctx, new(sync.Mutex), library.New(e.d, e.reg), e.set, e.covers, *e.now)
+	if err != nil || res.Removed != 1 {
+		t.Fatalf("sweep %+v, %v", res, err)
+	}
+	if _, err := os.Stat(kept); err != nil {
+		t.Fatalf("user 2's cover removed: %v", err)
+	}
+	if _, err := os.Stat(gone); !os.IsNotExist(err) {
+		t.Fatalf("unused file kept: %v", err)
+	}
+	if st, _ := settings.New(e.d).For(2).CoverSweep(ctx); !st.At.IsZero() {
+		t.Fatalf("stored in user 2's settings: %+v", st)
+	}
+	if st, _ := e.set.CoverSweep(ctx); st.Removed != 1 {
+		t.Fatalf("user 1's result %+v", st)
 	}
 }

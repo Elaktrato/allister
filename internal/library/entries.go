@@ -275,7 +275,7 @@ func (l *Library) AddToList(ctx context.Context, pluginID, kind string, d plugin
 		return 0, fmt.Errorf("add to list: %w", err)
 	}
 	defer tx.Rollback()
-	id, err := insertItem(ctx, tx, pluginID, kind, d, o.syncState, p)
+	id, err := insertItem(ctx, tx, l.userID, pluginID, kind, d, o.syncState, p)
 	if err != nil {
 		return 0, err
 	}
@@ -316,7 +316,7 @@ func (l *Library) UpsertEntry(ctx context.Context, e Entry, opts ...EntryOption)
 	if err != nil {
 		return err
 	}
-	old, err := entryTx(ctx, tx, e.ItemID)
+	old, err := entryTx(ctx, tx, l.userID, e.ItemID)
 	if err != nil {
 		return err
 	}
@@ -367,19 +367,19 @@ func (l *Library) CreateEntry(ctx context.Context, e Entry) error {
 }
 
 // Entry returns the item's entry with the values of its active progress keys,
-// or nil, nil when the item has no entry.
+// or nil, nil when the item has no entry (or is another user's).
 func (l *Library) Entry(ctx context.Context, itemID int64) (*Entry, error) {
-	return loadEntry(ctx, l.db, itemID)
+	return loadEntry(ctx, l.db, l.userID, itemID)
 }
 
-// loadEntry reads the item's entry through q (a database or a transaction) and
-// returns nil, nil when the item has no entry.
-func loadEntry(ctx context.Context, q queryer, itemID int64) (*Entry, error) {
+// loadEntry reads user userID's entry of the item through q (a database or a
+// transaction) and returns nil, nil when the item has no entry.
+func loadEntry(ctx context.Context, q queryer, userID, itemID int64) (*Entry, error) {
 	e := Entry{ItemID: itemID, Progress: map[string]float64{}}
 	var pk string
 	var st stateScan
 	err := q.QueryRowContext(ctx, `SELECT `+stateCols+`, i.progress_keys
-		FROM `+viewEntryState+` e JOIN items i ON i.id = e.item_id WHERE e.item_id = ?`, itemID).
+		FROM `+viewEntryState+` e JOIN items i ON i.id = e.item_id WHERE e.item_id = ? AND i.user_id = ?`, itemID, userID).
 		Scan(append(st.dest(&e), &pk)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -449,14 +449,20 @@ func (e *Entry) fill(status string, rating sql.NullInt64, started, finished sql.
 // progress values (active and retained), so a later entry starts from zero;
 // its events stay with the item, without a run. The item stays,
 // but leaves its series (a part always has an entry); the series is
-// renumbered, and removed with its last part unless it holds own data (see renumberSeries). The item's dismissed needs-attention problems are cleared. It is a no-op (nil) when the item has no entry or does not exist.
+// renumbered, and removed with its last part unless it holds own data (see renumberSeries). The item's dismissed needs-attention problems are cleared. It is a no-op (nil) when the item has no entry or does not exist (or is another user's).
 func (l *Library) RemoveEntry(ctx context.Context, itemID int64) error {
 	tx, err := l.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("remove entry: %w", err)
 	}
 	defer tx.Rollback()
-	if err := removeEntryTx(ctx, tx, itemID); err != nil {
+	switch err := ownedItem(ctx, tx, l.userID, itemID); {
+	case errors.Is(err, ErrNoEntry):
+		return nil
+	case err != nil:
+		return err
+	}
+	if err := removeEntryTx(ctx, tx, l.userID, itemID); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -465,8 +471,10 @@ func (l *Library) RemoveEntry(ctx context.Context, itemID int64) error {
 	return nil
 }
 
-// removeEntryTx is RemoveEntry inside tx.
-func removeEntryTx(ctx context.Context, tx *sql.Tx, itemID int64) error {
+// removeEntryTx is RemoveEntry of user userID's item inside tx. The caller
+// has verified the item's ownership (ownedItem) in tx; the child-table
+// statements below are keyed by it.
+func removeEntryTx(ctx context.Context, tx *sql.Tx, userID, itemID int64) error {
 	var seriesID int64
 	switch err := tx.QueryRowContext(ctx, `SELECT series_id FROM series_parts WHERE item_id = ?`, itemID).Scan(&seriesID); {
 	case errors.Is(err, sql.ErrNoRows):
@@ -476,7 +484,7 @@ func removeEntryTx(ctx context.Context, tx *sql.Tx, itemID int64) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM series_parts WHERE item_id = ?`, itemID); err != nil {
 			return fmt.Errorf("remove entry: %w", err)
 		}
-		if _, err := renumberSeries(ctx, tx, seriesID); err != nil {
+		if _, err := renumberSeries(ctx, tx, userID, seriesID); err != nil {
 			return fmt.Errorf("remove entry: %w", err)
 		}
 	}

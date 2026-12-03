@@ -44,7 +44,7 @@ func (s *server) getPerson(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	p, err := s.deps.Library.Person(ctx, id)
+	p, err := s.libFor(ctx).Person(ctx, id)
 	if err != nil {
 		log.Printf("person %d: %v", id, err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -60,7 +60,7 @@ func (s *server) getPerson(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r = withNavPlugin(r, p.PluginID) // the sidebar highlights the person's plugin
-	apps, err := s.deps.Library.Appearances(ctx, id)
+	apps, err := s.libFor(ctx).Appearances(ctx, id)
 	if err != nil {
 		log.Printf("person %d appearances: %v", id, err)
 		http.Error(w, "internal error", http.StatusInternalServerError)

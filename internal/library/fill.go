@@ -59,12 +59,12 @@ func (l *Library) FillFromSource(ctx context.Context, itemID int64, in plugin.It
 		return nil, err
 	}
 	if withCredits && len(credits) > 0 {
-		added, err := fillCredits(ctx, tx, it, credits)
+		added, err := fillCredits(ctx, tx, l.userID, it, credits)
 		if err != nil {
 			return nil, err
 		}
 		if added > 0 && len(applied) == 0 {
-			if _, err := tx.ExecContext(ctx, `UPDATE items SET updated_at = `+nowSQL+` WHERE id = ?`, itemID); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE items SET updated_at = `+nowSQL+` WHERE id = ? AND user_id = ?`, itemID, l.userID); err != nil {
 				return nil, fmt.Errorf("fill from source: %w", err)
 			}
 		}
@@ -271,8 +271,8 @@ func fillCreditKey(role, detail, personID, withID, withRole string) string {
 // fillCreditKey) after its stored ones, up to maxCredits, and returns how
 // many it wrote. People already stored are left as they are; only new ones
 // are inserted. The incoming credits are already validated.
-func fillCredits(ctx context.Context, tx *sql.Tx, it *Item, in []plugin.Credit) (int, error) {
-	stored, err := loadCredits(ctx, tx, it.ID)
+func fillCredits(ctx context.Context, tx *sql.Tx, userID int64, it *Item, in []plugin.Credit) (int, error) {
+	stored, err := loadCredits(ctx, tx, userID, it.ID)
 	if err != nil {
 		return 0, err
 	}
@@ -307,7 +307,7 @@ func fillCredits(ctx context.Context, tx *sql.Tx, it *Item, in []plugin.Credit) 
 	if len(stored) > 0 {
 		next = stored[len(stored)-1].Seq + 1
 	}
-	if err := insertCreditsFrom(ctx, tx, it.ID, it.PluginID, it.Source, add, next, ensurePerson); err != nil {
+	if err := insertCreditsFrom(ctx, tx, userID, it.ID, it.PluginID, it.Source, add, next, ensurePerson); err != nil {
 		return 0, err
 	}
 	return len(add), nil

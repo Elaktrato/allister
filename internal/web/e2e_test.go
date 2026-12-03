@@ -36,7 +36,7 @@ func newE2EEnv(t *testing.T) *env {
 	e := newEnv(t)
 	reg := animeRegistry(t, e.set, searchProvider{e.fp})
 	_, e.h = newServer(Deps{
-		Settings: e.set, Jobs: e.jobs, SyncJobs: testSyncJobs(), CoversDir: e.covers,
+		Settings: e.setStore, Jobs: e.jobs, SyncJobs: testSyncJobs(), CoversDir: e.covers,
 		Registry: reg, Library: library.New(e.d, reg),
 	}, func() time.Time { return *e.now })
 	return e
@@ -117,7 +117,7 @@ func TestManualEntryAndPersonFlow(t *testing.T) {
 	}
 	raw, _ := json.Marshal(e.jobs.got[0].Payload)
 	sync := jobs.SyncItem(jobs.SyncDeps{
-		Library: e.lib, Registry: e.reg, HTTP: imgs.Client(), CoversDir: e.covers,
+		Library: library.New(e.d, e.reg), Registry: e.reg, HTTP: imgs.Client(), CoversDir: e.covers,
 	})
 	if err := sync(context.Background(), raw); err != nil {
 		t.Fatal(err)
@@ -258,7 +258,7 @@ func TestMatchFlowEndToEnd(t *testing.T) {
 	}
 	raw, _ := json.Marshal(e.jobs.got[0].Payload)
 	sync := jobs.SyncItem(jobs.SyncDeps{
-		Library: e.lib, Registry: e.reg, HTTP: imgs.Client(), CoversDir: e.covers,
+		Library: library.New(e.d, e.reg), Registry: e.reg, HTTP: imgs.Client(), CoversDir: e.covers,
 	})
 	if err := sync(context.Background(), raw); err != nil {
 		t.Fatal(err)

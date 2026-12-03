@@ -1,0 +1,921 @@
+package web
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/allister/allister/internal/auth"
+	"github.com/allister/allister/internal/library"
+	"github.com/allister/allister/internal/plugin"
+)
+
+// The user scope tests: a second user (phase 2 creates them; here a row and a
+// session inserted directly) walks the routes against user 1's data and must
+// see and change nothing of it.
+
+// secretMark is in every name of user 1's fixture (titles, list, tag,
+// series, goal, person, import file, cover); no response to user 2 may
+// contain it.
+const secretMark = "u1secret"
+
+// addUser inserts user id.
+func (e *env) addUser(t *testing.T, id int64) {
+	t.Helper()
+	if _, err := e.d.Exec(`INSERT INTO users(id, created_at) VALUES (?, '2026-12-03T00:00:00Z')`, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// sessionOf returns a session cookie of user id.
+func (e *env) sessionOf(t *testing.T, id int64) *http.Cookie {
+	t.Helper()
+	tok, err := e.acc.CreateSession(context.Background(), id, "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &http.Cookie{Name: sessionCookieName, Value: tok}
+}
+
+// as serves a request with cookie c (a page request for GET).
+func (e *env) as(c *http.Cookie, method, target string, form url.Values) *httptest.ResponseRecorder {
+	var r *http.Request
+	if method == http.MethodGet {
+		r = htmlReq(target)
+	} else {
+		r = formReq(method, target, form)
+	}
+	if c != nil {
+		r.AddCookie(c)
+	}
+	return e.serve(r)
+}
+
+// userOneFixture is user 1's data the scope tests point user 2 at.
+type userOneFixture struct {
+	show, book       int64 // a tv show with an upcoming airing, a finished book
+	run              int64 // the book's run
+	list, tag, goal  int64
+	person           int64
+	seriesUID        string
+	showSID, bookSID string // source ids
+}
+
+// seedUserOne fills user 1's library: two plugins, entries, a run, a cover,
+// credits, a list, a tag, a series, a goal and an import, every name
+// carrying secretMark.
+func seedUserOne(t *testing.T, e *env) *userOneFixture {
+	t.Helper()
+	ctx := context.Background()
+	f := &userOneFixture{showSID: "u1s", bookSID: "u1b"}
+	f.show = e.addFixture(t, "tv", "show", tvShow(f.showSID, "U1Secret Show"), library.Entry{Status: library.Active})
+	f.book = e.addFixture(t, "book", "book", bookItem(f.bookSID, "U1Secret Book"),
+		library.Entry{Status: library.Completed, Rating: ip(8), StartedOn: day(2026, 1, 1), FinishedOn: day(2026, 1, 1)})
+	if err := e.lib.SaveSchedule(ctx, f.show, []library.Airing{{Number: 3, AirsAt: e.now.Add(2 * time.Hour)}}, *e.now); err != nil {
+		t.Fatal(err)
+	}
+	runs, err := e.lib.Runs(ctx, f.book)
+	if err != nil || len(runs) == 0 {
+		t.Fatalf("runs %v %v", runs, err)
+	}
+	f.run = runs[0].ID
+	if _, err := e.d.Exec(`UPDATE items SET cover_path = 'u1secret-cover.jpg' WHERE id = ?`, f.book); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.lib.SaveCredits(ctx, f.book, []plugin.Credit{{Role: "author", Person: plugin.PersonRef{ID: "p1", Name: "U1Secret Person"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.d.QueryRow(`SELECT id FROM people WHERE name = 'U1Secret Person'`).Scan(&f.person); err != nil {
+		t.Fatal(err)
+	}
+	l, err := e.lib.CreateList(ctx, "U1Secret List")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.list = l.ID
+	if err := e.lib.AddToCustomList(ctx, f.list, f.book); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.lib.SetEntryTags(ctx, f.book, []string{"u1secret-tag"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.d.QueryRow(`SELECT id FROM user_tags WHERE name = 'u1secret-tag'`).Scan(&f.tag); err != nil {
+		t.Fatal(err)
+	}
+	ser, err := e.lib.CreateSeries(ctx, f.book, "U1Secret Series")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.seriesUID = ser.UID
+	g, err := e.lib.SaveGoal(ctx, library.Goal{Year: 2026, PluginID: "book", Metric: library.GoalFinished, Target: 2, Label: "U1Secret Goal"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.goal = g.ID
+	if _, err := e.d.Exec(`INSERT INTO imports(filename, state, total, plugin_id, importer_id, user_id) VALUES ('u1secret.csv', 'done', 1, 'book', 'books-csv', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// userOneDump renders every row that belongs to user 1 (root rows with
+// user_id 1, child rows of user 1's items, runs, lists, series and imports,
+// every settings key but user 2's, the jobs of no other user), sorted, for
+// before/after checks. Sessions are left out: a request renews its own.
+func userOneDump(t *testing.T, d *sql.DB) string {
+	t.Helper()
+	const u1Items = `(SELECT id FROM items WHERE user_id = 1)`
+	where := map[string]string{
+		"settings":             `key NOT GLOB 'u.2.*'`,
+		"jobs":                 `COALESCE(json_extract(payload_json, '$.user_id'), 1) = 1`,
+		"dismissed_duplicates": `item_a IN ` + u1Items,
+		"list_items":           `list_id IN (SELECT id FROM lists WHERE user_id = 1)`,
+		"series_fields":        `series_id IN (SELECT id FROM series WHERE user_id = 1)`,
+		"series_parts":         `series_id IN (SELECT id FROM series WHERE user_id = 1)`,
+		"run_progress":         `run_id IN (SELECT id FROM entry_runs WHERE item_id IN ` + u1Items + `)`,
+		"unit_notes":           `run_id IN (SELECT id FROM entry_runs WHERE item_id IN ` + u1Items + `)`,
+		"import_rows":          `import_id IN (SELECT id FROM imports WHERE user_id = 1)`,
+	}
+	skip := map[string]bool{"sessions": true, "sqlite_sequence": true, "goose_db_version": true}
+	rows, err := d.Query(`SELECT m.name, group_concat(p.name, ',') FROM sqlite_master m JOIN pragma_table_info(m.name) p
+		WHERE m.type = 'table' GROUP BY m.name ORDER BY m.name`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tables := map[string][]string{}
+	var names []string
+	for rows.Next() {
+		var n, cols string
+		if err := rows.Scan(&n, &cols); err != nil {
+			t.Fatal(err)
+		}
+		tables[n] = strings.Split(cols, ",")
+		names = append(names, n)
+	}
+	if err := rows.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, n := range names {
+		if skip[n] {
+			continue
+		}
+		cond, ok := where[n]
+		if !ok {
+			cond = "1"
+			for _, c := range tables[n] {
+				switch c {
+				case "user_id":
+					cond = "user_id = 1"
+				case "item_id":
+					if cond == "1" {
+						cond = "item_id IN " + u1Items
+					}
+				}
+			}
+		}
+		rs, err := d.Query(`SELECT * FROM "` + n + `" WHERE ` + cond)
+		if err != nil {
+			t.Fatalf("%s: %v", n, err)
+		}
+		cols, _ := rs.Columns()
+		for rs.Next() {
+			vals := make([]any, len(cols))
+			ptrs := make([]any, len(cols))
+			for i := range vals {
+				ptrs[i] = &vals[i]
+			}
+			if err := rs.Scan(ptrs...); err != nil {
+				t.Fatal(err)
+			}
+			parts := make([]string, len(vals))
+			for i, v := range vals {
+				if b, ok := v.([]byte); ok {
+					v = string(b)
+				}
+				parts[i] = fmt.Sprintf("%s=%v", cols[i], v)
+			}
+			out = append(out, n+": "+strings.Join(parts, " "))
+		}
+		if err := rs.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sort.Strings(out)
+	return strings.Join(out, "\n")
+}
+
+// assertUserOneUnchanged compares user 1's rows with before.
+func assertUserOneUnchanged(t *testing.T, d *sql.DB, before, what string) {
+	t.Helper()
+	if got := userOneDump(t, d); got != before {
+		a, b := strings.Split(before, "\n"), strings.Split(got, "\n")
+		in := map[string]bool{}
+		for _, l := range b {
+			in[l] = true
+		}
+		var diff []string
+		for _, l := range a {
+			if !in[l] {
+				diff = append(diff, "- "+l)
+			}
+		}
+		was := map[string]bool{}
+		for _, l := range a {
+			was[l] = true
+		}
+		for _, l := range b {
+			if !was[l] {
+				diff = append(diff, "+ "+l)
+			}
+		}
+		t.Fatalf("%s changed user 1's rows:\n%s", what, strings.Join(diff, "\n"))
+	}
+}
+
+// userOneJobs reports enqueued jobs of user 1 (payload user_id 1).
+var userOneJob = regexp.MustCompile(`"(user_id|UserID)":1[,}]`)
+
+func (e *env) userOneJobs(t *testing.T) []string {
+	t.Helper()
+	e.jobs.mu.Lock()
+	defer e.jobs.mu.Unlock()
+	var out []string
+	for _, j := range e.jobs.got {
+		b, err := json.Marshal(j.Payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if userOneJob.Match(b) {
+			out = append(out, j.Kind+" "+string(b))
+		}
+	}
+	return out
+}
+
+// TestGuardAlwaysSetsUser: every request behind the guard carries a user:
+// user 1 without an access store and in open mode, the session's user in
+// password mode.
+func TestGuardAlwaysSetsUser(t *testing.T) {
+	probe := func(w http.ResponseWriter, r *http.Request) {
+		id, ok := auth.UserID(r.Context())
+		fmt.Fprintf(w, "%d %v", id, ok)
+	}
+	check := func(t *testing.T, h http.Handler, r *http.Request, want string) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != 200 || rec.Body.String() != want {
+			t.Errorf("%s: %d %q, want %q", r.URL, rec.Code, rec.Body.String(), want)
+		}
+	}
+	// no access store (tests of other features)
+	e := newEnv(t)
+	s, h := newServer(Deps{Settings: e.srv.deps.Settings, Registry: e.reg, Library: e.srv.deps.Library}, time.Now)
+	s.mux.HandleFunc("GET /probe-user", probe)
+	check(t, h, httptest.NewRequest("GET", "/probe-user", nil), "1 true")
+
+	e.srv.mux.HandleFunc("GET /probe-user", probe)
+	check(t, e.h, httptest.NewRequest("GET", "/probe-user", nil), "1 true") // open mode
+	e.lock(t)
+	e.addUser(t, 2)
+	check(t, e.h, withCookie(httptest.NewRequest("GET", "/probe-user", nil), e.login(t)), "1 true")
+	check(t, e.h, withCookie(httptest.NewRequest("GET", "/probe-user", nil), e.sessionOf(t, 2)), "2 true")
+}
+
+// TestCalendarFeedIsTheTokensUser: in password mode the feed under user 2's
+// token is user 2's, not user 1's.
+func TestCalendarFeedIsTheTokensUser(t *testing.T) {
+	e := newFixtureEnv(t).env
+	f := seedUserOne(t, e)
+	e.lock(t)
+	e.addUser(t, 2)
+	ctx := context.Background()
+	u2 := library.New(e.d, e.reg).For(2)
+	show, err := u2.AddToList(ctx, "tv", "show", tvShow("u2s", "Second Show"), library.Entry{Status: library.Active})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := u2.SaveSchedule(ctx, show, []library.Airing{{Number: 4, AirsAt: e.now.Add(3 * time.Hour)}}, *e.now); err != nil {
+		t.Fatal(err)
+	}
+	tok2, err := e.acc.NewCalendarToken(ctx, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok1, err := e.acc.CalendarToken(ctx, auth.OwnerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.jobs.got = nil
+	rec := e.serve(httptest.NewRequest("GET", "/calendar.ics?token="+url.QueryEscape(tok2), nil))
+	if rec.Code != 200 {
+		t.Fatalf("user 2's feed: %d", rec.Code)
+	}
+	b := rec.Body.String()
+	mustContain(t, b, "SUMMARY:Second Show — Episode 4")
+	if strings.Contains(strings.ToLower(b), secretMark) || strings.Contains(b, "UID:"+idStr(f.show)+"-") {
+		t.Errorf("user 2's feed shows user 1's releases:\n%s", b)
+	}
+	if j := e.userOneJobs(t); len(j) > 0 {
+		t.Errorf("user 2's feed enqueued user 1's jobs: %v", j)
+	}
+	rec = e.serve(httptest.NewRequest("GET", "/calendar.ics?token="+url.QueryEscape(tok1), nil))
+	b = rec.Body.String()
+	mustContain(t, b, "UID:"+idStr(f.show)+"-3@allister")
+	mustNotContain(t, b, "Second Show")
+}
+
+// userTwoEnv is a password-mode fixture env with user 1's data and a session
+// of user 2.
+func userTwoEnv(t *testing.T) (*env, *userOneFixture, *http.Cookie) {
+	t.Helper()
+	e := newFixtureEnv(t).env
+	f := seedUserOne(t, e)
+	e.lock(t)
+	e.addUser(t, 2)
+	return e, f, e.sessionOf(t, 2)
+}
+
+// TestUserTwoSessionSeesNothingOfUserOne: user 2's pages show none of user
+// 1's titles, lists, tags, series, goals, people, imports or covers.
+func TestUserTwoSessionSeesNothingOfUserOne(t *testing.T) {
+	e, _, c2 := userTwoEnv(t)
+	for _, target := range []string{"/", "/tv", "/book", "/stats", "/review/2026", "/calendar", "/settings/tags", "/lists",
+		"/goals", "/settings/import", "/book/attention", "/book/duplicates", "/settings/plugins/book", "/book?view=series", "/tv?q=Secret"} {
+		rec := e.as(c2, "GET", target, nil)
+		if rec.Code != 200 {
+			t.Errorf("GET %s as user 2: %d", target, rec.Code)
+			continue
+		}
+		if b := strings.ToLower(rec.Body.String()); strings.Contains(b, secretMark) {
+			t.Errorf("GET %s as user 2 shows user 1's data", target)
+		}
+	}
+	// user 1 still sees its own
+	c1 := e.sessionOf(t, 1)
+	for _, target := range []string{"/book", "/lists", "/settings/tags", "/goals", "/settings/import"} {
+		if b := strings.ToLower(e.as(c1, "GET", target, nil).Body.String()); !strings.Contains(b, secretMark) {
+			t.Errorf("GET %s as user 1 lost its data", target)
+		}
+	}
+	// the backup download is user 2's library
+	rec := e.as(c2, "GET", "/settings/backup/download", nil)
+	if rec.Code != 200 {
+		t.Fatalf("download: %d", rec.Code)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(rec.Body.Bytes()), int64(rec.Body.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, zf := range zr.File {
+		rc, err := zf.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(rc)
+		rc.Close()
+		if strings.Contains(strings.ToLower(string(b)), secretMark) {
+			t.Errorf("user 2's backup %s holds user 1's data", zf.Name)
+		}
+	}
+}
+
+// TestOtherUsersIDsAnswerNotFound: user 2 naming user 1's ids gets
+// not-found and changes nothing.
+func TestOtherUsersIDsAnswerNotFound(t *testing.T) {
+	e, f, c2 := userTwoEnv(t)
+	ctx := context.Background()
+	u2 := library.New(e.d, e.reg).For(2)
+	own, err := u2.AddToList(ctx, "book", "book", bookItem("u2b", "Second Book"), library.Entry{Status: library.Active})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownList, err := u2.CreateList(ctx, "Second List")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := userOneDump(t, e.d)
+	item, run, list := idStr(f.book), idStr(f.run), idStr(f.list)
+	for _, tc := range []struct {
+		method, target string
+		form           url.Values
+	}{
+		{"GET", "/list/" + item + "/edit", nil},
+		{"GET", "/list/" + item + "/runs/" + run + "/edit", nil},
+		{"GET", "/list/" + item + "/runs/" + run + "/timeline", nil},
+		{"GET", "/lists/" + list, nil},
+		{"GET", "/book/series/" + f.seriesUID, nil},
+		{"GET", "/people/" + idStr(f.person), nil},
+		{"POST", "/list/" + item + "/increment", url.Values{}},
+		{"POST", "/list/" + item + "/watched", url.Values{}},
+		{"POST", "/list/" + item + "/edit", url.Values{"status": {"dropped"}, "notes": {"x"}}},
+		{"POST", "/list/" + item + "/remove", url.Values{}},
+		{"POST", "/list/" + item + "/runs", url.Values{}},
+		{"POST", "/list/" + item + "/runs/" + run + "/delete", url.Values{}},
+		{"POST", "/list/" + item + "/runs/" + run + "/notes/pages/1", url.Values{"body": {"x"}}},
+		{"POST", "/list/" + item + "/lists", url.Values{"shown": {idStr(ownList.ID)}, "member": {idStr(ownList.ID)}}},
+		{"POST", "/lists/" + list, url.Values{"name": {"Taken"}}},
+		{"POST", "/lists/" + list + "/delete", url.Values{}},
+		{"POST", "/lists/" + list + "/items", url.Values{"item": {idStr(own)}}},
+		{"POST", "/lists/" + list + "/items/" + item + "/delete", url.Values{}},
+		{"POST", "/settings/tags/" + idStr(f.tag), url.Values{"name": {"taken"}}},
+		{"POST", "/settings/tags/" + idStr(f.tag) + "/delete", url.Values{}},
+		{"POST", "/goals/" + idStr(f.goal) + "/delete", url.Values{}},
+		{"POST", "/book/series/" + f.seriesUID + "/rename", url.Values{"title": {"Taken"}}},
+		{"POST", "/book/series/" + f.seriesUID + "/delete", url.Values{}},
+		{"POST", "/book/attention/" + item, url.Values{"problem": {"no-cover"}}},
+	} {
+		rec := e.as(c2, tc.method, tc.target, tc.form)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s %s as user 2: %d, want 404", tc.method, tc.target, rec.Code)
+		}
+		if strings.Contains(strings.ToLower(rec.Body.String()), secretMark) {
+			t.Errorf("%s %s as user 2 shows user 1's data", tc.method, tc.target)
+		}
+	}
+	// links from user 2's own rows to user 1's are refused too
+	for _, tc := range []struct {
+		target string
+		form   url.Values
+	}{
+		{"/list/" + idStr(own) + "/lists", url.Values{"shown": {list}, "member": {list}}},
+		{"/lists/" + idStr(ownList.ID) + "/items", url.Values{"item": {item}}},
+		{"/book/bulk", url.Values{"ids": {item}, "action": {"remove"}, "confirm": {"1"}}},
+		{"/book/merge", url.Values{"keep": {idStr(own)}, "drop": {item}, "a": {idStr(own)}, "b": {item}}},
+	} {
+		rec := e.as(c2, "POST", tc.target, tc.form)
+		if rec.Code >= 500 || strings.Contains(strings.ToLower(rec.Body.String()), secretMark) {
+			t.Errorf("POST %s as user 2: %d %s", tc.target, rec.Code, rec.Body.String())
+		}
+	}
+	var n int
+	if err := e.d.QueryRow(`SELECT COUNT(*) FROM list_items WHERE list_id = ?`, ownList.ID).Scan(&n); err != nil || n != 0 {
+		t.Errorf("user 2's list holds %d items (%v), want none of user 1's", n, err)
+	}
+	assertUserOneUnchanged(t, e.d, before, "user 2's requests")
+	if j := e.userOneJobs(t); len(j) > 0 {
+		t.Errorf("user 2 enqueued user 1's jobs: %v", j)
+	}
+}
+
+// TestNoUserSeesNothing: a request that reaches the handlers without a user
+// (the guard bypassed) reads nothing and writes nothing.
+func TestNoUserSeesNothing(t *testing.T) {
+	e := newFixtureEnv(t).env
+	f := seedUserOne(t, e)
+	before := userOneDump(t, e.d)
+	serveRaw := func(r *http.Request) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		e.srv.mux.ServeHTTP(rec, r)
+		return rec
+	}
+	for _, target := range []string{"/book", "/tv", "/lists", "/settings/tags", "/goals"} {
+		rec := serveRaw(htmlReq(target))
+		if strings.Contains(strings.ToLower(rec.Body.String()), secretMark) {
+			t.Errorf("GET %s without a user shows user 1's data (%d)", target, rec.Code)
+		}
+	}
+	for _, tc := range []struct {
+		target string
+		form   url.Values
+	}{
+		{"/list/" + idStr(f.book) + "/increment", url.Values{}},
+		{"/list/" + idStr(f.book) + "/edit", url.Values{"status": {"dropped"}}},
+		{"/lists", url.Values{"name": {"Nobody's"}}},
+		{"/settings/tags/" + idStr(f.tag) + "/delete", url.Values{}},
+		{"/goals/" + idStr(f.goal) + "/delete", url.Values{}},
+		{"/settings/time-zone", url.Values{"time_zone": {"Europe/Berlin"}}},
+	} {
+		rec := serveRaw(formReq("POST", tc.target, tc.form))
+		if rec.Code < 400 {
+			t.Errorf("POST %s without a user: %d, want a refusal", tc.target, rec.Code)
+		}
+	}
+	assertUserOneUnchanged(t, e.d, before, "requests without a user")
+	var n int
+	if err := e.d.QueryRow(`SELECT COUNT(*) FROM lists WHERE name = 'Nobody''s'`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("a list without a user: %d %v", n, err)
+	}
+}
+
+// routeTarget fills a route pattern with user 1's ids.
+func routeTarget(pattern string, f *userOneFixture) (method, path string) {
+	method, path, _ = strings.Cut(pattern, " ")
+	seg := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	plugin := ""
+	if len(seg) > 0 && (seg[0] == "tv" || seg[0] == "book") {
+		plugin = seg[0]
+	}
+	for i, s := range seg {
+		prev := ""
+		if i > 0 {
+			prev = seg[i-1]
+		}
+		switch {
+		case s == "{$}":
+			seg[i] = ""
+		case strings.HasSuffix(s, "...}"):
+			seg[i] = "x"
+		case s == "{source}":
+			seg[i] = map[string]string{"tv": "tvdata", "book": "books", "": "tvdata"}[plugin]
+		case s == "{id}":
+			switch {
+			case plugin != "": // a source id
+				seg[i] = map[string]string{"tv": f.showSID, "book": f.bookSID}[plugin]
+			case prev == "list":
+				seg[i] = idStr(f.book)
+			case prev == "lists":
+				seg[i] = idStr(f.list)
+			case prev == "goals":
+				seg[i] = idStr(f.goal)
+			case prev == "tags":
+				seg[i] = idStr(f.tag)
+			case prev == "people":
+				seg[i] = idStr(f.person)
+			case prev == "plugins":
+				seg[i] = "book"
+			default:
+				seg[i] = "1"
+			}
+		case s == "{uid}":
+			seg[i] = f.seriesUID
+		case s == "{run}":
+			seg[i] = idStr(f.run)
+		case s == "{item}":
+			seg[i] = idStr(f.book)
+		case s == "{key}":
+			seg[i] = "pages"
+		case s == "{year}":
+			seg[i] = "2026"
+		case strings.HasPrefix(s, "{"):
+			seg[i] = "x"
+		}
+	}
+	path = "/" + strings.Join(seg, "/")
+	if strings.HasSuffix(path, "/") && path != "/" {
+		path += "x"
+	}
+	return method, path
+}
+
+// walkSkipped are the routes no walk requests: the login and the logouts
+// (they end the walking session) and the password lock's switches, which
+// change the instance's access for everyone (admin-only in phase 2).
+var walkSkipped = map[string]bool{"POST /login": true, "POST /logout": true, "POST /logout/all": true,
+	"POST /settings/security/enable": true, "POST /settings/security/password": true, "POST /settings/security/disable": true}
+
+// walkRoutes requests every route of e with user 1's ids in the path, the
+// query and the form through serve; no response may show user 1's data or
+// answer 5xx, and user 1's rows stay as they were.
+func walkRoutes(t *testing.T, e *env, f *userOneFixture, who string, serve func(method, target string, form url.Values) *httptest.ResponseRecorder) {
+	t.Helper()
+	before := userOneDump(t, e.d)
+	ids := url.Values{}
+	for _, k := range []string{"id", "item", "ids", "a", "b", "keep", "drop", "items", "parent", "link", "series", "list", "lists", "member", "shown", "goal", "tag", "run"} {
+		ids[k] = []string{idStr(f.book), idStr(f.show), idStr(f.list)}
+	}
+	ids.Set("uid", f.seriesUID)
+	ids.Set("q", "Secret")
+	ids.Set("plugin", "book")
+	ids.Set("confirm", "1")
+	walked := 0
+	for _, p := range e.srv.mux.patterns {
+		if walkSkipped[p] {
+			continue
+		}
+		method, path := routeTarget(p, f)
+		target := path
+		var form url.Values
+		if method == http.MethodGet {
+			target += "?" + ids.Encode()
+		} else {
+			form = ids
+		}
+		rec := serve(method, target, form)
+		walked++
+		if loc := rec.Header().Get("Location"); strings.HasPrefix(loc, "/login") || rec.Header().Get("HX-Redirect") != "" && strings.HasPrefix(rec.Header().Get("HX-Redirect"), "/login") {
+			t.Fatalf("%s logged %s out", p, who)
+		}
+		if rec.Code >= 500 {
+			t.Errorf("%s as %s: %d %s", p, who, rec.Code, strings.TrimSpace(rec.Body.String()))
+		}
+		body := strings.ToLower(rec.Body.String() + rec.Header().Get("Location"))
+		if strings.Contains(body, secretMark) {
+			t.Errorf("%s as %s shows user 1's data", p, who)
+		}
+		for _, link := range []string{"/list/" + idStr(f.book) + "/", "/lists/" + idStr(f.list) + `"`, "/series/" + f.seriesUID} {
+			if strings.Contains(rec.Body.String(), link) && !strings.Contains(target, link) {
+				t.Errorf("%s as %s links user 1's %s", p, who, link)
+			}
+		}
+	}
+	if walked < 100 {
+		t.Fatalf("walked only %d routes", walked)
+	}
+	for _, p := range []string{"GET /settings/security", "POST /settings/security/calendar"} {
+		if !slices.Contains(e.srv.mux.patterns, p) {
+			t.Errorf("the walk misses %s", p)
+		}
+	}
+	assertUserOneUnchanged(t, e.d, before, who+"'s walk")
+	if j := e.userOneJobs(t); len(j) > 0 {
+		t.Errorf("%s enqueued user 1's jobs: %v", who, j)
+	}
+}
+
+// TestUserTwoWalksEveryRoute: user 2 walks every route against user 1's
+// data.
+func TestUserTwoWalksEveryRoute(t *testing.T) {
+	e, f, c2 := userTwoEnv(t)
+	walkRoutes(t, e, f, "user 2", func(method, target string, form url.Values) *httptest.ResponseRecorder {
+		return e.as(c2, method, target, form)
+	})
+}
+
+// TestNoUserWalksEveryRoute: every route reached without a user (the
+// router without the guard) answers without a 5xx and shows and changes
+// nothing of user 1.
+func TestNoUserWalksEveryRoute(t *testing.T) {
+	e := newFixtureEnv(t).env
+	f := seedUserOne(t, e)
+	walkRoutes(t, e, f, "no user", func(method, target string, form url.Values) *httptest.ResponseRecorder {
+		var r *http.Request
+		if method == http.MethodGet {
+			r = htmlReq(target)
+		} else {
+			r = formReq(method, target, form)
+		}
+		rec := httptest.NewRecorder()
+		e.srv.mux.ServeHTTP(rec, r)
+		return rec
+	})
+}
+
+// ownerCtx is a context acting for user 1, as the guard sets it (for tests
+// that call the handlers' helpers directly).
+func ownerCtx() context.Context { return auth.WithUser(context.Background(), auth.OwnerID) }
+
+// asOwner is r acting for user 1.
+func asOwner(r *http.Request) *http.Request { return r.WithContext(ownerCtx()) }
+
+// TestRootsOnlyInHelpers: the library and settings roots (Deps.Library,
+// Deps.Settings) are used only by libFor and setFor, the server's wiring and
+// the instance-wide image sweep; every handler reaches a user's data through
+// the request's user. A nil check is fine anywhere.
+func TestRootsOnlyInHelpers(t *testing.T) {
+	allowed := map[string]bool{
+		"server.go:libFor": true, "server.go:setFor": true, "server.go:newServer": true,
+		"server.go:ownerSettings": true, "cleanup.go:postBackupCleanup": true, "plugins.go:emptyRegistry": true,
+	}
+	fset := token.NewFileSet()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			nilChecked := map[ast.Expr]bool{}
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				if b, ok := n.(*ast.BinaryExpr); ok && (b.Op == token.EQL || b.Op == token.NEQ) {
+					if id, ok := b.Y.(*ast.Ident); ok && id.Name == "nil" {
+						nilChecked[b.X] = true
+					}
+				}
+				sel, ok := n.(*ast.SelectorExpr)
+				if !ok || (sel.Sel.Name != "Library" && sel.Sel.Name != "Settings") || nilChecked[sel] {
+					return true
+				}
+				if x, ok := sel.X.(*ast.SelectorExpr); ok && x.Sel.Name == "deps" || isIdent(sel.X, "deps") {
+					where := name + ":" + fn.Name.Name
+					seen[where] = true
+					if !allowed[where] {
+						t.Errorf("%s uses the %s root (%s); use libFor/setFor", where, sel.Sel.Name, fset.Position(sel.Pos()))
+					}
+				}
+				return true
+			})
+		}
+	}
+	for where := range allowed {
+		if !seen[where] {
+			t.Errorf("allowed %s no longer uses a root: drop it from the list", where)
+		}
+	}
+}
+
+func isIdent(e ast.Expr, name string) bool {
+	id, ok := e.(*ast.Ident)
+	return ok && id.Name == name
+}
+
+// TestBackupRoutesAreTheRunnersUser: the automatic backups, the replace
+// restore (its safety backup is the runner's) and the image cleanup belong
+// to the runner's user (the owner) in phase 1; another user sees none of
+// them and gets 404 or the refusal, without the runner being touched.
+func TestBackupRoutesAreTheRunnersUser(t *testing.T) {
+	e, f := autoEnv(t)
+	var safety safetyFake
+	safety.install(t, e)
+	e.lock(t)
+	e.addUser(t, 2)
+	c1, c2 := e.sessionOf(t, 1), e.sessionOf(t, 2)
+	b := e.as(c2, "GET", "/settings/backup", nil).Body.String()
+	mustNotContain(t, b, "Back up now", `value="replace"`, "data-cleanup-status")
+	for _, target := range []string{"/settings/backup/now", "/settings/backup/schedule", "/settings/backup/target",
+		"/settings/backup/password", "/settings/backup/test", "/settings/backup/cleanup"} {
+		if rec := e.as(c2, "POST", target, url.Values{}); rec.Code != http.StatusNotFound {
+			t.Errorf("POST %s as user 2: %d, want 404", target, rec.Code)
+		}
+	}
+	body, ct := multipartBody(t, url.Values{"mode": {"replace"}}, &upload{field: "file", filename: "b.zip", ctype: "application/zip", data: []byte("PK")})
+	req := httptest.NewRequest("POST", "/settings/backup/restore", body)
+	req.Header.Set("Content-Type", ct)
+	req.AddCookie(c2)
+	if rec := e.serve(req); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "backup folder") {
+		t.Errorf("replace as user 2: %d", rec.Code)
+	}
+	if f.now != 0 || f.rescheds != 0 || f.holds != 0 || safety.calls != 0 {
+		t.Fatalf("user 2 reached the runner: now %d, reschedules %d, holds %d, safety backups %d", f.now, f.rescheds, f.holds, safety.calls)
+	}
+	var n int
+	if err := e.d.QueryRow(`SELECT COUNT(*) FROM settings WHERE key GLOB 'u.1.backup.*' OR key GLOB 'u.1.covers.*'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("user 2 wrote %d of the owner's backup settings (%v)", n, err)
+	}
+	// the owner keeps all of it
+	mustContain(t, e.as(c1, "GET", "/settings/backup", nil).Body.String(), "Back up now", `value="replace"`, "data-cleanup-status")
+	if rec := e.as(c1, "POST", "/settings/backup/now", url.Values{}); rec.Code != http.StatusSeeOther || f.now != 1 {
+		t.Fatalf("back up now as user 1: %d, runs %d", rec.Code, f.now)
+	}
+}
+
+// TestOwnerOnlyRoutes: the settings phase 1 shares from the owner (the
+// appearance and fonts, the plugins' enabled flags, the source
+// credentials) cannot be changed by another user.
+func TestOwnerOnlyRoutes(t *testing.T) {
+	e, _, c2 := userTwoEnv(t)
+	before := userOneDump(t, e.d)
+	for _, tc := range []struct {
+		target string
+		form   url.Values
+	}{
+		{"/settings/appearance/preset", url.Values{"preset": {"light"}}},
+		{"/settings/appearance/palette", url.Values{}},
+		{"/settings/appearance/palette/reset", url.Values{}},
+		{"/settings/appearance/font", url.Values{"font": {"serif"}}},
+		{"/settings/plugins/book", url.Values{"enabled": {"0"}}},
+		{"/settings/plugins/tvdata/key", url.Values{"key": {"stolen"}}},
+	} {
+		if rec := e.as(c2, "POST", tc.target, tc.form); rec.Code != http.StatusNotFound {
+			t.Errorf("POST %s as user 2: %d, want 404", tc.target, rec.Code)
+		}
+	}
+	assertUserOneUnchanged(t, e.d, before, "user 2's owner-only requests")
+	if !e.reg.IsEnabled("book") {
+		t.Fatal("user 2 disabled the owner's plugin")
+	}
+	// the owner still can
+	if rec := e.as(e.sessionOf(t, 1), "POST", "/settings/plugins/book", url.Values{"enabled": {"0"}}); rec.Code >= 400 || e.reg.IsEnabled("book") {
+		t.Fatalf("owner's toggle: %d, enabled %v", rec.Code, e.reg.IsEnabled("book"))
+	}
+}
+
+// TestBackupAppearanceIsTheOwners: the appearance and the uploaded fonts
+// are the owner's (phase-1 carry-over), so another user's download leaves
+// them out and that user's merge restore does not write them.
+func TestBackupAppearanceIsTheOwners(t *testing.T) {
+	e := newEnv(t)
+	if rec := e.uploadFont("Mine", "m.woff2", testWoff2(t)); rec.Code != 303 {
+		t.Fatal(rec.Code)
+	}
+	if rec := e.do("POST", "/settings/appearance/preset", url.Values{"preset": {"sand"}}, false); rec.Code != 303 {
+		t.Fatal(rec.Code)
+	}
+	owners := e.download(t) // carries the appearance member and the font
+	if head, _, names := backupJSON(t, owners); head["appearance"] == nil || !strings.Contains(strings.Join(names, " "), "fonts/") {
+		t.Fatalf("the owner's backup lacks the appearance: %v", names)
+	}
+	e.lock(t)
+	e.addUser(t, 2)
+	c2 := e.sessionOf(t, 2)
+	rec := e.as(c2, "GET", "/settings/backup/download", nil)
+	if rec.Code != 200 {
+		t.Fatalf("download as user 2: %d", rec.Code)
+	}
+	if head, _, names := backupJSON(t, rec.Body.Bytes()); head["appearance"] != nil || strings.Contains(strings.Join(names, " "), "fonts/") {
+		t.Errorf("user 2's backup holds the owner's appearance: %v %v", head["appearance"], names)
+	}
+	// user 2 restores the owner's backup on an installation whose owner has
+	// no appearance of its own: nothing of it lands in the owner's settings
+	// or fonts
+	o := newEnv(t)
+	o.lock(t)
+	o.addUser(t, 2)
+	before := userOneDump(t, o.d)
+	body, ct := multipartBody(t, nil, &upload{field: "file", filename: "b.zip", ctype: "application/zip", data: owners})
+	req := httptest.NewRequest("POST", "/settings/backup/restore", body)
+	req.Header.Set("Content-Type", ct)
+	req.AddCookie(o.sessionOf(t, 2))
+	if rec := o.serve(req); rec.Code != 200 {
+		t.Fatalf("merge restore as user 2: %d %s", rec.Code, rec.Body.String())
+	}
+	assertUserOneUnchanged(t, o.d, before, "user 2's restore")
+	var n int
+	if err := o.d.QueryRow(`SELECT COUNT(*) FROM fonts`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("%d fonts after user 2's restore (%v)", n, err)
+	}
+}
+
+// TestRestoreReschedulesOnlyTheRunnersUser: a merge restore makes the
+// backup runner read its schedule again only when it is the runner's user's
+// (the restore may have changed that user's time zone).
+func TestRestoreReschedulesOnlyTheRunnersUser(t *testing.T) {
+	e, f := autoEnv(t)
+	data := e.download(t)
+	e.lock(t)
+	e.addUser(t, 2)
+	for _, tc := range []struct {
+		c    *http.Cookie
+		want int
+	}{{e.sessionOf(t, 2), 0}, {e.sessionOf(t, 1), 1}} {
+		body, ct := multipartBody(t, nil, &upload{field: "file", filename: "b.zip", ctype: "application/zip", data: data})
+		req := httptest.NewRequest("POST", "/settings/backup/restore", body)
+		req.Header.Set("Content-Type", ct)
+		req.AddCookie(tc.c)
+		if rec := e.serve(req); rec.Code != 200 {
+			t.Fatalf("restore: %d", rec.Code)
+		}
+		if f.rescheds != tc.want {
+			t.Fatalf("reschedules %d, want %d", f.rescheds, tc.want)
+		}
+	}
+}
+
+// TestFontRoutesAreTheOwners: another user can neither upload nor delete
+// fonts (the appearance is the owner's).
+func TestFontRoutesAreTheOwners(t *testing.T) {
+	e := newEnv(t)
+	if rec := e.uploadFont("Mine", "m.woff2", testWoff2(t)); rec.Code != 303 {
+		t.Fatal(rec.Code)
+	}
+	id := e.fonts(t)[0].ID
+	e.lock(t)
+	e.addUser(t, 2)
+	c2 := e.sessionOf(t, 2)
+	before := userOneDump(t, e.d)
+	if rec := e.uploadFont("Theirs", "t.woff2", testWoff2(t), "Cookie", c2.String()); rec.Code != http.StatusNotFound {
+		t.Errorf("upload as user 2: %d, want 404", rec.Code)
+	}
+	if rec := e.as(c2, "POST", "/settings/appearance/fonts/"+itoa64(id)+"/delete", url.Values{}); rec.Code != http.StatusNotFound {
+		t.Errorf("delete as user 2: %d, want 404", rec.Code)
+	}
+	assertUserOneUnchanged(t, e.d, before, "user 2's font requests")
+	var n int
+	if err := e.d.QueryRow(`SELECT COUNT(*) FROM fonts`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("%d fonts (%v)", n, err)
+	}
+}
+
+// TestSourceKeyStatusIsTheOwners: the source credentials are the owner's
+// (the plugins read them), so every user's plugins page shows the owner's
+// stored key, as the production resolver does.
+func TestSourceKeyStatusIsTheOwners(t *testing.T) {
+	e := newFixtureEnv(t).env
+	if rec := e.do("POST", "/settings/plugins/tvdata/key", url.Values{"key": {"abc"}}, false); rec.Code != 303 {
+		t.Fatal(rec.Code)
+	}
+	e.lock(t)
+	e.addUser(t, 2)
+	b := e.as(e.sessionOf(t, 2), "GET", "/settings/plugins", nil).Body.String()
+	mustContain(t, b, "A key is configured.", `name="remove" value="1"`)
+	mustNotContain(t, b, "abc")
+}

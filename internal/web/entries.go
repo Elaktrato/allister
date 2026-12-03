@@ -83,7 +83,7 @@ func (s *server) loadEntry(w http.ResponseWriter, r *http.Request) (*entryTarget
 		s.entryNotFound(w, r)
 		return nil, false
 	}
-	row, err := s.deps.Library.Row(ctx, ref.ID, s.titleLang(ctx, m))
+	row, err := s.libFor(ctx).Row(ctx, ref.ID, s.titleLang(ctx, m))
 	if err != nil {
 		s.internalError(w, r, err)
 		return nil, false
@@ -122,7 +122,7 @@ func (s *server) postIncrement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ret := returnTarget(r.PostFormValue("return"), ref.PluginID)
-	if err := s.deps.Library.Increment(r.Context(), ref.ID); err != nil {
+	if err := s.libFor(r.Context()).Increment(r.Context(), ref.ID); err != nil {
 		if errors.Is(err, library.ErrNoEntry) {
 			s.entryNotFound(w, r)
 			return
@@ -167,7 +167,7 @@ func (s *server) answerChange(w http.ResponseWriter, r *http.Request, ret string
 		rv.BadgeIcon, rv.BadgeLabel = badge(t.man, t.kind)
 	}
 	if ret == "/" { // an Up next card on the home page
-		aired, err := s.deps.Library.AiredCounts(r.Context(), []int64{t.row.Item.ID}, s.now())
+		aired, err := s.libFor(r.Context()).AiredCounts(r.Context(), []int64{t.row.Item.ID}, s.now())
 		if err != nil {
 			s.internalError(w, r, err)
 			return
@@ -297,7 +297,7 @@ func (t *entryTarget) dialog(v entryValues, keys []string, ret string, stored ma
 // one the return path names (its kind, status and page), else the first
 // page of the item's kind.
 func (s *server) editResponse(w http.ResponseWriter, r *http.Request, t *entryTarget, d entryDialog, code int) {
-	tags, err := s.deps.Library.UserTags(r.Context())
+	tags, err := s.libFor(r.Context()).UserTags(r.Context())
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -327,7 +327,7 @@ func (s *server) getEdit(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	stored, err := s.deps.Library.StoredProgress(r.Context(), t.row.Item.ID)
+	stored, err := s.libFor(r.Context()).StoredProgress(r.Context(), t.row.Item.ID)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -361,7 +361,7 @@ func (s *server) postEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	stored, err := s.deps.Library.StoredProgress(ctx, t.row.Item.ID)
+	stored, err := s.libFor(ctx).StoredProgress(ctx, t.row.Item.ID)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -410,7 +410,7 @@ func (s *server) postEdit(w http.ResponseWriter, r *http.Request) {
 	startNew := movesBack && choice == "new"
 	pastRun := false // the shown run is not the latest run
 	if movesBack {
-		runs, err := s.deps.Library.Runs(ctx, t.row.Item.ID)
+		runs, err := s.libFor(ctx).Runs(ctx, t.row.Item.ID)
 		if err != nil {
 			s.internalError(w, r, err)
 			return
@@ -435,12 +435,12 @@ func (s *server) postEdit(w http.ResponseWriter, r *http.Request) {
 		if startNew {
 			entry = newRunEntry(t.row.Entry, entry, today)
 		}
-		msg = s.validateAgainstItem(t.kind, progressContext{Keys: keys, Fields: t.row.Item.Fields}, entry)
+		msg = s.validateAgainstItem(r.Context(), t.kind, progressContext{Keys: keys, Fields: t.row.Item.Fields}, entry)
 	}
 	if msg == "" && movesBack && !startNew && choice != "correct" {
 		// the question; nothing is written
 		d := t.dialog(v, keys, ret, stored)
-		airing, err := s.deps.Library.StillAiring(ctx, t.row.Item.ID)
+		airing, err := s.libFor(ctx).StillAiring(ctx, t.row.Item.ID)
 		if err != nil {
 			s.internalError(w, r, err)
 			return
@@ -452,7 +452,7 @@ func (s *server) postEdit(w http.ResponseWriter, r *http.Request) {
 	if msg == "" && tagsPosted {
 		// every other part is valid: a refused name is the last refusal,
 		// and nothing has been written yet
-		switch err := s.deps.Library.SetEntryTags(ctx, t.row.Item.ID, tags); {
+		switch err := s.libFor(ctx).SetEntryTags(ctx, t.row.Item.ID, tags); {
 		case errors.Is(err, library.ErrNoEntry):
 			s.entryNotFound(w, r)
 			return
@@ -472,7 +472,7 @@ func (s *server) postEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	if msg == "" {
 		entry.ItemID = t.row.Item.ID
-		err := s.deps.Library.UpdateEntry(ctx, entry, change)
+		err := s.libFor(ctx).UpdateEntry(ctx, entry, change)
 		switch {
 		case err == nil:
 			s.done(w, r, ret)
@@ -499,7 +499,7 @@ func (s *server) postRemove(w http.ResponseWriter, r *http.Request) {
 	if !parseForm(w, r) {
 		return
 	}
-	if err := s.deps.Library.DeleteItem(r.Context(), ref.ID); err != nil {
+	if err := s.libFor(r.Context()).DeleteItem(r.Context(), ref.ID); err != nil {
 		if errors.Is(err, library.ErrNoEntry) {
 			s.entryNotFound(w, r)
 			return
@@ -544,7 +544,7 @@ func newRunEntry(old library.Entry, e library.Entry, today time.Time) library.En
 // then the new run is deleted again.
 func (s *server) startAgainWith(w http.ResponseWriter, r *http.Request, e library.Entry, change []string, today time.Time, ret string) (msg string, answered bool) {
 	ctx := r.Context()
-	run, err := s.deps.Library.StartRun(ctx, e.ItemID, today)
+	run, err := s.libFor(ctx).StartRun(ctx, e.ItemID, today)
 	switch {
 	case errors.Is(err, library.ErrNoEntry):
 		s.entryNotFound(w, r)
@@ -555,8 +555,8 @@ func (s *server) startAgainWith(w http.ResponseWriter, r *http.Request, e librar
 		s.internalError(w, r, err)
 		return "", true
 	}
-	if uerr := s.deps.Library.UpdateEntry(ctx, e, change); uerr != nil {
-		if derr := s.deps.Library.DeleteRun(ctx, run.ID); derr != nil {
+	if uerr := s.libFor(ctx).UpdateEntry(ctx, e, change); uerr != nil {
+		if derr := s.libFor(ctx).DeleteRun(ctx, run.ID); derr != nil {
 			s.internalError(w, r, errors.Join(uerr, derr))
 			return "", true
 		}

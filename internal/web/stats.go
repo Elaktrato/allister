@@ -778,7 +778,7 @@ func (s *server) buildStatsPage(ctx context.Context, q statsQuery) (*statsPage, 
 		// filters are in the query.
 		if statsKindTermsOK(sk.Kind, q) {
 			var err error
-			rows, err = s.deps.Library.StatsRows(ctx, statsQueryFor(sk, q), s.titleLang(ctx, sk.Manifest))
+			rows, err = s.libFor(ctx).StatsRows(ctx, statsQueryFor(sk, q), s.titleLang(ctx, sk.Manifest))
 			if err != nil {
 				return nil, err
 			}
@@ -835,7 +835,7 @@ func (s *server) statsOverflowPage(ctx context.Context, scope []statsKind, q sta
 func (s *server) statsTermOptions(ctx context.Context, scope []statsKind, q statsQuery) (genres, tags []library.TermCount) {
 	for _, sk := range statsSelect(scope, q.Media) {
 		if sk.Kind.Genres.Enabled && sk.Kind.Genres.Filterable {
-			counts, err := s.deps.Library.Terms(ctx, statsQueryFor(sk, q), "genre")
+			counts, err := s.libFor(ctx).Terms(ctx, statsQueryFor(sk, q), "genre")
 			if err != nil {
 				log.Printf("stats: genre options: %s", logSafe(err))
 			} else {
@@ -843,7 +843,7 @@ func (s *server) statsTermOptions(ctx context.Context, scope []statsKind, q stat
 			}
 		}
 		if sk.Kind.Tags.Enabled && sk.Kind.Tags.Filterable {
-			counts, err := s.deps.Library.Terms(ctx, statsQueryFor(sk, q), "tag")
+			counts, err := s.libFor(ctx).Terms(ctx, statsQueryFor(sk, q), "tag")
 			if err != nil {
 				log.Printf("stats: tag options: %s", logSafe(err))
 			} else {
@@ -883,7 +883,7 @@ func mergeTermCounts(into, add []library.TermCount) []library.TermCount {
 // nothing.
 func (s *server) statsAnyEntries(ctx context.Context, scope []statsKind) (bool, error) {
 	for _, sk := range scope {
-		counts, err := s.deps.Library.Counts(ctx, library.Query{PluginID: sk.PluginID, Kind: sk.Kind.Key})
+		counts, err := s.libFor(ctx).Counts(ctx, library.Query{PluginID: sk.PluginID, Kind: sk.Kind.Key})
 		if err != nil {
 			return false, err
 		}
@@ -967,11 +967,11 @@ func (s *server) fillStatsActivity(ctx context.Context, v *statsPage, q statsQue
 	// grid always cover the window
 	today := dayOf(s.now())
 	from := today.AddDate(0, 0, -364)
-	counts, err := s.deps.Library.ActivityDays(ctx, from, today.AddDate(0, 0, 1), refs)
+	counts, err := s.libFor(ctx).ActivityDays(ctx, from, today.AddDate(0, 0, 1), refs)
 	if err != nil {
 		return err
 	}
-	since, _, err := s.deps.Library.FirstActivityDay(ctx)
+	since, _, err := s.libFor(ctx).FirstActivityDay(ctx)
 	if err != nil {
 		return err
 	}

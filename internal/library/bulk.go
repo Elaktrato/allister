@@ -50,7 +50,7 @@ func (l *Library) MatchingIDs(ctx context.Context, q Query, lang string) ([]int6
 		return nil, err
 	}
 	//nolint:gosec // G202: the query builder joins constant SQL and placeholders; values are bound
-	rows, err := l.db.QueryContext(ctx, `SELECT items.id`+fromSQL+whereSQL+order, append(whereArgs, orderArgs...)...)
+	rows, err := l.db.QueryContext(ctx, `SELECT items.id`+fromSQL+whereSQL+order, l.userArgs(append(whereArgs, orderArgs...)...)...)
 	if err != nil {
 		return nil, fmt.Errorf("matching ids: %w", err)
 	}
@@ -113,7 +113,12 @@ func (l *Library) bulk(ctx context.Context, what string, ids []int64, check func
 		if _, err := tx.ExecContext(ctx, `SAVEPOINT bulk_row`); err != nil {
 			return BulkResult{}, fmt.Errorf("%s: %w", what, err)
 		}
-		skip, err := "", hasEntry(ctx, tx, id)
+		// another user's id is "not in your library", like an id without
+		// an entry; nothing below runs for it
+		skip, err := "", ownedItem(ctx, tx, l.userID, id)
+		if err == nil {
+			err = hasEntry(ctx, tx, l.userID, id)
+		}
 		if err == nil {
 			skip, err = row(tx, id)
 		}
@@ -159,7 +164,7 @@ func (l *Library) BulkSetStatus(ctx context.Context, ids []int64, st Status, tod
 		return BulkResult{}, invalid("dates must be in the years 1 to 9999")
 	}
 	return l.bulk(ctx, "set status", ids, nil, func(tx *sql.Tx, id int64) (string, error) {
-		old, err := entryTx(ctx, tx, id)
+		old, err := entryTx(ctx, tx, l.userID, id)
 		if err != nil {
 			return "", err
 		}
@@ -207,12 +212,9 @@ func (l *Library) BulkSetStatus(ctx context.Context, ids []int64, st Status, tod
 
 // BulkAddToList appends the entries to the custom list in ids order; an
 // entry in it already stays where it is and is skipped. ErrNoList for an
-// unknown list.
+// unknown list (or another user's).
 func (l *Library) BulkAddToList(ctx context.Context, ids []int64, listID int64) (BulkResult, error) {
-	check := func(tx *sql.Tx) error {
-		_, err := listOrder(ctx, tx, listID)
-		return err
-	}
+	check := func(tx *sql.Tx) error { return ownedList(ctx, tx, l.userID, listID) }
 	return l.bulk(ctx, "add to list", ids, check, func(tx *sql.Tx, id int64) (string, error) {
 		var in bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM list_items WHERE list_id = ? AND item_id = ?)`, listID, id).Scan(&in); err != nil {
@@ -221,7 +223,7 @@ func (l *Library) BulkAddToList(ctx context.Context, ids []int64, listID int64) 
 		if in {
 			return "already in this list", nil
 		}
-		return "", joinList(ctx, tx, listID, id)
+		return "", joinList(ctx, tx, l.userID, listID, id)
 	})
 }
 
@@ -256,17 +258,17 @@ func (l *Library) BulkTags(ctx context.Context, ids []int64, add, remove []strin
 		if len(removeKeys) > 0 {
 			//nolint:gosec // G202: constant SQL and placeholders; values are bound
 			if _, err := tx.ExecContext(ctx, `DELETE FROM entry_user_tags WHERE item_id = ? AND tag_id IN
-				(SELECT id FROM user_tags WHERE name_key IN (`+placeholders(len(removeKeys))+`))`, append([]any{id}, removeKeys...)...); err != nil {
+				(SELECT id FROM user_tags WHERE user_id = ? AND name_key IN (`+placeholders(len(removeKeys))+`))`, append([]any{id, l.userID}, removeKeys...)...); err != nil {
 				return "", err
 			}
 		}
 		for _, t := range adds {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO user_tags(name, name_key, created_at) VALUES (?, ?, `+nowSQL+`)
-				ON CONFLICT(name_key) DO NOTHING`, t.name, t.key); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO user_tags(user_id, name, name_key, created_at) VALUES (?, ?, ?, `+nowSQL+`)
+				ON CONFLICT(user_id, name_key) DO NOTHING`, l.userID, t.name, t.key); err != nil {
 				return "", err
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO entry_user_tags(item_id, tag_id)
-				SELECT ?, id FROM user_tags WHERE name_key = ? ON CONFLICT DO NOTHING`, id, t.key); err != nil {
+				SELECT ?, id FROM user_tags WHERE user_id = ? AND name_key = ? ON CONFLICT DO NOTHING`, id, l.userID, t.key); err != nil {
 				return "", err
 			}
 		}
@@ -284,19 +286,10 @@ func (l *Library) BulkTags(ctx context.Context, ids []int64, add, remove []strin
 // BulkAddToSeries appends the entries to the series in ids order, after its
 // existing parts. The series rules apply: an entry of another plugin or
 // kind, or in another series, is skipped; one in this series already stays
-// where it is and is skipped. ErrNoSeries for an unknown series.
+// where it is and is skipped. ErrNoSeries for an unknown series (or
+// another user's).
 func (l *Library) BulkAddToSeries(ctx context.Context, ids []int64, seriesID int64) (BulkResult, error) {
-	check := func(tx *sql.Tx) error {
-		var one int
-		err := tx.QueryRowContext(ctx, `SELECT 1 FROM series WHERE id = ?`, seriesID).Scan(&one)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNoSeries
-		}
-		if err != nil {
-			return fmt.Errorf("add to series: %w", err)
-		}
-		return nil
-	}
+	check := func(tx *sql.Tx) error { return ownedSeries(ctx, tx, l.userID, seriesID) }
 	return l.bulk(ctx, "add to series", ids, check, func(tx *sql.Tx, id int64) (string, error) {
 		var in bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM series_parts WHERE series_id = ? AND item_id = ?)`, seriesID, id).Scan(&in); err != nil {
@@ -305,7 +298,7 @@ func (l *Library) BulkAddToSeries(ctx context.Context, ids []int64, seriesID int
 		if in {
 			return "already in this series", nil
 		}
-		return "", addPartTx(ctx, tx, seriesID, id, "")
+		return "", addPartTx(ctx, tx, l.userID, seriesID, id, "")
 	})
 }
 
@@ -314,6 +307,6 @@ func (l *Library) BulkAddToSeries(ctx context.Context, ids []int64, seriesID int
 // series.
 func (l *Library) BulkRemove(ctx context.Context, ids []int64) (BulkResult, error) {
 	return l.bulk(ctx, "remove", ids, nil, func(tx *sql.Tx, id int64) (string, error) {
-		return "", removeEntryTx(ctx, tx, id)
+		return "", removeEntryTx(ctx, tx, l.userID, id)
 	})
 }

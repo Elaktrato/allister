@@ -8,6 +8,7 @@ package autobackup
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"os"
@@ -43,10 +44,14 @@ var ErrHeld = errors.New("a restore is running")
 
 // Deps are the runner's collaborators.
 type Deps struct {
+	// UserID is the user whose library the runner backs up; Settings must
+	// be that user's (New refuses anything else).
+	UserID int64
 	// Dir is the local backup folder (BACKUP_DIR).
 	Dir      string
-	Settings *settings.Store
-	// Write writes one universal backup zip to w, stamped now.
+	Settings *settings.User
+	// Write writes one universal backup zip of the user's library to w,
+	// stamped now.
 	Write func(ctx context.Context, w io.Writer, now time.Time) error
 	// Upload, when set, receives each new local backup after it is written.
 	Upload Uploader
@@ -82,8 +87,15 @@ type Runner struct {
 	uploads sync.WaitGroup
 }
 
-// New returns a runner over d.
+// New returns a runner over d. A runner without a user, or whose settings
+// are another user's, is a wiring error and panics.
 func New(d Deps) *Runner {
+	if d.UserID <= 0 {
+		panic("autobackup: a runner needs its user")
+	}
+	if d.Settings != nil && d.Settings.UserID() != d.UserID {
+		panic(fmt.Sprintf("autobackup: runner of user %d with the settings of user %d", d.UserID, d.Settings.UserID()))
+	}
 	if d.Now == nil {
 		d.Now = time.Now
 	}
@@ -94,6 +106,9 @@ func New(d Deps) *Runner {
 }
 
 func (r *Runner) now() time.Time { return r.d.Now() }
+
+// UserID is the user the runner backs up.
+func (r *Runner) UserID() int64 { return r.d.UserID }
 
 // failed reports a failed run or upload with its stored error.
 func (r *Runner) failed(msg string) {

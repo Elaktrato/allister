@@ -25,7 +25,7 @@ import (
 // fakeBackups stands in for the automatic backup runner.
 type fakeBackups struct {
 	mu       sync.Mutex
-	set      *settings.Store
+	set      *settings.User
 	now      int
 	rescheds int
 	running  bool
@@ -72,6 +72,9 @@ func (f *fakeBackups) BackupNow(ctx context.Context) error {
 	}
 	return f.set.SetBackupState(ctx, settings.BackupState{LastRun: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC), LastFile: f.file, LastSize: 2048})
 }
+
+// UserID is the user of the settings the fake writes.
+func (f *fakeBackups) UserID() int64 { return f.set.UserID() }
 
 func (f *fakeBackups) Reschedule() {
 	f.mu.Lock()

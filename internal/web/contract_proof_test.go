@@ -64,7 +64,8 @@ func newProofEnv(t *testing.T, mod ...func(book, tv *plugintest.Plugin, bc, tc *
 	if err := os.MkdirAll(filepath.Join(dataDir, "covers"), 0o755); err != nil { // as cmd/allister does
 		t.Fatal(err)
 	}
-	e := &env{fp: sampleAnimeProvider(), jobs: &fakeJobs{}, set: settings.New(d), covers: filepath.Join(dataDir, "covers"), d: d}
+	e := &env{fp: sampleAnimeProvider(), jobs: &fakeJobs{}, setStore: settings.New(d), covers: filepath.Join(dataDir, "covers"), d: d}
+	e.set = e.setStore.For(1)
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	e.now = &now
 	e.fp.anime.CoverURL = imgs.URL + "/anime.jpg"
@@ -88,23 +89,24 @@ func newProofEnv(t *testing.T, mod ...func(book, tv *plugintest.Plugin, bc, tc *
 			t.Fatal(err)
 		}
 	}
-	e.lib = library.New(d, e.reg)
+	store := library.New(d, e.reg)
+	e.libStore, e.lib = store, store.For(1)
 
 	// cmd/allister's wiring, with a fast poll and no pacing or backoff
-	pe.queue = jobs.NewQueue(d, jobs.WithPollInterval(time.Millisecond), jobs.WithPluginGate(e.reg.IsEnabled),
+	pe.queue = jobs.NewQueue(d, jobs.WithPollInterval(time.Millisecond), jobs.WithPluginGate(func(_ int64, id string) bool { return e.reg.IsEnabled(id) }),
 		jobs.WithBackoff(func(int) time.Duration { return 0 }))
-	pe.queue.Register(jobs.KindSyncItem, jobs.SyncItem(jobs.SyncDeps{Library: e.lib, Registry: e.reg, HTTP: imgs.Client(), CoversDir: e.covers}))
-	syncJobs := map[string]func(int64) (string, any){}
+	pe.queue.Register(jobs.KindSyncItem, jobs.SyncItem(jobs.SyncDeps{Library: store, Registry: e.reg, HTTP: imgs.Client(), CoversDir: e.covers}))
+	syncJobs := map[string]func(int64, int64) (string, any){}
 	for _, m := range e.reg.Manifests() {
 		syncJobs[m.ID] = jobs.SyncJobFor(m.ID)
 	}
 	q := dbJobs{e.jobs, pe.queue}
-	pe.imports = importer.New(importer.Deps{DB: d, Library: e.lib, Registry: e.reg, Queue: q, SyncJobs: syncJobs,
+	pe.imports = importer.New(importer.Deps{DB: d, Library: store, Registry: e.reg, Queue: q, SyncJobs: syncJobs,
 		Sleep: func(ctx context.Context, _ time.Duration) error { return ctx.Err() }, Logf: t.Logf})
 	pe.queue.Register(importer.KindRun, pe.imports.Handler())
 	e.srv, e.h = newServer(Deps{
-		Settings: e.set, Jobs: q, SyncJobs: syncJobs, CoversDir: e.covers, DataDir: dataDir,
-		Imports: pe.imports, Registry: e.reg, Library: e.lib,
+		Settings: e.setStore, Jobs: q, SyncJobs: syncJobs, CoversDir: e.covers, DataDir: dataDir,
+		Imports: pe.imports, Registry: e.reg, Library: e.libStore,
 	}, func() time.Time { return *e.now })
 	return pe
 }

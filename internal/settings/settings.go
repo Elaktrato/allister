@@ -1,4 +1,6 @@
-// Package settings is a key/value store backed by the settings table.
+// Package settings is a key/value store backed by the settings table: the
+// instance root (Store, access.mode only) and each user's view (User, keys
+// stored as u.<id>.<key>).
 package settings
 
 import (
@@ -20,13 +22,94 @@ import (
 	"unicode/utf8"
 )
 
+// Store is the instance root of the settings table. It reads and writes the
+// instance keys only (instanceKeys); every other setting belongs to a user
+// and is reached through For.
 type Store struct{ db *sql.DB }
 
 func New(db *sql.DB) *Store { return &Store{db: db} }
 
-// Get returns the value for key; ok is false when the key is not set.
+// instanceKeys are the settings that belong to the instance, not to a user.
+var instanceKeys = map[string]bool{"access.mode": true}
+
+// ErrNoUser: a write through a view of no user (id <= 0).
+var ErrNoUser = errors.New("settings: no user")
+
+// ErrNotInstanceKey: the root store was asked for a per-user key.
+var ErrNotInstanceKey = errors.New("settings: not an instance key")
+
+func instanceKey(key string) error {
+	if !instanceKeys[key] {
+		return fmt.Errorf("%w: %q", ErrNotInstanceKey, key)
+	}
+	return nil
+}
+
+// Get returns the value of instance key key; ok is false when it is not
+// set. Any other key is refused with ErrNotInstanceKey.
 func (s *Store) Get(ctx context.Context, key string) (value string, ok bool, err error) {
-	err = s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&value)
+	if err := instanceKey(key); err != nil {
+		return "", false, err
+	}
+	return get(ctx, s.db, key)
+}
+
+// Set stores value for instance key key. Any other key is refused with
+// ErrNotInstanceKey.
+func (s *Store) Set(ctx context.Context, key, value string) error {
+	if err := instanceKey(key); err != nil {
+		return err
+	}
+	return set(ctx, s.db, key, value)
+}
+
+// For returns user userID's settings. A view of a user id <= 0 fails
+// closed: it reads nothing and every write is refused with ErrNoUser.
+func (s *Store) For(userID int64) *User { return &User{db: s.db, userID: userID} }
+
+// User is one user's settings: every key is stored as UserKey(userID, key).
+type User struct {
+	db     *sql.DB
+	userID int64
+}
+
+// UserID is the user the view belongs to.
+func (s *User) UserID() int64 { return s.userID }
+
+// UserKey is the stored settings key of user userID's key: "u.<id>.<key>".
+func UserKey(userID int64, key string) string {
+	return "u." + strconv.FormatInt(userID, 10) + "." + key
+}
+
+// key is the stored key of the user's key.
+func (s *User) key(key string) string { return UserKey(s.userID, key) }
+
+// Get returns the user's value for key; ok is false when the key is not set.
+func (s *User) Get(ctx context.Context, key string) (value string, ok bool, err error) {
+	if s.userID <= 0 {
+		return "", false, nil
+	}
+	return get(ctx, s.db, s.key(key))
+}
+
+// writable refuses a write through a view of no user.
+func (s *User) writable() error {
+	if s.userID <= 0 {
+		return ErrNoUser
+	}
+	return nil
+}
+
+// Set stores the user's value for key, overwriting any existing value.
+func (s *User) Set(ctx context.Context, key, value string) error {
+	if err := s.writable(); err != nil {
+		return err
+	}
+	return set(ctx, s.db, s.key(key), value)
+}
+
+func get(ctx context.Context, db *sql.DB, key string) (value string, ok bool, err error) {
+	err = db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
@@ -36,9 +119,8 @@ func (s *Store) Get(ctx context.Context, key string) (value string, ok bool, err
 	return value, true, nil
 }
 
-// Set stores value for key, overwriting any existing value.
-func (s *Store) Set(ctx context.Context, key, value string) error {
-	_, err := s.db.ExecContext(ctx,
+func set(ctx context.Context, db *sql.DB, key, value string) error {
+	_, err := db.ExecContext(ctx,
 		`INSERT INTO settings(key, value) VALUES(?, ?)
 		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
 	return err
@@ -49,7 +131,7 @@ func titleLangKey(id string) string { return "plugin." + id + ".title_lang" }
 
 // TitleLang returns the title language chosen for plugin id, or "" when none
 // is stored (or it is unreadable): the caller then uses the plugin's default.
-func (s *Store) TitleLang(ctx context.Context, id string) string {
+func (s *User) TitleLang(ctx context.Context, id string) string {
 	v, ok, err := s.Get(ctx, titleLangKey(id))
 	if err != nil {
 		log.Printf("settings: read %s: %v (using the plugin default)", titleLangKey(id), err)
@@ -63,16 +145,16 @@ func (s *Store) TitleLang(ctx context.Context, id string) string {
 
 // SetTitleLang stores the title language of plugin id. The caller checks it
 // against the languages the plugin offers.
-func (s *Store) SetTitleLang(ctx context.Context, id, lang string) error {
+func (s *User) SetTitleLang(ctx context.Context, id, lang string) error {
 	return s.Set(ctx, titleLangKey(id), lang)
 }
 
 // KnownLanguages returns the distinct language tags found in the stored
 // titles of plugin id's items, sorted. A plugin's settings page offers them
 // next to the languages its manifest declares.
-func (s *Store) KnownLanguages(ctx context.Context, pluginID string) ([]string, error) {
+func (s *User) KnownLanguages(ctx context.Context, pluginID string) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT t.lang FROM item_titles t JOIN items i ON i.id = t.item_id
-		WHERE i.plugin_id = ? ORDER BY t.lang`, pluginID)
+		WHERE i.user_id = ? AND i.plugin_id = ? ORDER BY t.lang`, s.userID, pluginID)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +182,7 @@ func importKey(id, importer, field string) string {
 
 // ImportMode returns the stored import mode of an importer ("skip", "newer",
 // "always"; "" when none is stored).
-func (s *Store) ImportMode(ctx context.Context, id, importer string) string {
+func (s *User) ImportMode(ctx context.Context, id, importer string) string {
 	v, _, err := s.Get(ctx, importKey(id, importer, "mode"))
 	if err != nil {
 		log.Printf("settings: read import mode %s/%s: %v", id, importer, err)
@@ -110,12 +192,12 @@ func (s *Store) ImportMode(ctx context.Context, id, importer string) string {
 }
 
 // SetImportMode stores the import mode of an importer (the caller checks it).
-func (s *Store) SetImportMode(ctx context.Context, id, importer, mode string) error {
+func (s *User) SetImportMode(ctx context.Context, id, importer, mode string) error {
 	return s.Set(ctx, importKey(id, importer, "mode"), mode)
 }
 
 // ImportAccount returns the stored account name of an account importer.
-func (s *Store) ImportAccount(ctx context.Context, id, importer string) string {
+func (s *User) ImportAccount(ctx context.Context, id, importer string) string {
 	v, _, err := s.Get(ctx, importKey(id, importer, "account"))
 	if err != nil {
 		log.Printf("settings: read import account %s/%s: %v", id, importer, err)
@@ -125,13 +207,13 @@ func (s *Store) ImportAccount(ctx context.Context, id, importer string) string {
 }
 
 // SetImportAccount stores the account name of an account importer.
-func (s *Store) SetImportAccount(ctx context.Context, id, importer, account string) error {
+func (s *User) SetImportAccount(ctx context.Context, id, importer, account string) error {
 	return s.Set(ctx, importKey(id, importer, "account"), account)
 }
 
 // ImportSchedule returns the stored schedule of an account importer ("",
 // "off", "daily" or "weekly").
-func (s *Store) ImportSchedule(ctx context.Context, id, importer string) string {
+func (s *User) ImportSchedule(ctx context.Context, id, importer string) string {
 	v, _, err := s.Get(ctx, importKey(id, importer, "schedule"))
 	if err != nil {
 		log.Printf("settings: read import schedule %s/%s: %v", id, importer, err)
@@ -142,7 +224,7 @@ func (s *Store) ImportSchedule(ctx context.Context, id, importer string) string 
 
 // SetImportSchedule stores the schedule of an account importer (the caller
 // checks it).
-func (s *Store) SetImportSchedule(ctx context.Context, id, importer, schedule string) error {
+func (s *User) SetImportSchedule(ctx context.Context, id, importer, schedule string) error {
 	return s.Set(ctx, importKey(id, importer, "schedule"), schedule)
 }
 
@@ -159,7 +241,7 @@ func idleDaysKey(id string) string { return "plugin." + id + ".idle_days" }
 // IdleDays is plugin id's idle cutoff in days (0: off). Nothing stored, an
 // unreadable setting or a stored value that is not an integer from 0 to
 // MaxIdleDays is DefaultIdleDays.
-func (s *Store) IdleDays(ctx context.Context, id string) int {
+func (s *User) IdleDays(ctx context.Context, id string) int {
 	v, ok, err := s.Get(ctx, idleDaysKey(id))
 	if err != nil {
 		log.Printf("settings: read idle days %s: %v", id, err)
@@ -177,7 +259,7 @@ func (s *Store) IdleDays(ctx context.Context, id string) int {
 
 // SetIdleDays stores plugin id's idle cutoff; a value outside 0 to
 // MaxIdleDays is refused.
-func (s *Store) SetIdleDays(ctx context.Context, id string, days int) error {
+func (s *User) SetIdleDays(ctx context.Context, id string, days int) error {
 	if days < 0 || days > MaxIdleDays {
 		return fmt.Errorf("settings: idle days %d outside 0 to %d", days, MaxIdleDays)
 	}
@@ -189,7 +271,7 @@ func hideAdultKey(id string) string { return "plugin." + id + ".hide_adult" }
 
 // HideAdult reports whether plugin id hides its adult items ("1" stored).
 // Nothing stored or an unreadable setting is off.
-func (s *Store) HideAdult(ctx context.Context, id string) bool {
+func (s *User) HideAdult(ctx context.Context, id string) bool {
 	v, ok, err := s.Get(ctx, hideAdultKey(id))
 	if err != nil {
 		log.Printf("settings: read %s: %v (showing every item)", hideAdultKey(id), err)
@@ -199,7 +281,7 @@ func (s *Store) HideAdult(ctx context.Context, id string) bool {
 }
 
 // SetHideAdult stores plugin id's "hide adult items" choice ("1" or "0").
-func (s *Store) SetHideAdult(ctx context.Context, id string, on bool) error {
+func (s *User) SetHideAdult(ctx context.Context, id string, on bool) error {
 	v := "0"
 	if on {
 		v = "1"
@@ -215,7 +297,7 @@ func homeStatusesKey(id string) string { return "plugin." + id + ".home.statuses
 
 // HomeView returns the view the plugin's list opens in, "cards" or "table".
 // Nothing stored (or unreadable) means "cards".
-func (s *Store) HomeView(ctx context.Context, id string) string {
+func (s *User) HomeView(ctx context.Context, id string) string {
 	v, ok, err := s.Get(ctx, homeViewKey(id))
 	if err != nil {
 		log.Printf("settings: read %s: %v (using cards)", homeViewKey(id), err)
@@ -229,14 +311,14 @@ func (s *Store) HomeView(ctx context.Context, id string) string {
 
 // SetHomeView stores the view the plugin's list opens in. The caller checks
 // the value ("cards" or "table").
-func (s *Store) SetHomeView(ctx context.Context, id, view string) error {
+func (s *User) SetHomeView(ctx context.Context, id, view string) error {
 	return s.Set(ctx, homeViewKey(id), view)
 }
 
 // HomeStatuses returns the status class the plugin's list opens with, ""
 // for every status. The caller validates the value against the core
 // statuses (it is stored checked).
-func (s *Store) HomeStatuses(ctx context.Context, id string) string {
+func (s *User) HomeStatuses(ctx context.Context, id string) string {
 	v, ok, err := s.Get(ctx, homeStatusesKey(id))
 	if err != nil {
 		log.Printf("settings: read %s: %v (using every status)", homeStatusesKey(id), err)
@@ -250,7 +332,7 @@ func (s *Store) HomeStatuses(ctx context.Context, id string) string {
 
 // SetHomeStatuses stores the status class the plugin's list opens with (""
 // for every status). The caller checks the value.
-func (s *Store) SetHomeStatuses(ctx context.Context, id, status string) error {
+func (s *User) SetHomeStatuses(ctx context.Context, id, status string) error {
 	return s.Set(ctx, homeStatusesKey(id), status)
 }
 
@@ -258,7 +340,7 @@ func (s *Store) SetHomeStatuses(ctx context.Context, id, status string) error {
 // order (stored as a JSON list of column keys). ok is false when nothing is
 // stored or the value is not a JSON list of strings: the kind's defaults
 // apply. The caller checks the keys against the columns the kind offers.
-func (s *Store) Columns(ctx context.Context, id, kind string) (keys []string, ok bool) {
+func (s *User) Columns(ctx context.Context, id, kind string) (keys []string, ok bool) {
 	v, found, err := s.Get(ctx, columnsKey(id, kind))
 	if err != nil {
 		log.Printf("settings: read %s: %v (using the defaults)", columnsKey(id, kind), err)
@@ -276,7 +358,7 @@ func (s *Store) Columns(ctx context.Context, id, kind string) (keys []string, ok
 
 // SetColumns stores the visible table columns of kind of plugin id (an empty
 // list shows the title only). The caller has checked the keys.
-func (s *Store) SetColumns(ctx context.Context, id, kind string, keys []string) error {
+func (s *User) SetColumns(ctx context.Context, id, kind string, keys []string) error {
 	if keys == nil {
 		keys = []string{}
 	}
@@ -289,8 +371,8 @@ func (s *Store) SetColumns(ctx context.Context, id, kind string, keys []string) 
 
 // ResetColumns removes the column choice of kind of plugin id (back to the
 // kind's defaults).
-func (s *Store) ResetColumns(ctx context.Context, id, kind string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, columnsKey(id, kind))
+func (s *User) ResetColumns(ctx context.Context, id, kind string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, s.key(columnsKey(id, kind)))
 	return err
 }
 
@@ -300,7 +382,7 @@ func enabledKey(id string) string { return "plugin." + id + ".enabled" }
 // IsEnabled reports whether plugin id is switched on. A missing (or
 // unrecognised) value means "use def", the manifest default. It implements
 // plugin.EnabledStore.
-func (s *Store) IsEnabled(ctx context.Context, id string, def bool) (bool, error) {
+func (s *User) IsEnabled(ctx context.Context, id string, def bool) (bool, error) {
 	v, ok, err := s.Get(ctx, enabledKey(id))
 	if err != nil {
 		log.Printf("settings: read %s: %v (using default %v)", enabledKey(id), err, def)
@@ -318,7 +400,7 @@ func (s *Store) IsEnabled(ctx context.Context, id string, def bool) (bool, error
 }
 
 // SetEnabled stores the plugin's enabled flag as "1" or "0".
-func (s *Store) SetEnabled(ctx context.Context, id string, on bool) error {
+func (s *User) SetEnabled(ctx context.Context, id string, on bool) error {
 	v := "0"
 	if on {
 		v = "1"
@@ -334,21 +416,24 @@ func sourceFieldKey(id, field string) string { return "source." + id + "." + fie
 // is set. A read failure is returned, so the caller can tell it from an unset
 // field. Values are trimmed only when written (SetSourceKeyField,
 // SetSourceKeyFields); a read returns the stored value unchanged.
-func (s *Store) SourceKeyField(ctx context.Context, sourceID, field string) (string, error) {
+func (s *User) SourceKeyField(ctx context.Context, sourceID, field string) (string, error) {
 	v, _, err := s.Get(ctx, sourceFieldKey(sourceID, field))
 	return v, err
 }
 
 // SetSourceKeyField stores the value of field of source id, without
 // surrounding white space.
-func (s *Store) SetSourceKeyField(ctx context.Context, sourceID, field, value string) error {
+func (s *User) SetSourceKeyField(ctx context.Context, sourceID, field, value string) error {
 	return s.Set(ctx, sourceFieldKey(sourceID, field), strings.TrimSpace(value))
 }
 
 // SetSourceKeyFields stores every field of source id given in values (field
 // name -> value, each without surrounding white space) in one transaction:
 // either all are saved or, on a failure, none and the old values stay.
-func (s *Store) SetSourceKeyFields(ctx context.Context, sourceID string, values map[string]string) error {
+func (s *User) SetSourceKeyFields(ctx context.Context, sourceID string, values map[string]string) error {
+	if err := s.writable(); err != nil {
+		return err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -358,7 +443,7 @@ func (s *Store) SetSourceKeyFields(ctx context.Context, sourceID string, values 
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO settings(key, value) VALUES(?, ?)
 			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-			sourceFieldKey(sourceID, field), strings.TrimSpace(values[field])); err != nil {
+			s.key(sourceFieldKey(sourceID, field)), strings.TrimSpace(values[field])); err != nil {
 			return err
 		}
 	}
@@ -370,11 +455,11 @@ func (s *Store) SetSourceKeyFields(ctx context.Context, sourceID string, values 
 // directly under the prefix is removed (field names are slugs), so clearing
 // "a" never touches the fields of a source "a.b". An empty or dotted id, which
 // no source can have, is refused.
-func (s *Store) ClearSourceKeys(ctx context.Context, sourceID string) error {
+func (s *User) ClearSourceKeys(ctx context.Context, sourceID string) error {
 	if sourceID == "" || strings.Contains(sourceID, ".") {
 		return fmt.Errorf("settings: clear source keys: invalid source id %q", sourceID)
 	}
-	prefix := sourceFieldKey(sourceID, "")
+	prefix := s.key(sourceFieldKey(sourceID, ""))
 	_, err := s.db.ExecContext(ctx,
 		`DELETE FROM settings WHERE substr(key, 1, length(?1)) = ?1
 		 AND instr(substr(key, length(?1) + 1), '.') = 0`, prefix)
@@ -383,19 +468,19 @@ func (s *Store) ClearSourceKeys(ctx context.Context, sourceID string) error {
 
 // SourceKey returns the stored API key of source id, "" when none is set. A
 // read failure is returned, so the caller can tell it from an unset key.
-func (s *Store) SourceKey(ctx context.Context, sourceID string) (string, error) {
+func (s *User) SourceKey(ctx context.Context, sourceID string) (string, error) {
 	return s.SourceKeyField(ctx, sourceID, "key")
 }
 
 // SetSourceKey stores the API key of source id, without surrounding white
 // space.
-func (s *Store) SetSourceKey(ctx context.Context, sourceID, key string) error {
+func (s *User) SetSourceKey(ctx context.Context, sourceID, key string) error {
 	return s.SetSourceKeyField(ctx, sourceID, "key", key)
 }
 
 // ClearSourceKey removes the API key of source id.
-func (s *Store) ClearSourceKey(ctx context.Context, sourceID string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, sourceFieldKey(sourceID, "key"))
+func (s *User) ClearSourceKey(ctx context.Context, sourceID string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, s.key(sourceFieldKey(sourceID, "key")))
 	return err
 }
 
@@ -432,7 +517,7 @@ func timeZoneSyntax(name string) bool {
 
 // StoredTimeZone is the zone the owner stored, "" when none (or an invalid
 // one, which is never used).
-func (s *Store) StoredTimeZone(ctx context.Context) (string, error) {
+func (s *User) StoredTimeZone(ctx context.Context) (string, error) {
 	v, ok, err := s.Get(ctx, KeyTimeZone)
 	if err != nil || !ok || !ValidTimeZone(v) {
 		return "", err
@@ -442,9 +527,9 @@ func (s *Store) StoredTimeZone(ctx context.Context) (string, error) {
 
 // SetTimeZone stores the zone name; "" removes it (back to the default). An
 // invalid name is refused.
-func (s *Store) SetTimeZone(ctx context.Context, name string) error {
+func (s *User) SetTimeZone(ctx context.Context, name string) error {
 	if name == "" {
-		_, err := s.db.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, KeyTimeZone)
+		_, err := s.db.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, s.key(KeyTimeZone))
 		return err
 	}
 	if !ValidTimeZone(name) {
@@ -464,7 +549,7 @@ func DefaultTimeZone() string {
 
 // TimeZoneName is the effective zone name: the stored one, else the default.
 // An unreadable setting falls back to the default.
-func (s *Store) TimeZoneName(ctx context.Context) string {
+func (s *User) TimeZoneName(ctx context.Context) string {
 	stored, err := s.StoredTimeZone(ctx)
 	if err != nil {
 		log.Printf("settings: read %s: %v (using the default zone)", KeyTimeZone, err)
@@ -476,7 +561,7 @@ func (s *Store) TimeZoneName(ctx context.Context) string {
 }
 
 // TimeLocation is the effective zone as a location (never nil).
-func (s *Store) TimeLocation(ctx context.Context) *time.Location {
+func (s *User) TimeLocation(ctx context.Context) *time.Location {
 	loc, err := time.LoadLocation(s.TimeZoneName(ctx))
 	if err != nil {
 		return time.UTC
@@ -500,7 +585,7 @@ func ValidListPaging(v string) bool { return v == ListPagingScroll || v == ListP
 
 // ListPaging is the stored list paging; unset, unreadable or not a mode
 // means ListPagingScroll.
-func (s *Store) ListPaging(ctx context.Context) string {
+func (s *User) ListPaging(ctx context.Context) string {
 	v, ok, err := s.Get(ctx, KeyListPaging)
 	if err != nil {
 		log.Printf("settings: read %s: %v (loading more while scrolling)", KeyListPaging, err)
@@ -513,7 +598,7 @@ func (s *Store) ListPaging(ctx context.Context) string {
 
 // StoredListPaging is the list paging the owner stored, "" when none (or a
 // value that is no mode, which is never used).
-func (s *Store) StoredListPaging(ctx context.Context) (string, error) {
+func (s *User) StoredListPaging(ctx context.Context) (string, error) {
 	v, ok, err := s.Get(ctx, KeyListPaging)
 	if err != nil || !ok || !ValidListPaging(v) {
 		return "", err
@@ -522,7 +607,7 @@ func (s *Store) StoredListPaging(ctx context.Context) (string, error) {
 }
 
 // SetListPaging stores the list paging; anything but a mode is refused.
-func (s *Store) SetListPaging(ctx context.Context, v string) error {
+func (s *User) SetListPaging(ctx context.Context, v string) error {
 	if !ValidListPaging(v) {
 		return fmt.Errorf("settings: %q is not a list paging", v)
 	}
@@ -588,7 +673,7 @@ type BackupState struct {
 
 // BackupConfig returns the stored backup configuration, or the defaults (off,
 // keep 7) when none is stored. A stored value that cannot be read is an error.
-func (s *Store) BackupConfig(ctx context.Context) (BackupConfig, error) {
+func (s *User) BackupConfig(ctx context.Context) (BackupConfig, error) {
 	c := BackupConfig{Keep: DefaultBackupKeep}
 	v, ok, err := s.Get(ctx, keyBackupConfig)
 	if err != nil {
@@ -610,7 +695,7 @@ func (s *Store) BackupConfig(ctx context.Context) (BackupConfig, error) {
 // with AllowHTTP and only when its host is private: a loopback, private or
 // link-local IP literal, or a name that is "localhost" or ends in ".local",
 // ".lan" or ".home.arpa". Names are not resolved.
-func (s *Store) SetBackupConfig(ctx context.Context, c BackupConfig) error {
+func (s *User) SetBackupConfig(ctx context.Context, c BackupConfig) error {
 	if err := validateBackupConfig(c); err != nil {
 		return err
 	}
@@ -719,7 +804,7 @@ func backupSecretKey(field string) (string, error) {
 }
 
 // BackupSecret returns the stored backup secret field, "" when unset.
-func (s *Store) BackupSecret(ctx context.Context, field string) (string, error) {
+func (s *User) BackupSecret(ctx context.Context, field string) (string, error) {
 	k, err := backupSecretKey(field)
 	if err != nil {
 		return "", err
@@ -730,7 +815,7 @@ func (s *Store) BackupSecret(ctx context.Context, field string) (string, error) 
 
 // SetBackupSecret stores the backup secret field without surrounding white
 // space.
-func (s *Store) SetBackupSecret(ctx context.Context, field, value string) error {
+func (s *User) SetBackupSecret(ctx context.Context, field, value string) error {
 	k, err := backupSecretKey(field)
 	if err != nil {
 		return err
@@ -743,7 +828,7 @@ func (s *Store) SetBackupSecret(ctx context.Context, field, value string) error 
 // an empty value keeps the stored secret) in one transaction: either all are
 // saved or, on a failure, none and the old values stay. A target never gets
 // a new host with the old secret, or a new secret with the old host.
-func (s *Store) SetBackupTarget(ctx context.Context, c BackupConfig, secrets map[string]string) error {
+func (s *User) SetBackupTarget(ctx context.Context, c BackupConfig, secrets map[string]string) error {
 	if err := validateBackupConfig(c); err != nil {
 		return err
 	}
@@ -757,7 +842,10 @@ func (s *Store) SetBackupTarget(ctx context.Context, c BackupConfig, secrets map
 // setWithSecrets stores value under key together with the non-empty secrets
 // (field name -> value, keyed by secretKey, each without surrounding white
 // space) in one transaction: all or, on a failure, none.
-func (s *Store) setWithSecrets(ctx context.Context, key, value string, secrets map[string]string, secretKey func(string) (string, error)) error {
+func (s *User) setWithSecrets(ctx context.Context, key, value string, secrets map[string]string, secretKey func(string) (string, error)) error {
+	if err := s.writable(); err != nil {
+		return err
+	}
 	rows := map[string]string{key: value}
 	for field, v := range secrets {
 		k, err := secretKey(field)
@@ -776,7 +864,7 @@ func (s *Store) setWithSecrets(ctx context.Context, key, value string, secrets m
 	for _, k := range slices.Sorted(maps.Keys(rows)) {
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO settings(key, value) VALUES(?, ?)
-			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, k, rows[k]); err != nil {
+			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, s.key(k), rows[k]); err != nil {
 			return err
 		}
 	}
@@ -784,7 +872,7 @@ func (s *Store) setWithSecrets(ctx context.Context, key, value string, secrets m
 }
 
 // ClearBackupSecret removes the backup secret field.
-func (s *Store) ClearBackupSecret(ctx context.Context, field string) error {
+func (s *User) ClearBackupSecret(ctx context.Context, field string) error {
 	k, err := backupSecretKey(field)
 	if err != nil {
 		return err
@@ -793,13 +881,13 @@ func (s *Store) ClearBackupSecret(ctx context.Context, field string) error {
 }
 
 // remove deletes key.
-func (s *Store) remove(ctx context.Context, key string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, key)
+func (s *User) remove(ctx context.Context, key string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, s.key(key))
 	return err
 }
 
 // BackupState returns the stored state of the last backup run (zero when none).
-func (s *Store) BackupState(ctx context.Context) (BackupState, error) {
+func (s *User) BackupState(ctx context.Context) (BackupState, error) {
 	var st BackupState
 	v, ok, err := s.Get(ctx, keyBackupState)
 	if err != nil || !ok {
@@ -812,7 +900,7 @@ func (s *Store) BackupState(ctx context.Context) (BackupState, error) {
 }
 
 // SetBackupState stores st.
-func (s *Store) SetBackupState(ctx context.Context, st BackupState) error {
+func (s *User) SetBackupState(ctx context.Context, st BackupState) error {
 	b, err := json.Marshal(st)
 	if err != nil {
 		return err
@@ -831,7 +919,7 @@ type CoverSweepState struct {
 }
 
 // CoverSweep returns the stored result of the last sweep (zero when none).
-func (s *Store) CoverSweep(ctx context.Context) (CoverSweepState, error) {
+func (s *User) CoverSweep(ctx context.Context) (CoverSweepState, error) {
 	var st CoverSweepState
 	v, ok, err := s.Get(ctx, keyCoverSweep)
 	if err != nil || !ok {
@@ -844,7 +932,7 @@ func (s *Store) CoverSweep(ctx context.Context) (CoverSweepState, error) {
 }
 
 // SetCoverSweep stores st.
-func (s *Store) SetCoverSweep(ctx context.Context, st CoverSweepState) error {
+func (s *User) SetCoverSweep(ctx context.Context, st CoverSweepState) error {
 	b, err := json.Marshal(st)
 	if err != nil {
 		return err
@@ -899,7 +987,7 @@ func DefaultNotifyConfig() NotifyConfig {
 // NotifyConfig returns the stored notification configuration, or
 // DefaultNotifyConfig when none is stored. A stored value that cannot be
 // read is an error.
-func (s *Store) NotifyConfig(ctx context.Context) (NotifyConfig, error) {
+func (s *User) NotifyConfig(ctx context.Context) (NotifyConfig, error) {
 	c := DefaultNotifyConfig()
 	v, ok, err := s.Get(ctx, keyNotifyConfig)
 	if err != nil || !ok {
@@ -915,7 +1003,7 @@ func (s *Store) NotifyConfig(ctx context.Context) (NotifyConfig, error) {
 // priority out of range, an ntfy topic other than 1 to 64 letters, digits,
 // "-" or "_", and URLs refused by ValidBackupURL (https only; http only to a
 // private address with AllowHTTP).
-func (s *Store) SetNotifyConfig(ctx context.Context, c NotifyConfig) error {
+func (s *User) SetNotifyConfig(ctx context.Context, c NotifyConfig) error {
 	b, err := marshalNotifyConfig(c)
 	if err != nil {
 		return err
@@ -927,7 +1015,7 @@ func (s *Store) SetNotifyConfig(ctx context.Context, c NotifyConfig) error {
 // secrets (field name -> value, each without surrounding white space; an
 // empty value keeps the stored secret) in one transaction, as
 // SetBackupTarget: a target never gets a new host with the old secret.
-func (s *Store) SetNotifyTarget(ctx context.Context, c NotifyConfig, secrets map[string]string) error {
+func (s *User) SetNotifyTarget(ctx context.Context, c NotifyConfig, secrets map[string]string) error {
 	b, err := marshalNotifyConfig(c)
 	if err != nil {
 		return err
@@ -985,7 +1073,7 @@ const keyReleaseWatermark = "notify.release_watermark"
 
 // ReleaseWatermark returns the time of the last release check; ok is false
 // before the first check. An unreadable stored value is an error.
-func (s *Store) ReleaseWatermark(ctx context.Context) (t time.Time, ok bool, err error) {
+func (s *User) ReleaseWatermark(ctx context.Context) (t time.Time, ok bool, err error) {
 	v, ok, err := s.Get(ctx, keyReleaseWatermark)
 	if err != nil || !ok {
 		return time.Time{}, false, err
@@ -998,7 +1086,7 @@ func (s *Store) ReleaseWatermark(ctx context.Context) (t time.Time, ok bool, err
 }
 
 // SetReleaseWatermark stores the time of the last release check.
-func (s *Store) SetReleaseWatermark(ctx context.Context, t time.Time) error {
+func (s *User) SetReleaseWatermark(ctx context.Context, t time.Time) error {
 	return s.Set(ctx, keyReleaseWatermark, t.UTC().Format(time.RFC3339Nano))
 }
 
@@ -1013,7 +1101,7 @@ func notifySecretKey(field string) (string, error) {
 }
 
 // NotifySecret returns the stored notification secret field, "" when unset.
-func (s *Store) NotifySecret(ctx context.Context, field string) (string, error) {
+func (s *User) NotifySecret(ctx context.Context, field string) (string, error) {
 	k, err := notifySecretKey(field)
 	if err != nil {
 		return "", err
@@ -1023,7 +1111,7 @@ func (s *Store) NotifySecret(ctx context.Context, field string) (string, error) 
 }
 
 // ClearNotifySecret removes the notification secret field.
-func (s *Store) ClearNotifySecret(ctx context.Context, field string) error {
+func (s *User) ClearNotifySecret(ctx context.Context, field string) error {
 	k, err := notifySecretKey(field)
 	if err != nil {
 		return err

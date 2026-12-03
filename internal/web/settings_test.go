@@ -16,16 +16,16 @@ import (
 )
 
 // newTestServer builds a server on a temp DB and returns it with its settings store and DB.
-func newTestServer(t *testing.T) (http.Handler, *settings.Store, *sql.DB) {
+func newTestServer(t *testing.T) (http.Handler, *settings.User, *sql.DB) {
 	t.Helper()
 	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { d.Close() })
-	st := settings.New(d)
+	st := settings.New(d).For(1)
 	reg := animeRegistry(t, st, nil)
-	return NewServer(Deps{Settings: st, Registry: reg, Library: library.New(d, reg)}), st, d
+	return NewServer(Deps{Settings: settings.New(d), Registry: reg, Library: library.New(d, reg)}), st, d
 }
 
 func postForm(h http.Handler, path string, v url.Values) *httptest.ResponseRecorder {

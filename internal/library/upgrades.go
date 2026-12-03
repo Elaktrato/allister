@@ -21,13 +21,15 @@ import (
 // runs twice and a later switch back to From sticks. A failing upgrade is
 // left unrecorded (it is tried again at the next start) and the others still
 // run: it returns the number of items switched and every failure joined.
-func (l *Library) ApplyProgressUpgrades(ctx context.Context) (int, error) {
+// It is instance-wide: progress_upgrades records what ran on this database,
+// so each upgrade runs once over every user's items.
+func (s *Store) ApplyProgressUpgrades(ctx context.Context) (int, error) {
 	total := 0
 	var errs []error
-	for _, m := range l.reg.Manifests() {
+	for _, m := range s.reg.Manifests() {
 		for _, k := range m.Kinds {
 			for _, u := range k.Progress.Upgrades {
-				n, err := l.applyProgressUpgrade(ctx, m.ID, k.Key, u)
+				n, err := s.applyProgressUpgrade(ctx, m.ID, k.Key, u)
 				if err != nil {
 					errs = append(errs, fmt.Errorf("progress upgrade %s/%s/%s: %w", m.ID, k.Key, u.ID, err))
 					continue
@@ -90,8 +92,8 @@ func sameKeys(a, b []string) bool {
 	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
 }
 
-func (l *Library) applyProgressUpgrade(ctx context.Context, pluginID, kind string, u plugin.ProgressUpgrade) (int, error) {
-	tx, err := l.db.BeginTx(ctx, nil)
+func (s *Store) applyProgressUpgrade(ctx context.Context, pluginID, kind string, u plugin.ProgressUpgrade) (int, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}

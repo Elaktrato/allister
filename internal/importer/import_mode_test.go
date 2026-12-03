@@ -11,7 +11,7 @@ import (
 
 func (e *genEnv) submitAccount(importerID, account, mode string) int64 {
 	e.t.Helper()
-	id, err := e.im.SubmitAccount(context.Background(), "book", importerID, account, mode)
+	id, err := e.im.SubmitAccount(context.Background(), 1, "book", importerID, account, mode)
 	if err != nil {
 		e.t.Fatalf("submit account: %v", err)
 	}

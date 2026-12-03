@@ -14,6 +14,7 @@ import (
 
 	"github.com/allister/allister/internal/auth"
 	"github.com/allister/allister/internal/library"
+	"github.com/allister/allister/internal/settings"
 )
 
 // replaceEnv is the library a replace overwrites: books A and B in the list,
@@ -258,11 +259,11 @@ func TestReplaceStopsOnCancelUnchanged(t *testing.T) {
 // target's mode, password, sessions and calendar token alone.
 func TestBackupExcludesAccess(t *testing.T) {
 	src := newAppearanceEnv(t)
-	srcAuth := auth.NewStore(src.db, src.set, func() time.Time { return clock })
+	srcAuth := auth.NewStore(src.db, settings.New(src.db), func(id int64) auth.SettingsStore { return settings.New(src.db).For(id) }, func() time.Time { return clock })
 	if err := srcAuth.EnablePassword(bg, "source password"); err != nil {
 		t.Fatal(err)
 	}
-	srcTok, _ := srcAuth.CalendarToken(bg)
+	srcTok, _ := srcAuth.CalendarToken(bg, auth.OwnerID)
 	sess, err := srcAuth.CreateSession(bg, 1, "source browser")
 	if err != nil {
 		t.Fatal(err)
@@ -280,11 +281,11 @@ func TestBackupExcludesAccess(t *testing.T) {
 	}
 
 	dst := replaceEnv(t) // open instance with its own state
-	dstAuth := auth.NewStore(dst.db, dst.set, func() time.Time { return clock })
+	dstAuth := auth.NewStore(dst.db, settings.New(dst.db), func(id int64) auth.SettingsStore { return settings.New(dst.db).For(id) }, func() time.Time { return clock })
 	if err := dstAuth.EnablePassword(bg, "target password"); err != nil {
 		t.Fatal(err)
 	}
-	dstTok, _ := dstAuth.CalendarToken(bg)
+	dstTok, _ := dstAuth.CalendarToken(bg, auth.OwnerID)
 	dstSess, _ := dstAuth.CreateSession(bg, 1, "target browser")
 	for _, replace := range []bool{false, true} {
 		opts := Options{Library: dst.lib, CoversDir: dst.covers, Appearance: dst.app, TimeZone: dst.set, ListPaging: dst.set, Replace: replace}
@@ -297,7 +298,7 @@ func TestBackupExcludesAccess(t *testing.T) {
 		if !dstAuth.Check(bg, "target password") || dstAuth.Check(bg, "source password") {
 			t.Errorf("replace=%v: password changed", replace)
 		}
-		if tok, _ := dstAuth.CalendarToken(bg); tok != dstTok {
+		if tok, _ := dstAuth.CalendarToken(bg, auth.OwnerID); tok != dstTok {
 			t.Errorf("replace=%v: calendar token changed", replace)
 		}
 		if _, ok, _ := dstAuth.Session(bg, dstSess); !ok {

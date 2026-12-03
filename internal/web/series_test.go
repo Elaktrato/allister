@@ -552,7 +552,7 @@ func TestAttachAfterAddFailureGoesToOverview(t *testing.T) {
 	overview := itemURL(m, "tvdata", "7", "show")
 	run := func(ser *library.Series, item int64) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
-		fe.srv.attachAfterAdd(rec, httptest.NewRequest("POST", "/tv/tvdata/7/add", nil), m, ser, item, overview)
+		fe.srv.attachAfterAdd(rec, asOwner(httptest.NewRequest("POST", "/tv/tvdata/7/add", nil)), m, ser, item, overview)
 		return rec
 	}
 	noticeURL := overview + "?notice=series"
@@ -579,7 +579,7 @@ func TestAttachAfterAddFailureGoesToOverview(t *testing.T) {
 		t.Fatalf("removed: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 	// htmx adds redirect through the header
-	hx := httptest.NewRequest("POST", "/tv/tvdata/7/add", nil)
+	hx := asOwner(httptest.NewRequest("POST", "/tv/tvdata/7/add", nil))
 	hx.Header.Set("HX-Request", "true")
 	hrec := httptest.NewRecorder()
 	fe.srv.attachAfterAdd(hrec, hx, m, &removed, other, overview)

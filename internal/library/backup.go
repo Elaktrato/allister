@@ -235,11 +235,12 @@ func (l *Library) BackupItems(ctx context.Context, batch int, fn func(BackupItem
 	}
 }
 
-// backupBatch reads up to n items with id > after and all their parts.
+// backupBatch reads up to n of the view user's items with id > after and
+// all their parts (the child queries are keyed by those owned ids).
 func (l *Library) backupBatch(ctx context.Context, after int64, n int) ([]BackupItem, []int64, error) {
 	rows, err := l.db.QueryContext(ctx, `SELECT id, plugin_id, kind, source, source_id, cover_path, cover_source, external_url, progress_keys, created_at, updated_at,
 		banner_path, trailer_url, trailer_thumb
-		FROM items WHERE id > ? ORDER BY id LIMIT ?`, after, n)
+		FROM items WHERE user_id = ? AND id > ? ORDER BY id LIMIT ?`, l.userID, after, n)
 	if err != nil {
 		return nil, nil, fmt.Errorf("backup items: %w", err)
 	}
@@ -290,14 +291,16 @@ func isRemote(s string) bool {
 }
 
 // eachRow runs query over the batch's ids (bound as IN (...) parameters) and
-// calls scan for every row with the index of its item in the batch.
-func (l *Library) eachRow(ctx context.Context, query string, ids []int64, scan func(rows *sql.Rows) (int64, error), add func(i int) error) error {
-	args := make([]any, len(ids))
+// calls scan for every row with the index of its item in the batch. extra
+// are bound after the ids (for placeholders that follow the IN list).
+func (l *Library) eachRow(ctx context.Context, query string, ids []int64, scan func(rows *sql.Rows) (int64, error), add func(i int) error, extra ...any) error {
+	args := make([]any, len(ids), len(ids)+len(extra))
 	pos := make(map[int64]int, len(ids))
 	for i, id := range ids {
 		args[i] = id
 		pos[id] = i
 	}
+	args = append(args, extra...)
 	rows, err := l.db.QueryContext(ctx, strings.Replace(query, "(?)", "("+placeholders(len(ids))+")", 1), args...)
 	if err != nil {
 		return fmt.Errorf("backup items: %w", err)
@@ -445,7 +448,7 @@ func (l *Library) backupParts(ctx context.Context, ids []int64, items []BackupIt
 		p.source_id, p.name, p.external_url, p.image_path, w.source_id, w.name, w.external_url, w.image_path
 		FROM credits c JOIN `+tablePeople+` p ON p.id = c.person_id
 		LEFT JOIN `+tablePeople+` w ON w.id = c.counterpart_person_id
-		WHERE c.item_id IN (?) ORDER BY c.item_id, c.seq`, ids,
+		WHERE c.item_id IN (?) AND p.user_id = ? AND (w.id IS NULL OR w.user_id = ?) ORDER BY c.item_id, c.seq`, ids,
 		func(r *sql.Rows) (int64, error) {
 			c = BackupCredit{}
 			return id, r.Scan(&id, &c.Role, &c.Detail, &c.WithRole, &c.Person.SourceID, &c.Person.Name, &c.Person.URL, &pimg,
@@ -463,7 +466,7 @@ func (l *Library) backupParts(ctx context.Context, ids []int64, items []BackupIt
 			}
 			items[i].Credits = append(items[i].Credits, c)
 			return nil
-		}); err != nil {
+		}, l.userID, l.userID); err != nil {
 		return err
 	}
 
@@ -566,14 +569,14 @@ func (l *Library) backupEntries(ctx context.Context, ids []int64, items []Backup
 
 	var tag string
 	if err := l.eachRow(ctx, `SELECT x.item_id, u.name FROM entry_user_tags x JOIN user_tags u ON u.id = x.tag_id
-		WHERE x.item_id IN (?) ORDER BY x.item_id, u.name_key`, ids,
+		WHERE x.item_id IN (?) AND u.user_id = ? ORDER BY x.item_id, u.name_key`, ids,
 		func(r *sql.Rows) (int64, error) { return id, r.Scan(&id, &tag) },
 		func(i int) error {
 			if e := items[i].Entry; e != nil {
 				e.UserTags = append(e.UserTags, tag)
 			}
 			return nil
-		}); err != nil {
+		}, l.userID); err != nil {
 		return err
 	}
 
@@ -756,8 +759,8 @@ func (l *Library) RestoreItem(ctx context.Context, bi BackupItem, opts RestoreOp
 		return failedRestore(res, err)
 	}
 	var existing int64
-	err = l.db.QueryRowContext(ctx, `SELECT id FROM items WHERE plugin_id = ? AND kind = ? AND source = ? AND source_id = ?`,
-		bi.PluginID, bi.Kind, plan.p.source, plan.p.sourceID).Scan(&existing)
+	err = l.db.QueryRowContext(ctx, `SELECT id FROM items WHERE user_id = ? AND plugin_id = ? AND kind = ? AND source = ? AND source_id = ?`,
+		l.userID, bi.PluginID, bi.Kind, plan.p.source, plan.p.sourceID).Scan(&existing)
 	if err == nil {
 		res.Outcome = RestoreSkipped
 		return res, nil
@@ -1271,30 +1274,30 @@ func (l *Library) writeRestore(ctx context.Context, bi BackupItem, plan *restore
 		return 0, fmt.Errorf("restore item: %w", err)
 	}
 	defer tx.Rollback()
-	id, err := insertItem(ctx, tx, bi.PluginID, bi.Kind, plan.data, syncState, plan.p)
+	id, err := insertItem(ctx, tx, l.userID, bi.PluginID, bi.Kind, plan.data, syncState, plan.p)
 	if err != nil {
 		return 0, err
 	}
 	if plan.createdAt != "" {
-		if _, err := tx.ExecContext(ctx, `UPDATE items SET created_at = ? WHERE id = ?`, plan.createdAt, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE items SET created_at = ? WHERE id = ? AND user_id = ?`, plan.createdAt, id, l.userID); err != nil {
 			return 0, fmt.Errorf("restore item: %w", err)
 		}
 	}
 	if plan.updatedAt != "" {
-		if _, err := tx.ExecContext(ctx, `UPDATE items SET updated_at = ? WHERE id = ?`, plan.updatedAt, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE items SET updated_at = ? WHERE id = ? AND user_id = ?`, plan.updatedAt, id, l.userID); err != nil {
 			return 0, fmt.Errorf("restore item: %w", err)
 		}
 	}
 	if plan.coverSource != "" {
-		if _, err := tx.ExecContext(ctx, `UPDATE items SET cover_source = ? WHERE id = ?`, plan.coverSource, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE items SET cover_source = ? WHERE id = ? AND user_id = ?`, plan.coverSource, id, l.userID); err != nil {
 			return 0, fmt.Errorf("restore item: %w", err)
 		}
 	}
-	if err := restoreCredits(ctx, tx, id, bi.PluginID, plan.p.source, plan.credits); err != nil {
+	if err := restoreCredits(ctx, tx, l.userID, id, bi.PluginID, plan.p.source, plan.credits); err != nil {
 		return 0, err
 	}
 	if plan.entry != nil {
-		if err := writeRestoredEntry(ctx, tx, id, plan.entry); err != nil {
+		if err := writeRestoredEntry(ctx, tx, l.userID, id, plan.entry); err != nil {
 			return 0, err
 		}
 	}
@@ -1316,7 +1319,7 @@ func orNow(stamp string) any {
 // writeRestoredEntry writes a planned entry of item itemID: the entry row,
 // its runs with their numbers, progress values and unit notes, the change
 // log oldest first, the own tags, then the display run.
-func writeRestoredEntry(ctx context.Context, tx *sql.Tx, itemID int64, e *entryPlan) error {
+func writeRestoredEntry(ctx context.Context, tx *sql.Tx, userID, itemID int64, e *entryPlan) error {
 	if _, err := tx.ExecContext(ctx, `INSERT INTO `+tableEntries+`(item_id, notes, added_at, updated_at)
 		VALUES (?, ?, COALESCE(?, `+nowSQL+`), COALESCE(?, `+nowSQL+`))`, itemID, e.notes, orNow(e.addedAt), orNow(e.updatedAt)); err != nil {
 		return fmt.Errorf("restore entry: %w", err)
@@ -1371,12 +1374,12 @@ func writeRestoredEntry(ctx context.Context, tx *sql.Tx, itemID int64, e *entryP
 		}
 	}
 	for _, t := range e.tags {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO user_tags(name, name_key, created_at) VALUES (?, ?, `+nowSQL+`)
-			ON CONFLICT(name_key) DO NOTHING`, t.name, t.key); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO user_tags(user_id, name, name_key, created_at) VALUES (?, ?, ?, `+nowSQL+`)
+			ON CONFLICT(user_id, name_key) DO NOTHING`, userID, t.name, t.key); err != nil {
 			return fmt.Errorf("restore tags: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO entry_user_tags(item_id, tag_id)
-			SELECT ?, id FROM user_tags WHERE name_key = ?`, itemID, t.key); err != nil {
+			SELECT ?, id FROM user_tags WHERE user_id = ? AND name_key = ?`, itemID, userID, t.key); err != nil {
 			return fmt.Errorf("restore tags: %w", err)
 		}
 	}
@@ -1407,15 +1410,15 @@ func restoreEvent(ctx context.Context, tx *sql.Tx, itemID int64, runID any, ev B
 // source, source id) is linked as it is (name, URL and image stay; the
 // normal sync refreshes sourced people), a missing one is created from the
 // backup's data.
-func restoreCredits(ctx context.Context, tx *sql.Tx, itemID int64, pluginID, source string, credits []plugin.Credit) error {
+func restoreCredits(ctx context.Context, tx *sql.Tx, userID, itemID int64, pluginID, source string, credits []plugin.Credit) error {
 	for i, c := range credits {
-		pid, err := restorePerson(ctx, tx, pluginID, source, c.Person)
+		pid, err := restorePerson(ctx, tx, userID, pluginID, source, c.Person)
 		if err != nil {
 			return err
 		}
 		var with any
 		if c.With != nil {
-			id, err := restorePerson(ctx, tx, pluginID, source, *c.With)
+			id, err := restorePerson(ctx, tx, userID, pluginID, source, *c.With)
 			if err != nil {
 				return err
 			}
@@ -1429,16 +1432,16 @@ func restoreCredits(ctx context.Context, tx *sql.Tx, itemID int64, pluginID, sou
 	return nil
 }
 
-func restorePerson(ctx context.Context, tx *sql.Tx, pluginID, source string, p plugin.PersonRef) (int64, error) {
+func restorePerson(ctx context.Context, tx *sql.Tx, userID int64, pluginID, source string, p plugin.PersonRef) (int64, error) {
 	sid := strings.TrimSpace(p.ID)
-	if _, err := tx.ExecContext(ctx, `INSERT INTO `+tablePeople+`(plugin_id, source, source_id, name, image_path, external_url)
-		VALUES (?,?,?,?,?,?) ON CONFLICT(plugin_id, source, source_id) DO NOTHING`,
-		pluginID, source, sid, strings.TrimSpace(p.Name), p.ImageURL, p.URL); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO `+tablePeople+`(user_id, plugin_id, source, source_id, name, image_path, external_url)
+		VALUES (?,?,?,?,?,?,?) ON CONFLICT(user_id, plugin_id, source, source_id) DO NOTHING`,
+		userID, pluginID, source, sid, strings.TrimSpace(p.Name), p.ImageURL, p.URL); err != nil {
 		return 0, fmt.Errorf("restore person: %w", err)
 	}
 	var id int64
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM `+tablePeople+` WHERE plugin_id = ? AND source = ? AND source_id = ?`,
-		pluginID, source, sid).Scan(&id); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM `+tablePeople+` WHERE user_id = ? AND plugin_id = ? AND source = ? AND source_id = ?`,
+		userID, pluginID, source, sid).Scan(&id); err != nil {
 		return 0, fmt.Errorf("restore person: %w", err)
 	}
 	return id, nil
@@ -1490,15 +1493,16 @@ type BackupPartRef struct {
 	SpinOff  bool   `json:"spin_off,omitempty"`
 }
 
-// BackupSeries calls fn for every series (ordered by id) with its values and
+// BackupSeries calls fn for every series of the view's user (ordered by id) with its values and
 // its parts (main block first, then spin-offs, each in position order),
 // streamed from one query; the fields of each series are read before fn.
 func (l *Library) BackupSeries(ctx context.Context, fn func(BackupSeries) error) error {
 	rows, err := l.db.QueryContext(ctx, `SELECT `+seriesCols+`, li.plugin_id, li.kind, li.source, li.source_id, ps.uid,
 		i.plugin_id, i.kind, i.source, i.source_id, p.spin_off
-		FROM series s LEFT JOIN series_parts p ON p.series_id = s.id LEFT JOIN items i ON i.id = p.item_id
-		LEFT JOIN items li ON li.id = s.linked_item_id LEFT JOIN series ps ON ps.id = s.parent_id
-		ORDER BY s.id, p.spin_off, p.position`)
+		FROM series s LEFT JOIN series_parts p ON p.series_id = s.id LEFT JOIN items i ON i.id = p.item_id AND i.user_id = ?
+		LEFT JOIN items li ON li.id = s.linked_item_id AND li.user_id = ? LEFT JOIN series ps ON ps.id = s.parent_id AND ps.user_id = ?
+		WHERE s.user_id = ?
+		ORDER BY s.id, p.spin_off, p.position`, l.userID, l.userID, l.userID, l.userID)
 	if err != nil {
 		return fmt.Errorf("backup series: %w", err)
 	}
@@ -1645,7 +1649,7 @@ func (l *Library) RestoreSeries(ctx context.Context, bs BackupSeries, opts Resto
 	}
 	// an existing uid is skipped before anything is stored
 	var n int
-	if err := l.db.QueryRowContext(ctx, `SELECT count(*) FROM series WHERE uid = ?`, bs.UID).Scan(&n); err != nil {
+	if err := l.db.QueryRowContext(ctx, `SELECT count(*) FROM series WHERE user_id = ? AND uid = ?`, l.userID, bs.UID).Scan(&n); err != nil {
 		return res, err
 	}
 	if n > 0 {
@@ -1675,7 +1679,7 @@ func (l *Library) RestoreSeries(ctx context.Context, bs BackupSeries, opts Resto
 		return res, err
 	}
 	defer tx.Rollback()
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM series WHERE uid = ?`, bs.UID).Scan(&n); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM series WHERE user_id = ? AND uid = ?`, l.userID, bs.UID).Scan(&n); err != nil {
 		return res, err
 	}
 	if n > 0 {
@@ -1694,8 +1698,8 @@ func (l *Library) RestoreSeries(ctx context.Context, bs BackupSeries, opts Resto
 		err := tx.QueryRowContext(ctx, `SELECT i.id, EXISTS (SELECT 1 FROM series_parts p WHERE p.item_id = i.id),
 			(SELECT t.text FROM item_titles t WHERE t.item_id = i.id ORDER BY t.lang, t.text LIMIT 1)
 			FROM items i JOIN `+tableEntries+` e ON e.item_id = i.id
-			WHERE i.plugin_id = ? AND i.kind = ? AND i.source = ? AND i.source_id = ?`,
-			ref.PluginID, ref.Kind, ref.Source, ref.SourceID).Scan(&id, &inSeries, &itemTitle)
+			WHERE i.user_id = ? AND i.plugin_id = ? AND i.kind = ? AND i.source = ? AND i.source_id = ?`,
+			l.userID, ref.PluginID, ref.Kind, ref.Source, ref.SourceID).Scan(&id, &inSeries, &itemTitle)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			res.LeftOut = append(res.LeftOut, LeftOutPart{Ref: ref, Reason: LeftOutMissing})
@@ -1713,7 +1717,7 @@ func (l *Library) RestoreSeries(ctx context.Context, bs BackupSeries, opts Resto
 		parts = append(parts, SeriesPart{ItemID: id, SpinOff: ref.SpinOff})
 	}
 	if kindErr == nil && bs.Linked != nil {
-		id, note, err := restoreSeriesLink(ctx, tx, bs.PluginID, kind, *bs.Linked)
+		id, note, err := restoreSeriesLink(ctx, tx, l.userID, bs.PluginID, kind, *bs.Linked)
 		if err != nil {
 			return res, err
 		}
@@ -1728,8 +1732,8 @@ func (l *Library) RestoreSeries(ctx context.Context, bs BackupSeries, opts Resto
 		return res, nil
 	}
 	res.Empty = len(parts) == 0 && !d.holdsOwn()
-	ins, err := tx.ExecContext(ctx, `INSERT INTO series(uid, plugin_id, kind, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		bs.UID, bs.PluginID, bs.Kind, title, bs.CreatedAt.UTC().Format(time.RFC3339), bs.UpdatedAt.UTC().Format(time.RFC3339))
+	ins, err := tx.ExecContext(ctx, `INSERT INTO series(user_id, uid, plugin_id, kind, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		l.userID, bs.UID, bs.PluginID, bs.Kind, title, bs.CreatedAt.UTC().Format(time.RFC3339), bs.UpdatedAt.UTC().Format(time.RFC3339))
 	if err != nil {
 		return res, err
 	}
@@ -1737,7 +1741,7 @@ func (l *Library) RestoreSeries(ctx context.Context, bs BackupSeries, opts Resto
 	if err != nil {
 		return res, err
 	}
-	if err := writeSeriesValues(ctx, tx, sid, d, fieldRows); err != nil {
+	if err := writeSeriesValues(ctx, tx, l.userID, sid, d, fieldRows); err != nil {
 		return res, err
 	}
 	pos := map[bool]int{}
@@ -1853,19 +1857,20 @@ func restoreParentUID(uid string) (string, string) {
 }
 
 // restoreSeriesLink resolves the linked entry by identity and checks it like
-// UpdateSeriesDetails; a missing or refused entry is 0 with a note.
-func restoreSeriesLink(ctx context.Context, tx *sql.Tx, pluginID string, kind plugin.KindDef, ref BackupItemRef) (int64, string, error) {
+// UpdateSeriesDetails, among user userID's items; a missing or refused entry
+// is 0 with a note.
+func restoreSeriesLink(ctx context.Context, tx *sql.Tx, userID int64, pluginID string, kind plugin.KindDef, ref BackupItemRef) (int64, string, error) {
 	what := "the linked entry " + ref.Source + ":" + ref.SourceID
 	var id int64
-	err := tx.QueryRowContext(ctx, `SELECT id FROM items WHERE plugin_id = ? AND kind = ? AND source = ? AND source_id = ?`,
-		ref.PluginID, ref.Kind, ref.Source, ref.SourceID).Scan(&id)
+	err := tx.QueryRowContext(ctx, `SELECT id FROM items WHERE user_id = ? AND plugin_id = ? AND kind = ? AND source = ? AND source_id = ?`,
+		userID, ref.PluginID, ref.Kind, ref.Source, ref.SourceID).Scan(&id)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return 0, what + " is not in the library: restored without the link", nil
 	case err != nil:
 		return 0, "", err
 	}
-	if err := checkSeriesLink(ctx, tx, pluginID, kind, id, true); err != nil {
+	if err := checkSeriesLink(ctx, tx, userID, pluginID, kind, id, true); err != nil {
 		if errors.Is(err, ErrInvalid) {
 			return 0, what + " is not restored: " + noteReason(err), nil
 		}
@@ -1904,14 +1909,14 @@ func restoreSeriesCover(ctx context.Context, opts RestoreOptions, name string) (
 // renumberSeries, and reports whether it did.
 func (l *Library) DeleteSeriesIfEmpty(ctx context.Context, pluginID, uid string) (bool, error) {
 	var id int64
-	switch err := l.db.QueryRowContext(ctx, `SELECT id FROM series WHERE plugin_id = ? AND uid = ?
-		AND NOT EXISTS (SELECT 1 FROM series_parts p WHERE p.series_id = series.id)`, pluginID, uid).Scan(&id); {
+	switch err := l.db.QueryRowContext(ctx, `SELECT id FROM series WHERE user_id = ? AND plugin_id = ? AND uid = ?
+		AND NOT EXISTS (SELECT 1 FROM series_parts p WHERE p.series_id = series.id)`, l.userID, pluginID, uid).Scan(&id); {
 	case errors.Is(err, sql.ErrNoRows):
 		return false, nil
 	case err != nil:
 		return false, fmt.Errorf("delete empty series: %w", err)
 	}
-	res, err := l.db.ExecContext(ctx, deleteEmptySeriesSQL+` AND NOT EXISTS (SELECT 1 FROM series_parts p WHERE p.series_id = ?1)`, id)
+	res, err := l.db.ExecContext(ctx, deleteEmptySeriesSQL+` AND NOT EXISTS (SELECT 1 FROM series_parts p WHERE p.series_id = ?1)`, id, l.userID)
 	if err != nil {
 		return false, fmt.Errorf("delete empty series: %w", err)
 	}
@@ -1932,7 +1937,7 @@ func (l *Library) RestoreSeriesParent(ctx context.Context, pluginID, uid, parent
 	defer tx.Rollback()
 	var id int64
 	var has sql.NullInt64
-	switch err := tx.QueryRowContext(ctx, `SELECT id, parent_id FROM series WHERE plugin_id = ? AND uid = ?`, pluginID, uid).Scan(&id, &has); {
+	switch err := tx.QueryRowContext(ctx, `SELECT id, parent_id FROM series WHERE user_id = ? AND plugin_id = ? AND uid = ?`, l.userID, pluginID, uid).Scan(&id, &has); {
 	case errors.Is(err, sql.ErrNoRows):
 		return "", nil
 	case err != nil:
@@ -1943,19 +1948,19 @@ func (l *Library) RestoreSeriesParent(ctx context.Context, pluginID, uid, parent
 	}
 	what := "the parent series " + parentUID
 	var pid int64
-	switch err := tx.QueryRowContext(ctx, `SELECT id FROM series WHERE uid = ?`, parentUID).Scan(&pid); {
+	switch err := tx.QueryRowContext(ctx, `SELECT id FROM series WHERE user_id = ? AND uid = ?`, l.userID, parentUID).Scan(&pid); {
 	case errors.Is(err, sql.ErrNoRows):
 		return what + " is not in the library: restored without a parent", nil
 	case err != nil:
 		return "", err
 	}
-	if err := checkSeriesParent(ctx, tx, id, pluginID, pid); err != nil {
+	if err := checkSeriesParent(ctx, tx, l.userID, id, pluginID, pid); err != nil {
 		if errors.Is(err, ErrInvalid) {
 			return what + " is not restored: " + noteReason(err), nil
 		}
 		return "", err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE series SET parent_id = ? WHERE id = ?`, pid, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE series SET parent_id = ? WHERE id = ? AND user_id = ?`, pid, id, l.userID); err != nil {
 		return "", err
 	}
 	return "", tx.Commit()
@@ -1978,13 +1983,14 @@ type BackupListItem struct {
 	AddedAt  string `json:"added_at,omitempty"` // RFC 3339 UTC
 }
 
-// BackupLists calls fn for every custom list (ordered by name key) with its
+// BackupLists calls fn for every custom list of the view's user (ordered by name key) with its
 // entries in position order, streamed from one query.
 func (l *Library) BackupLists(ctx context.Context, fn func(BackupList) error) error {
 	rows, err := l.db.QueryContext(ctx, `SELECT c.id, c.name, c.manual_order, c.created_at,
 		i.plugin_id, i.kind, i.source, i.source_id, li.position, li.added_at
-		FROM lists c LEFT JOIN list_items li ON li.list_id = c.id LEFT JOIN items i ON i.id = li.item_id
-		ORDER BY c.name_key, c.id, li.position`)
+		FROM lists c LEFT JOIN list_items li ON li.list_id = c.id LEFT JOIN items i ON i.id = li.item_id AND i.user_id = ?
+		WHERE c.user_id = ?
+		ORDER BY c.name_key, c.id, li.position`, l.userID, l.userID)
 	if err != nil {
 		return fmt.Errorf("backup lists: %w", err)
 	}
@@ -2053,10 +2059,10 @@ func (l *Library) RestoreList(ctx context.Context, bl BackupList) (added int, le
 	}
 	defer tx.Rollback()
 	var listID int64
-	switch err := tx.QueryRowContext(ctx, `SELECT id FROM lists WHERE name_key = ?`, key).Scan(&listID); {
+	switch err := tx.QueryRowContext(ctx, `SELECT id FROM lists WHERE user_id = ? AND name_key = ?`, l.userID, key).Scan(&listID); {
 	case errors.Is(err, sql.ErrNoRows):
-		res, err := tx.ExecContext(ctx, `INSERT INTO lists(name, name_key, manual_order, created_at, updated_at)
-			VALUES (?1, ?2, ?3, COALESCE(?4, `+nowSQL+`), COALESCE(?4, `+nowSQL+`))`, name, key, bl.ManualOrder, orNow(created))
+		res, err := tx.ExecContext(ctx, `INSERT INTO lists(name, name_key, manual_order, created_at, updated_at, user_id)
+			VALUES (?1, ?2, ?3, COALESCE(?4, `+nowSQL+`), COALESCE(?4, `+nowSQL+`), ?5)`, name, key, bl.ManualOrder, orNow(created), l.userID)
 		if err != nil {
 			return 0, 0, fmt.Errorf("restore list: %w", err)
 		}
@@ -2071,8 +2077,8 @@ func (l *Library) RestoreList(ctx context.Context, bl BackupList) (added int, le
 		var in bool
 		err := tx.QueryRowContext(ctx, `SELECT i.id, EXISTS (SELECT 1 FROM list_items x WHERE x.list_id = ? AND x.item_id = i.id)
 			FROM items i JOIN `+tableEntries+` e ON e.item_id = i.id
-			WHERE i.plugin_id = ? AND i.kind = ? AND i.source = ? AND i.source_id = ?`,
-			listID, p.PluginID, p.Kind, p.Source, p.SourceID).Scan(&itemID, &in)
+			WHERE i.user_id = ? AND i.plugin_id = ? AND i.kind = ? AND i.source = ? AND i.source_id = ?`,
+			listID, l.userID, p.PluginID, p.Kind, p.Source, p.SourceID).Scan(&itemID, &in)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			leftOut++
@@ -2090,7 +2096,7 @@ func (l *Library) RestoreList(ctx context.Context, bl BackupList) (added int, le
 		added++
 	}
 	if added > 0 {
-		if err := touchList(ctx, tx, listID, ""); err != nil {
+		if err := touchList(ctx, tx, l.userID, listID, ""); err != nil {
 			return 0, 0, err
 		}
 	}
@@ -2125,11 +2131,12 @@ const (
 	MergeLeftOut                     // its items are not in the library
 )
 
-// BackupAliases calls fn for every alias (ordered by its identity) with the
+// BackupAliases calls fn for every alias of the view's user (ordered by its identity) with the
 // identity of the item it belongs to.
 func (l *Library) BackupAliases(ctx context.Context, fn func(BackupAlias) error) error {
 	rows, err := l.db.QueryContext(ctx, `SELECT i.plugin_id, i.kind, i.source, i.source_id, a.plugin_id, a.kind, a.source, a.source_id
-		FROM item_aliases a JOIN items i ON i.id = a.item_id ORDER BY a.plugin_id, a.kind, a.source, a.source_id`)
+		FROM item_aliases a JOIN items i ON i.id = a.item_id WHERE a.user_id = ? AND i.user_id = ?
+		ORDER BY a.plugin_id, a.kind, a.source, a.source_id`, l.userID, l.userID)
 	if err != nil {
 		return fmt.Errorf("backup aliases: %w", err)
 	}
@@ -2150,11 +2157,13 @@ func (l *Library) BackupAliases(ctx context.Context, fn func(BackupAlias) error)
 	return nil
 }
 
-// BackupDismissedPairs calls fn for every dismissed duplicate pair (ordered
+// BackupDismissedPairs calls fn for every dismissed duplicate pair of the
+// view's user (ordered
 // by item ids) with both identities.
 func (l *Library) BackupDismissedPairs(ctx context.Context, fn func(BackupDismissedPair) error) error {
 	rows, err := l.db.QueryContext(ctx, `SELECT x.plugin_id, x.kind, x.source, x.source_id, y.plugin_id, y.kind, y.source, y.source_id, d.dismissed_at
-		FROM dismissed_duplicates d JOIN items x ON x.id = d.item_a JOIN items y ON y.id = d.item_b ORDER BY d.item_a, d.item_b`)
+		FROM dismissed_duplicates d JOIN items x ON x.id = d.item_a JOIN items y ON y.id = d.item_b
+		WHERE x.user_id = ? AND y.user_id = ? ORDER BY d.item_a, d.item_b`, l.userID, l.userID)
 	if err != nil {
 		return fmt.Errorf("backup dismissed duplicates: %w", err)
 	}
@@ -2213,22 +2222,22 @@ func (l *Library) RestoreAlias(ctx context.Context, ba BackupAlias) (RestoreMerg
 	}
 	defer tx.Rollback()
 	a := ba.Alias
-	taken, err := identityOwner(ctx, tx, a.PluginID, a.Kind, a.Source, a.SourceID)
+	taken, err := identityOwner(ctx, tx, l.userID, a.PluginID, a.Kind, a.Source, a.SourceID)
 	if err != nil {
 		return 0, fmt.Errorf("restore alias: %w", err)
 	}
 	if taken != 0 {
 		return MergeSkipped, nil
 	}
-	owner, err := identityOwner(ctx, tx, ba.Item.PluginID, ba.Item.Kind, ba.Item.Source, ba.Item.SourceID)
+	owner, err := identityOwner(ctx, tx, l.userID, ba.Item.PluginID, ba.Item.Kind, ba.Item.Source, ba.Item.SourceID)
 	if err != nil {
 		return 0, fmt.Errorf("restore alias: %w", err)
 	}
 	if owner == 0 {
 		return MergeLeftOut, nil
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO item_aliases(item_id, plugin_id, kind, source, source_id) VALUES (?,?,?,?,?)`,
-		owner, a.PluginID, a.Kind, a.Source, a.SourceID); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO item_aliases(user_id, item_id, plugin_id, kind, source, source_id) VALUES (?,?,?,?,?,?)`,
+		l.userID, owner, a.PluginID, a.Kind, a.Source, a.SourceID); err != nil {
 		return 0, fmt.Errorf("restore alias: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -2260,7 +2269,7 @@ func (l *Library) RestoreDismissedPair(ctx context.Context, bp BackupDismissedPa
 	defer tx.Rollback()
 	var ids [2]int64
 	for i, r := range []BackupPartRef{bp.A, bp.B} {
-		if ids[i], err = identityOwner(ctx, tx, r.PluginID, r.Kind, r.Source, r.SourceID); err != nil {
+		if ids[i], err = identityOwner(ctx, tx, l.userID, r.PluginID, r.Kind, r.Source, r.SourceID); err != nil {
 			return 0, fmt.Errorf("restore dismissed pair: %w", err)
 		}
 	}
@@ -2294,11 +2303,12 @@ type BackupAttentionDismissal struct {
 	DismissedAt string        `json:"dismissed_at"` // RFC 3339 UTC
 }
 
-// BackupAttentionDismissals calls fn for every dismissed problem (ordered by
+// BackupAttentionDismissals calls fn for every dismissed problem of the
+// view's user (ordered by
 // item id and type) with the item's identity.
 func (l *Library) BackupAttentionDismissals(ctx context.Context, fn func(BackupAttentionDismissal) error) error {
 	rows, err := l.db.QueryContext(ctx, `SELECT i.plugin_id, i.kind, i.source, i.source_id, d.problem, d.dismissed_at
-		FROM dismissed_attention d JOIN items i ON i.id = d.item_id ORDER BY d.item_id, d.problem`)
+		FROM dismissed_attention d JOIN items i ON i.id = d.item_id WHERE i.user_id = ? ORDER BY d.item_id, d.problem`, l.userID)
 	if err != nil {
 		return fmt.Errorf("backup dismissed attention: %w", err)
 	}
@@ -2340,7 +2350,7 @@ func (l *Library) RestoreAttentionDismissal(ctx context.Context, bd BackupAttent
 	}
 	defer tx.Rollback()
 	r := bd.Item
-	id, err := identityOwner(ctx, tx, r.PluginID, r.Kind, r.Source, r.SourceID)
+	id, err := identityOwner(ctx, tx, l.userID, r.PluginID, r.Kind, r.Source, r.SourceID)
 	if err != nil {
 		return 0, fmt.Errorf("restore dismissed problem: %w", err)
 	}

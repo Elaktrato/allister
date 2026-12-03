@@ -80,7 +80,7 @@ func (s *server) backupPage(ctx context.Context, p backupPage) backupPage {
 		log.Printf("backup page: %v", err)
 	}
 	p.CanRestore = s.deps.DataDir != "" && s.deps.Library != nil
-	p.CanReplace = p.CanRestore && s.deps.SafetyBackup != nil
+	p.CanReplace = p.CanRestore && s.canReplace(ctx)
 	if rep := p.Report; rep != nil {
 		add := func(l backupList) {
 			if len(l.Rows) > 0 {
@@ -137,10 +137,10 @@ func (s *server) getBackupDownload(w http.ResponseWriter, r *http.Request) {
 	cw := &countingWriter{w: w}
 	var general backup.Settings
 	if s.deps.Settings != nil {
-		general.TimeZone, _ = s.deps.Settings.StoredTimeZone(r.Context())
-		general.ListPaging, _ = s.deps.Settings.StoredListPaging(r.Context())
+		general.TimeZone, _ = s.setFor(r.Context()).StoredTimeZone(r.Context())
+		general.ListPaging, _ = s.setFor(r.Context()).StoredListPaging(r.Context())
 	}
-	err := s.backupWrite(r.Context(), cw, s.deps.Library, plugins, s.deps.CoversDir, s.appearance, general, now)
+	err := s.backupWrite(r.Context(), cw, s.libFor(r.Context()), plugins, s.deps.CoversDir, s.ownerAppearance(r.Context()), general, now)
 	if err == nil {
 		return
 	}
@@ -250,17 +250,18 @@ func (s *server) postBackupRestore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	opts := backup.Options{
-		Library: s.deps.Library, CoversDir: s.deps.CoversDir, Appearance: s.appearance,
+		Library: s.libFor(r.Context()), CoversDir: s.deps.CoversDir, Appearance: s.ownerAppearance(r.Context()),
 		// disabled plugins' jobs wait at the queue's gate
 		Enqueue: func(ctx context.Context, itemID int64, pluginID string) { s.enqueueSync(ctx, pluginID, itemID) },
 	}
 	if s.deps.Settings != nil {
-		opts.TimeZone = s.deps.Settings
-		opts.ListPaging = s.deps.Settings
+		opts.TimeZone = s.setFor(r.Context())
+		opts.ListPaging = s.setFor(r.Context())
 	}
 	rep, err := backup.Restore(r.Context(), f, fi.Size(), opts)
-	if s.deps.Backups != nil {
+	if s.deps.Backups != nil && s.backupsUser(r.Context()) {
 		// the restore may have set the time zone the backup schedule is in
+		// (the runner's user's only)
 		s.deps.Backups.Reschedule()
 	}
 	var rej *backup.RejectError
@@ -418,6 +419,13 @@ func (s *server) pendingReplace(token string) string {
 	return filepath.Join(s.deps.DataDir, "tmp", pendingPrefix+token+".zip")
 }
 
+// canReplace reports whether a replace restore can write its safety backup
+// for the request user: the safety backup is the backup runner's, so only
+// its user can replace (phase-1 carry-over).
+func (s *server) canReplace(ctx context.Context) bool {
+	return s.deps.SafetyBackup != nil && s.backupsUser(ctx)
+}
+
 // noSafetyBackup refuses a replace when no safety backup can be written.
 const noSafetyBackup = "Replacing the library needs the backup folder (BACKUP_DIR): a safety backup of your library is written there first. Nothing was changed."
 
@@ -428,7 +436,7 @@ func (s *server) askReplace(w http.ResponseWriter, r *http.Request, path string)
 	refuse := func(status int, msg string) {
 		s.renderStatus(w, r, status, "backup", s.backupPage(r.Context(), backupPage{Error: msg}))
 	}
-	if s.deps.SafetyBackup == nil {
+	if !s.canReplace(r.Context()) {
 		refuse(http.StatusUnprocessableEntity, noSafetyBackup)
 		return
 	}
@@ -520,7 +528,7 @@ func (s *server) postBackupReplace(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	if s.deps.SafetyBackup == nil {
+	if !s.canReplace(r.Context()) {
 		refuse(http.StatusUnprocessableEntity, noSafetyBackup)
 		return
 	}
@@ -534,13 +542,13 @@ func (s *server) postBackupReplace(w http.ResponseWriter, r *http.Request) {
 	}
 	safety := "The safety backup of your library as it was is in the backup folder: " + name + "."
 	opts := backup.Options{
-		Library: s.deps.Library, CoversDir: s.deps.CoversDir, Replace: true,
+		Library: s.libFor(ctx), CoversDir: s.deps.CoversDir, Replace: true,
 		// disabled plugins' jobs wait at the queue's gate
 		Enqueue: func(ctx context.Context, itemID int64, pluginID string) { s.enqueueSync(ctx, pluginID, itemID) },
 	}
 	if s.deps.Settings != nil {
-		opts.TimeZone = s.deps.Settings
-		opts.ListPaging = s.deps.Settings
+		opts.TimeZone = s.setFor(r.Context())
+		opts.ListPaging = s.setFor(r.Context())
 	}
 	rep, err := backup.Restore(ctx, f, fi.Size(), opts)
 	var rej *backup.RejectError

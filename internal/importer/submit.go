@@ -46,18 +46,22 @@ type storedRow struct {
 // the plugin (ErrSourceMissing) or cannot look up (ErrNoLookup; only an empty
 // ResolveVia means manual-only), the file is not in the format
 // (*BadFileError), holds nothing importable (*NoRowsError) or another import
-// is active (*ActiveError).
-func (r *Runner) Submit(ctx context.Context, pluginID, importerID, filename string, in io.Reader) (int64, error) {
-	return r.submitMode(ctx, pluginID, importerID, filename, ModeSkip, in)
+// of the user is active (*ActiveError). The import belongs to userID and
+// saves into that user's library.
+func (r *Runner) Submit(ctx context.Context, userID int64, pluginID, importerID, filename string, in io.Reader) (int64, error) {
+	return r.submitMode(ctx, userID, pluginID, importerID, filename, ModeSkip, in)
 }
 
 // SubmitMode is Submit with an import mode for existing entries
 // (ModeSkip, ModeNewer, ModeAlways).
-func (r *Runner) SubmitMode(ctx context.Context, pluginID, importerID, filename, mode string, in io.Reader) (int64, error) {
-	return r.submitMode(ctx, pluginID, importerID, filename, mode, in)
+func (r *Runner) SubmitMode(ctx context.Context, userID int64, pluginID, importerID, filename, mode string, in io.Reader) (int64, error) {
+	return r.submitMode(ctx, userID, pluginID, importerID, filename, mode, in)
 }
 
-func (r *Runner) submitMode(ctx context.Context, pluginID, importerID, filename, mode string, in io.Reader) (int64, error) {
+func (r *Runner) submitMode(ctx context.Context, userID int64, pluginID, importerID, filename, mode string, in io.Reader) (int64, error) {
+	if userID <= 0 {
+		return 0, errNoUser
+	}
 	ref, ok := r.resolve(pluginID, importerID)
 	if !ok || !r.d.Registry.IsEnabled(pluginID) {
 		return 0, ErrUnknownImporter
@@ -78,12 +82,15 @@ func (r *Runner) submitMode(ctx context.Context, pluginID, importerID, filename,
 		return 0, fmt.Errorf("import: %w", err)
 	}
 	filename = truncate(filepath.Base(strings.ReplaceAll(filename, `\`, "/")), maxFilenameRunes)
-	return r.finishSubmit(ctx, ref, plugin.SingleLine(filename, maxFilenameRunes), res, mode)
+	return r.finishSubmit(ctx, userID, ref, plugin.SingleLine(filename, maxFilenameRunes), res, mode)
 }
 
 // SubmitAccount fetches an account's list through an AccountImporter and
-// stores it like Submit, with the given import mode.
-func (r *Runner) SubmitAccount(ctx context.Context, pluginID, importerID, account, mode string) (int64, error) {
+// stores it like Submit, as an import of userID with the given import mode.
+func (r *Runner) SubmitAccount(ctx context.Context, userID int64, pluginID, importerID, account, mode string) (int64, error) {
+	if userID <= 0 {
+		return 0, errNoUser
+	}
 	ref, ok := r.resolve(pluginID, importerID)
 	if !ok || !r.d.Registry.IsEnabled(pluginID) {
 		return 0, ErrUnknownImporter
@@ -103,11 +110,12 @@ func (r *Runner) SubmitAccount(ctx context.Context, pluginID, importerID, accoun
 		}
 		return 0, fmt.Errorf("import: %w", err)
 	}
-	return r.finishSubmit(ctx, ref, plugin.SingleLine(account, maxFilenameRunes), res, mode)
+	return r.finishSubmit(ctx, userID, ref, plugin.SingleLine(account, maxFilenameRunes), res, mode)
 }
 
-// finishSubmit stores the parsed rows as a new import and enqueues its job.
-func (r *Runner) finishSubmit(ctx context.Context, ref *importerRef, filename string, res plugin.ParseResult, mode string) (int64, error) {
+// finishSubmit stores the parsed rows as a new import of userID and enqueues
+// its job.
+func (r *Runner) finishSubmit(ctx context.Context, userID int64, ref *importerRef, filename string, res plugin.ParseResult, mode string) (int64, error) {
 	rows, entries, err := r.storedRows(ref, res)
 	if err != nil {
 		return 0, err
@@ -123,12 +131,12 @@ func (r *Runner) finishSubmit(ctx context.Context, ref *importerRef, filename st
 		return 0, fmt.Errorf("import: %w", err)
 	}
 	defer tx.Rollback()
-	stopped, err := r.activeCheck(ctx, tx)
+	stopped, err := r.activeCheck(ctx, tx, userID)
 	if err != nil {
 		return 0, err
 	}
-	ins, err := tx.ExecContext(ctx, `INSERT INTO imports(filename, state, total, ignored, plugin_id, importer_id, mode) VALUES (?,?,?,?,?,?,?)`,
-		filename, statePending, len(rows), max(res.Ignored, 0), ref.manifest.ID, ref.info.ID, mode)
+	ins, err := tx.ExecContext(ctx, `INSERT INTO imports(user_id, filename, state, total, ignored, plugin_id, importer_id, mode) VALUES (?,?,?,?,?,?,?,?)`,
+		userID, filename, statePending, len(rows), max(res.Ignored, 0), ref.manifest.ID, ref.info.ID, mode)
 	if err != nil {
 		return 0, fmt.Errorf("import: %w", err)
 	}
@@ -149,14 +157,14 @@ func (r *Runner) finishSubmit(ctx context.Context, ref *importerRef, filename st
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("import: %w", err)
 	}
-	r.notifyFailedIDs(ctx, stopped)
-	if err := r.d.Queue.Enqueue(ctx, KindRun, Payload{ImportID: id, PluginID: ref.manifest.ID}); err != nil {
+	r.notifyStopped(stopped)
+	if err := r.d.Queue.Enqueue(ctx, KindRun, Payload{UserID: userID, ImportID: id, PluginID: ref.manifest.ID}); err != nil {
 		note := "Stopped: could not queue the job: " + err.Error()
 		if _, uerr := r.d.DB.ExecContext(context.WithoutCancel(ctx),
-			`UPDATE imports SET state=?, finished_at=`+nowSQL+`, note=? WHERE id=?`, stateFailed, note, id); uerr != nil {
+			`UPDATE imports SET state=?, finished_at=`+nowSQL+`, note=? WHERE id=? AND user_id=?`, stateFailed, note, id, userID); uerr != nil {
 			r.logf("import %d: mark failed: %v", id, uerr)
 		}
-		r.notifyFailed(ref.manifest.ID, note)
+		r.notifyFailed(userID, ref.manifest.ID, note)
 		return 0, fmt.Errorf("import: enqueue: %w: %w", ErrEnqueue, err)
 	}
 	return id, nil

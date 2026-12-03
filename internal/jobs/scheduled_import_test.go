@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -12,11 +13,13 @@ import (
 
 type fakeImports struct {
 	calls []struct{ plugin, importer, account, mode string }
+	users []int64
 	err   error
 }
 
-func (f *fakeImports) SubmitAccount(ctx context.Context, pluginID, importerID, account, mode string) (int64, error) {
+func (f *fakeImports) SubmitAccount(ctx context.Context, userID int64, pluginID, importerID, account, mode string) (int64, error) {
 	f.calls = append(f.calls, struct{ plugin, importer, account, mode string }{pluginID, importerID, account, mode})
+	f.users = append(f.users, userID)
 	return 1, f.err
 }
 
@@ -40,13 +43,14 @@ func (f *fakeScheduleQueue) EnqueueAt(ctx context.Context, kind string, payload 
 // end the chain.
 func TestScheduledImportRunsAndReschedules(t *testing.T) {
 	d := openDB(t)
-	st := settings.New(d)
+	root := settings.New(d)
+	st := root.For(1)
 	ctx := context.Background()
 	now := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
 	imports, q := &fakeImports{}, &fakeScheduleQueue{}
-	h := ScheduledImport(ScheduledImportDeps{Imports: imports, Settings: st, Queue: q, Now: func() time.Time { return now },
+	h := ScheduledImport(ScheduledImportDeps{Imports: imports, Settings: root, Queue: q, Now: func() time.Time { return now },
 		Logf: func(string, ...any) {}})
-	payload, _ := json.Marshal(ScheduledImportPayload{PluginID: "anime", ImporterID: "anilist-user"})
+	payload, _ := json.Marshal(ScheduledImportPayload{UserID: 1, PluginID: "anime", ImporterID: "anilist-user"})
 
 	// nothing stored yet: no run, no next round
 	if err := h(ctx, payload); err != nil || len(imports.calls) != 0 || len(q.next) != 0 {
@@ -105,13 +109,16 @@ func TestScheduledImportRunsAndReschedules(t *testing.T) {
 // the Failed hook with its plugin; a round that starts does not.
 func TestScheduledImportReportsFailedRounds(t *testing.T) {
 	d := openDB(t)
-	st := settings.New(d)
+	root := settings.New(d)
+	st := root.For(1)
 	ctx := context.Background()
 	imports := &fakeImports{}
 	var failed []string
-	h := ScheduledImport(ScheduledImportDeps{Imports: imports, Settings: st, Queue: &fakeScheduleQueue{},
-		Logf: func(string, ...any) {}, Failed: func(pluginID string, err error) { failed = append(failed, pluginID+": "+err.Error()) }})
-	payload, _ := json.Marshal(ScheduledImportPayload{PluginID: "p", ImporterID: "acc"})
+	h := ScheduledImport(ScheduledImportDeps{Imports: imports, Settings: root, Queue: &fakeScheduleQueue{},
+		Logf: func(string, ...any) {}, Failed: func(userID int64, pluginID string, err error) {
+			failed = append(failed, fmt.Sprintf("u%d %s: %s", userID, pluginID, err.Error()))
+		}})
+	payload, _ := json.Marshal(ScheduledImportPayload{UserID: 1, PluginID: "p", ImporterID: "acc"})
 	for _, set := range []func() error{
 		func() error { return st.SetImportAccount(ctx, "p", "acc", "someone") },
 		func() error { return st.SetImportSchedule(ctx, "p", "acc", "daily") },
@@ -124,7 +131,42 @@ func TestScheduledImportReportsFailedRounds(t *testing.T) {
 		t.Fatalf("%v %v", err, failed)
 	}
 	imports.err = errors.New("source down")
-	if err := h(ctx, payload); err != nil || len(failed) != 1 || failed[0] != "p: source down" {
+	if err := h(ctx, payload); err != nil || len(failed) != 1 || failed[0] != "u1 p: source down" {
 		t.Fatalf("%v %v", err, failed)
+	}
+}
+
+// TestScheduledImportSubmitsForPayloadUser: a round imports into the
+// payload's user with that user's stored account, and a failed round is
+// reported for that user.
+func TestScheduledImportSubmitsForPayloadUser(t *testing.T) {
+	d := openDB(t)
+	if _, err := d.Exec(`INSERT INTO users(id, created_at) VALUES (2, '2026-12-03T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	root := settings.New(d)
+	st := root.For(2)
+	ctx := context.Background()
+	for _, set := range []func() error{
+		func() error { return st.SetImportAccount(ctx, "p", "acc", "two") },
+		func() error { return st.SetImportSchedule(ctx, "p", "acc", "daily") },
+	} {
+		if err := set(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	imports := &fakeImports{err: errors.New("source down")}
+	var failed []int64
+	h := ScheduledImport(ScheduledImportDeps{Imports: imports, Settings: root, Queue: &fakeScheduleQueue{},
+		Logf: func(string, ...any) {}, Failed: func(userID int64, _ string, _ error) { failed = append(failed, userID) }})
+	payload, _ := json.Marshal(ScheduledImportPayload{UserID: 2, PluginID: "p", ImporterID: "acc"})
+	if err := h(ctx, payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(imports.users) != 1 || imports.users[0] != 2 || imports.calls[0].account != "two" {
+		t.Fatalf("submitted %v %+v", imports.users, imports.calls)
+	}
+	if len(failed) != 1 || failed[0] != 2 {
+		t.Fatalf("failed reported for %v", failed)
 	}
 }

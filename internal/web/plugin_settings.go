@@ -63,7 +63,7 @@ func defaultTitleLang(m plugin.Manifest) string {
 // nothing is stored).
 func (s *server) titleLang(ctx context.Context, m plugin.Manifest) string {
 	if s.deps.Settings != nil {
-		if v := s.deps.Settings.TitleLang(ctx, m.ID); v != "" {
+		if v := s.setFor(ctx).TitleLang(ctx, m.ID); v != "" {
 			return v
 		}
 	}
@@ -90,7 +90,7 @@ func (s *server) resolveTitle(ctx context.Context, m plugin.Manifest, k plugin.K
 // manifest declares, then other tags found in its own stored titles.
 func (s *server) titleLangOptions(ctx context.Context, m plugin.Manifest) ([]langOption, error) {
 	langs := declaredLanguages(m)
-	known, err := s.deps.Settings.KnownLanguages(ctx, m.ID)
+	known, err := s.setFor(ctx).KnownLanguages(ctx, m.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +102,7 @@ func (s *server) titleLangOptions(ctx context.Context, m plugin.Manifest) ([]lan
 	// a stored choice that is no longer offered still applies to the titles,
 	// so it is offered (and shown selected) rather than hidden
 	if s.deps.Settings != nil {
-		if cur := s.deps.Settings.TitleLang(ctx, m.ID); cur != "" && !slices.Contains(langs, cur) {
+		if cur := s.setFor(ctx).TitleLang(ctx, m.ID); cur != "" && !slices.Contains(langs, cur) {
 			langs = append(langs, cur)
 		}
 	}
@@ -175,7 +175,7 @@ func hasAdultField(m plugin.Manifest) bool {
 // hideAdult reports whether plugin m hides its adult items: the setting is
 // on and a kind of m declares an AdultField.
 func (s *server) hideAdult(ctx context.Context, m plugin.Manifest) bool {
-	return s.deps.Settings != nil && hasAdultField(m) && s.deps.Settings.HideAdult(ctx, m.ID)
+	return s.deps.Settings != nil && hasAdultField(m) && s.setFor(ctx).HideAdult(ctx, m.ID)
 }
 
 // hiddenField is the field whose value "yes" hides an item of kind k of m
@@ -218,7 +218,7 @@ func (s *server) relatedHider(ctx context.Context, m plugin.Manifest, k plugin.K
 	for _, kd := range m.Kinds {
 		fields[kd.Key] = kd.AdultField
 	}
-	flagged, err := s.deps.Library.FlaggedSources(ctx, m.ID, fields)
+	flagged, err := s.libFor(ctx).FlaggedSources(ctx, m.ID, fields)
 	if err != nil {
 		return own, err
 	}
@@ -237,7 +237,7 @@ func (s *server) hiddenItems(ctx context.Context, ms []plugin.Manifest) (map[int
 			if f == "" {
 				continue
 			}
-			ids, err := s.deps.Library.FlaggedItems(ctx, m.ID, k.Key, f)
+			ids, err := s.libFor(ctx).FlaggedItems(ctx, m.ID, k.Key, f)
 			if err != nil {
 				return nil, err
 			}
@@ -344,7 +344,7 @@ func (s *server) pluginSettingsData(r *http.Request, m plugin.Manifest) (pluginS
 	}
 	v := pluginSettingsView{ID: m.ID, Name: m.Name, Enabled: s.deps.Registry.IsEnabled(m.ID),
 		LangAction: pluginSettingsURL(m.ID) + "/title-language",
-		HomeAction: pluginSettingsURL(m.ID) + "/home", HomeView: s.deps.Settings.HomeView(ctx, m.ID),
+		HomeAction: pluginSettingsURL(m.ID) + "/home", HomeView: s.setFor(ctx).HomeView(ctx, m.ID),
 		HomeStatus: s.homeStatus(ctx, m), HomeStatuses: home,
 		Columns: s.columnsForms(ctx, m)}
 	for i := range v.HomeStatuses {
@@ -353,13 +353,13 @@ func (s *server) pluginSettingsData(r *http.Request, m plugin.Manifest) (pluginS
 	for _, im := range m.Importers {
 		f := importForm{ID: im.ID, Name: im.Name, Action: pluginSettingsURL(m.ID) + "/import/" + im.ID,
 			Account: im.AccountLabel != "", AccountLabel: im.AccountLabel,
-			Mode: s.deps.Settings.ImportMode(ctx, m.ID, im.ID), Schedule: s.deps.Settings.ImportSchedule(ctx, m.ID, im.ID)}
+			Mode: s.setFor(ctx).ImportMode(ctx, m.ID, im.ID), Schedule: s.setFor(ctx).ImportSchedule(ctx, m.ID, im.ID)}
 		if f.Account {
-			f.AccountValue = s.deps.Settings.ImportAccount(ctx, m.ID, im.ID)
+			f.AccountValue = s.setFor(ctx).ImportAccount(ctx, m.ID, im.ID)
 		}
 		v.Imports = append(v.Imports, f)
 	}
-	days := s.deps.Settings.IdleDays(ctx, m.ID)
+	days := s.setFor(ctx).IdleDays(ctx, m.ID)
 	if v.Idle = idleFormFor(m, strconv.Itoa(days), ""); v.Idle != nil {
 		v.Idle.On = days > 0
 	}
@@ -399,7 +399,7 @@ func (s *server) postHideAdult(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad value", http.StatusBadRequest)
 		return
 	}
-	if err := s.deps.Settings.SetHideAdult(r.Context(), m.ID, on); err != nil {
+	if err := s.setFor(r.Context()).SetHideAdult(r.Context(), m.ID, on); err != nil {
 		s.internalError(w, r, err)
 		return
 	}
@@ -445,7 +445,7 @@ func (s *server) postIdleDays(w http.ResponseWriter, r *http.Request) {
 		s.renderStatus(w, r, http.StatusUnprocessableEntity, "settings_plugin", v)
 		return
 	}
-	if err := s.deps.Settings.SetIdleDays(ctx, m.ID, days); err != nil {
+	if err := s.setFor(ctx).SetIdleDays(ctx, m.ID, days); err != nil {
 		s.internalError(w, r, err)
 		return
 	}
@@ -537,7 +537,7 @@ func (s *server) postPluginImport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown import mode", http.StatusBadRequest)
 		return
 	}
-	if err := s.deps.Settings.SetImportMode(ctx, m.ID, impID, mode); err != nil {
+	if err := s.setFor(ctx).SetImportMode(ctx, m.ID, impID, mode); err != nil {
 		s.internalError(w, r, err)
 		return
 	}
@@ -551,8 +551,8 @@ func (s *server) postPluginImport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, set := range []func() error{
-			func() error { return s.deps.Settings.SetImportAccount(ctx, m.ID, impID, account) },
-			func() error { return s.deps.Settings.SetImportSchedule(ctx, m.ID, impID, schedule) },
+			func() error { return s.setFor(ctx).SetImportAccount(ctx, m.ID, impID, account) },
+			func() error { return s.setFor(ctx).SetImportSchedule(ctx, m.ID, impID, schedule) },
 		} {
 			if err := set(); err != nil {
 				s.internalError(w, r, err)
@@ -565,12 +565,12 @@ func (s *server) postPluginImport(w http.ResponseWriter, r *http.Request) {
 		}
 		// saving a schedule starts the repeat chain (the job re-enqueues)
 		if schedule != "" && schedule != "off" && s.deps.ScheduleImport != nil {
-			kind, payload := s.deps.ScheduleImport(m.ID, impID)
+			kind, payload := s.deps.ScheduleImport(requestUser(ctx), m.ID, impID)
 			if err := s.deps.Jobs.Enqueue(ctx, kind, payload); err != nil {
 				log.Printf("settings %s: schedule import: %v", m.ID, err)
 			}
 		}
-		_, err := s.deps.Imports.SubmitAccount(ctx, m.ID, impID, account, mode)
+		_, err := s.deps.Imports.SubmitAccount(ctx, requestUser(ctx), m.ID, impID, account, mode)
 		var active *importer.ActiveError
 		switch {
 		case errors.As(err, &active):
@@ -593,7 +593,7 @@ func (s *server) postPluginImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
-	_, err = s.deps.Imports.SubmitMode(ctx, m.ID, impID, fh.Filename, mode, f)
+	_, err = s.deps.Imports.SubmitMode(ctx, requestUser(ctx), m.ID, impID, fh.Filename, mode, f)
 	var bad *importer.BadFileError
 	var active *importer.ActiveError
 	switch {
@@ -634,12 +634,12 @@ func (s *server) postHomeSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	if err := s.deps.Settings.SetHomeView(ctx, m.ID, view); err != nil {
+	if err := s.setFor(ctx).SetHomeView(ctx, m.ID, view); err != nil {
 		log.Printf("settings %s: %v", m.ID, err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	if err := s.deps.Settings.SetHomeStatuses(ctx, m.ID, st); err != nil {
+	if err := s.setFor(ctx).SetHomeStatuses(ctx, m.ID, st); err != nil {
 		log.Printf("settings %s: %v", m.ID, err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
@@ -668,7 +668,7 @@ func (s *server) postTitleLanguage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown language", http.StatusBadRequest)
 		return
 	}
-	if err := s.deps.Settings.SetTitleLang(r.Context(), m.ID, lang); err != nil {
+	if err := s.setFor(r.Context()).SetTitleLang(r.Context(), m.ID, lang); err != nil {
 		log.Printf("settings %s: %v", m.ID, err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
@@ -702,7 +702,7 @@ func (s *server) columnsForms(ctx context.Context, m plugin.Manifest) []columnsF
 	for _, k := range m.Kinds {
 		offered := kindColumns(k)
 		shown := s.visibleColumns(ctx, m, k)
-		_, custom := s.deps.Settings.Columns(ctx, m.ID, k.Key)
+		_, custom := s.setFor(ctx).Columns(ctx, m.ID, k.Key)
 		f := columnsForm{Kind: k.Key, Action: pluginSettingsURL(m.ID) + "/columns", Anchor: "columns-" + k.Key, Custom: custom}
 		if len(m.Kinds) > 1 {
 			f.Heading = k.LabelPlural
@@ -747,7 +747,7 @@ func (s *server) postColumns(w http.ResponseWriter, r *http.Request) {
 	}
 	done := func() { http.Redirect(w, r, pluginSettingsURL(m.ID)+"#columns-"+k.Key, http.StatusSeeOther) }
 	if r.PostForm.Get("reset") == "1" {
-		if err := s.deps.Settings.ResetColumns(r.Context(), m.ID, k.Key); err != nil {
+		if err := s.setFor(r.Context()).ResetColumns(r.Context(), m.ID, k.Key); err != nil {
 			s.internalError(w, r, err)
 			return
 		}
@@ -759,7 +759,7 @@ func (s *server) postColumns(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err, http.StatusBadRequest)
 		return
 	}
-	if err := s.deps.Settings.SetColumns(r.Context(), m.ID, k.Key, keys); err != nil {
+	if err := s.setFor(r.Context()).SetColumns(r.Context(), m.ID, k.Key, keys); err != nil {
 		s.internalError(w, r, err)
 		return
 	}
@@ -841,7 +841,7 @@ func (s *server) refreshFormFor(ctx context.Context, m plugin.Manifest) (*refres
 	if !s.refreshOffered(m) {
 		return nil, nil
 	}
-	run, err := s.deps.Library.LatestRefreshRun(ctx, m.ID)
+	run, err := s.libFor(ctx).LatestRefreshRun(ctx, m.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -946,13 +946,13 @@ func (s *server) postPluginRefresh(w http.ResponseWriter, r *http.Request) {
 	}
 	const running = "An update from source is already running."
 	if r.PostForm.Get("confirm") != "1" {
-		n, err := s.deps.Library.RefreshCandidates(ctx, m.ID)
+		n, err := s.libFor(ctx).RefreshCandidates(ctx, m.ID)
 		if err != nil {
 			s.internalError(w, r, err)
 			return
 		}
 		status := http.StatusOK
-		latest, err := s.deps.Library.LatestRefreshRun(ctx, m.ID)
+		latest, err := s.libFor(ctx).LatestRefreshRun(ctx, m.ID)
 		if err != nil {
 			s.internalError(w, r, err)
 			return
@@ -969,7 +969,7 @@ func (s *server) postPluginRefresh(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	run, ids, err := s.deps.Library.StartRefreshRun(ctx, m.ID)
+	run, ids, err := s.libFor(ctx).StartRefreshRun(ctx, m.ID)
 	if errors.Is(err, library.ErrRefreshRunning) {
 		page(http.StatusConflict, func(f *refreshForm) { f.Error = running })
 		return
@@ -978,14 +978,14 @@ func (s *server) postPluginRefresh(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	job := s.deps.RefreshJobs(m.ID, run.ID)
+	job := s.deps.RefreshJobs(requestUser(ctx), m.ID, run.ID)
 	pace := refreshPace(m, s.now())
 	for _, it := range ids {
 		kind, payload := job(it.ID)
 		if err := s.deps.Jobs.EnqueueAt(ctx, kind, payload, pace(it)); err != nil {
 			// the stop finishes the run at once (the items not asked count
 			// as failed); the jobs already queued return without asking
-			if serr := s.deps.Library.StopRefreshRun(context.WithoutCancel(ctx), run.ID, "enqueue"); serr != nil {
+			if serr := s.libFor(context.WithoutCancel(ctx)).StopRefreshRun(context.WithoutCancel(ctx), run.ID, "enqueue"); serr != nil {
 				log.Printf("settings %s: stop refresh: %v", logSafe(m.ID), serr)
 			}
 			s.internalError(w, r, err)

@@ -136,7 +136,7 @@ func (s *server) reviewYears(ctx context.Context, scope []statsKind) ([]int, err
 	for i, sk := range scope {
 		refs[i] = library.KindRef{PluginID: sk.PluginID, Kind: sk.Kind.Key}
 	}
-	years, err := s.deps.Library.FinishedYears(ctx, refs)
+	years, err := s.libFor(ctx).FinishedYears(ctx, refs)
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +184,7 @@ func (s *server) fillReview(ctx context.Context, v *reviewPage) error {
 	inputs := make([]stats.Input, 0, len(scope))
 	byItem := map[int64]library.Row{}
 	for _, sk := range scope {
-		rows, err := s.deps.Library.StatsRows(ctx, library.Query{PluginID: sk.PluginID, Kind: sk.Kind.Key}, s.titleLang(ctx, sk.Manifest))
+		rows, err := s.libFor(ctx).StatsRows(ctx, library.Query{PluginID: sk.PluginID, Kind: sk.Kind.Key}, s.titleLang(ctx, sk.Manifest))
 		if err != nil {
 			return err
 		}
@@ -200,13 +200,13 @@ func (s *server) fillReview(ctx context.Context, v *reviewPage) error {
 		v.Empty = true
 		return nil
 	}
-	goals, err := s.deps.Library.Goals(ctx, v.Year)
+	goals, err := s.libFor(ctx).Goals(ctx, v.Year)
 	if err != nil {
 		return err
 	}
 	views := make([]goalView, len(goals))
 	for i, g := range goals {
-		views[i] = s.goalView(g, inputs, v.Year, loc, true)
+		views[i] = s.goalView(ctx, g, inputs, v.Year, loc, true)
 	}
 	now := s.now().In(loc)
 	manifests := map[string]plugin.Manifest{}

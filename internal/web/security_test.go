@@ -99,7 +99,7 @@ func TestSecurityEnable(t *testing.T) {
 	if m == nil {
 		t.Fatal("no calendar link")
 	}
-	if tok, _ := e.acc.CalendarToken(context.Background()); tok != m[1] {
+	if tok, _ := e.acc.CalendarToken(context.Background(), auth.OwnerID); tok != m[1] {
 		t.Error("link carries the wrong token")
 	}
 	// enabling again is refused
@@ -179,7 +179,7 @@ func TestSecurityCalendarLink(t *testing.T) {
 	e := newEnv(t)
 	e.lock(t)
 	a := e.login(t)
-	old, _ := e.acc.CalendarToken(context.Background())
+	old, _ := e.acc.CalendarToken(context.Background(), auth.OwnerID)
 	page := e.secDo("GET", "/settings/security", nil, a).Body.String()
 	m := calendarLinkRE.FindStringSubmatch(page)
 	if m == nil || m[1] != old {
@@ -499,7 +499,7 @@ func TestSecurityEnableRollsBackWithoutSession(t *testing.T) {
 	if e.acc.Check(context.Background(), testPassword) {
 		t.Error("password kept")
 	}
-	if tok, _ := e.acc.CalendarToken(context.Background()); tok != "" {
+	if tok, _ := e.acc.CalendarToken(context.Background(), auth.OwnerID); tok != "" {
 		t.Error("calendar token kept")
 	}
 }

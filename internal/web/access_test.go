@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/allister/allister/internal/auth"
+	"github.com/allister/allister/internal/settings"
 )
 
 const testPassword = "correct horse battery"
@@ -78,7 +79,11 @@ func withCookie(r *http.Request, c *http.Cookie) *http.Request {
 func TestOpenModeUnchanged(t *testing.T) {
 	e := newEnv(t)
 	e.post(okForm(), false) // one entry, so the list and home pages have data
-	raw := refuseCrossOrigin(e.srv.mux)
+	// the server without the guard, acting for the owner as the guard does in
+	// open mode (without a user the handlers see nothing: TestNoUserSeesNothing)
+	raw := refuseCrossOrigin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		e.srv.mux.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), auth.OwnerID)))
+	}))
 	reqs := []func() *http.Request{
 		func() *http.Request { return htmlReq("/") },
 		func() *http.Request { return htmlReq("/anime") },
@@ -445,7 +450,7 @@ func TestOpenModeNavHasNoLogout(t *testing.T) {
 // TestUnknownModeFailsClosed: a broken access.mode setting serves nothing.
 func TestUnknownModeFailsClosed(t *testing.T) {
 	e := newEnv(t)
-	if err := e.set.Set(context.Background(), "access.mode", "bogus"); err != nil {
+	if err := settings.New(e.d).Set(context.Background(), "access.mode", "bogus"); err != nil {
 		t.Fatal(err)
 	}
 	if rec := e.serve(htmlReq("/anime")); rec.Code != http.StatusServiceUnavailable {
@@ -534,10 +539,11 @@ func TestLogoutEverywhere(t *testing.T) {
 func TestCalendarTokenGuard(t *testing.T) {
 	e := newEnv(t)
 	e.lock(t)
-	tok, err := e.acc.CalendarToken(context.Background())
+	tok, err := e.acc.CalendarToken(context.Background(), auth.OwnerID)
 	if err != nil || tok == "" {
 		t.Fatalf("token %q %v", tok, err)
 	}
+	// another user's token opens that user's feed (TestCalendarFeedIsTheTokensUser)
 	for _, target := range []string{"/calendar.ics", "/calendar.ics?token=", "/calendar.ics?token=wrong"} {
 		if rec := e.serve(httptest.NewRequest("GET", target, nil)); rec.Code != http.StatusUnauthorized {
 			t.Errorf("%s: %d", target, rec.Code)
@@ -569,7 +575,7 @@ func TestNoSecretsInLogs(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	e := newEnv(t)
 	e.lock(t)
-	tok, _ := e.acc.CalendarToken(context.Background())
+	tok, _ := e.acc.CalendarToken(context.Background(), auth.OwnerID)
 	r := formReq("POST", "/login", url.Values{"password": {"wrong-secret-1"}})
 	r.RemoteAddr = "203.0.113.5:999"
 	e.serve(r)

@@ -71,7 +71,7 @@ type impEnv struct {
 	im   *importer.Runner
 	lib  *library.Library
 	reg  *plugin.Registry
-	set  *settings.Store
+	set  *settings.User
 }
 
 // newImpEnv is the legacy import env: the real anime plugin (Yamtrack
@@ -94,20 +94,20 @@ func newImpEnvWith(t *testing.T, mk func(plugin.EnabledStore) *plugin.Registry) 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { d.Close() })
-	e := &impEnv{d: d, jobs: &fakeJobs{}, set: settings.New(d)}
+	e := &impEnv{d: d, jobs: &fakeJobs{}, set: settings.New(d).For(1)}
 	e.reg = mk(e.set)
-	e.lib = library.New(d, e.reg)
-	syncJobs := map[string]func(int64) (string, any){}
+	e.lib = library.New(d, e.reg).For(1)
+	syncJobs := map[string]func(int64, int64) (string, any){}
 	for _, m := range e.reg.Manifests() {
 		syncJobs[m.ID] = jobs.SyncJobFor(m.ID)
 	}
 	// A fake clock whose sleep returns at once keeps the pacing out of the tests.
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	e.im = importer.New(importer.Deps{DB: d, Library: e.lib, Registry: e.reg, Queue: dbJobs{e.jobs, jobs.NewQueue(d)},
+	e.im = importer.New(importer.Deps{DB: d, Library: library.New(d, e.reg), Registry: e.reg, Queue: dbJobs{e.jobs, jobs.NewQueue(d)},
 		SyncJobs: syncJobs,
 		Now:      func() time.Time { now = now.Add(time.Hour); return now },
 		Sleep:    func(ctx context.Context, _ time.Duration) error { return ctx.Err() }})
-	e.h = NewServer(Deps{Settings: e.set, Jobs: e.jobs, Imports: e.im, Registry: e.reg, Library: e.lib, SyncJobs: syncJobs})
+	e.h = NewServer(Deps{Settings: settings.New(d), Jobs: e.jobs, Imports: e.im, Registry: e.reg, Library: library.New(d, e.reg), SyncJobs: syncJobs})
 	return e
 }
 
@@ -332,7 +332,7 @@ func TestImportUploadRejectsBadFilesAndStoresNothing(t *testing.T) {
 	if len(e.jobs.got) != 0 {
 		t.Errorf("jobs enqueued: %+v", e.jobs.got)
 	}
-	if r, _ := e.im.Latest(context.Background()); r != nil {
+	if r, _ := e.im.Latest(context.Background(), 1); r != nil {
 		t.Errorf("import stored: %+v", r)
 	}
 	// no file at all (urlencoded body)
@@ -349,7 +349,7 @@ func TestImportUploadOversizeIs413(t *testing.T) {
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status %d", rec.Code)
 	}
-	if r, _ := e.im.Latest(context.Background()); r != nil || len(e.jobs.got) != 0 {
+	if r, _ := e.im.Latest(context.Background(), 1); r != nil || len(e.jobs.got) != 0 {
 		t.Errorf("stored: %v %v", r, e.jobs.got)
 	}
 }
@@ -368,7 +368,7 @@ func TestImportUploadCapAppliesToEveryImporter(t *testing.T) {
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status %d", rec.Code)
 	}
-	if r, _ := e.im.Latest(context.Background()); r != nil {
+	if r, _ := e.im.Latest(context.Background(), 1); r != nil {
 		t.Errorf("stored: %+v", r)
 	}
 	// just under the cap is fine
@@ -543,7 +543,7 @@ func TestImportPageOffersImportersOfEnabledPlugins(t *testing.T) {
 		main := rec.Body.String()[strings.Index(rec.Body.String(), "</header>"):]
 		mustNotContain(t, main, v+"<")
 	}
-	if r, _ := e.im.Latest(context.Background()); r != nil {
+	if r, _ := e.im.Latest(context.Background(), 1); r != nil {
 		t.Fatalf("stored: %+v", r)
 	}
 	// the chosen importer runs, and stays selected on a later error
@@ -551,7 +551,7 @@ func TestImportPageOffersImportersOfEnabledPlugins(t *testing.T) {
 	if rec.Code != 303 {
 		t.Fatalf("book upload: %d %s", rec.Code, rec.Body.String())
 	}
-	if r, _ := e.im.Latest(context.Background()); r == nil || r.PluginID != "book" || r.ImporterID != "books-csv" {
+	if r, _ := e.im.Latest(context.Background(), 1); r == nil || r.PluginID != "book" || r.ImporterID != "books-csv" {
 		t.Fatalf("report: %+v", r)
 	}
 	rec = e.uploadTo(t, url.Values{"importer": {"book/books-csv"}}, "file", "b.csv", []byte("x"))
@@ -573,7 +573,7 @@ func TestImportOfDisabledPluginIsNotOfferedAndRefused(t *testing.T) {
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("disabled: %d", rec.Code)
 	}
-	if r, _ := e.im.Latest(context.Background()); r != nil || len(e.jobs.got) != 0 {
+	if r, _ := e.im.Latest(context.Background(), 1); r != nil || len(e.jobs.got) != 0 {
 		t.Fatalf("stored: %+v %+v", r, e.jobs.got)
 	}
 	// with every importer disabled the page says so and Settings has no link

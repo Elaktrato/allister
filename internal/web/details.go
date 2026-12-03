@@ -186,7 +186,7 @@ func (s *server) postDetails(w http.ResponseWriter, r *http.Request, pluginID st
 		u.CoverPath = new(string)
 	}
 	if msg == "" {
-		if err := s.deps.Library.ValidateDetails(ctx, t.item.ID, u); err != nil {
+		if err := s.libFor(ctx).ValidateDetails(ctx, t.item.ID, u); err != nil {
 			msg = s.detailsError(w, r, t, err)
 			if msg == "" {
 				return
@@ -218,7 +218,7 @@ func (s *server) postDetails(w http.ResponseWriter, r *http.Request, pluginID st
 		}
 		stored, u.CoverPath = name, &name
 	}
-	if err := s.deps.Library.UpdateDetails(ctx, t.item.ID, u); err != nil {
+	if err := s.libFor(ctx).UpdateDetails(ctx, t.item.ID, u); err != nil {
 		s.cleanupCover(ctx, stored)
 		if msg := s.detailsError(w, r, t, err); msg != "" {
 			fail(msg)

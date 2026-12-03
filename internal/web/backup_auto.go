@@ -38,6 +38,8 @@ type BackupRunner interface {
 	Hold() error
 	// Release ends Hold.
 	Release()
+	// UserID is the user whose library the runner backs up.
+	UserID() int64
 }
 
 const (
@@ -81,18 +83,28 @@ type weekdayOption struct {
 	Name  string
 }
 
-// autoAvailable reports whether the automatic backups are wired.
-func (s *server) autoAvailable() bool {
-	return s.deps.Backups != nil && s.deps.Settings != nil
+// autoAvailable reports whether the automatic backups are wired and are the
+// request user's. One runner backs up one user (phase-1 carry-over), so its
+// page section and routes are there for that user only; every other user
+// gets no section and 404.
+func (s *server) autoAvailable(ctx context.Context) bool {
+	return s.deps.Backups != nil && s.deps.Settings != nil && s.backupsUser(ctx)
+}
+
+// backupsUser reports whether the request user is the backup runner's (true
+// without a runner, which has no user).
+func (s *server) backupsUser(ctx context.Context) bool {
+	uid := requestUser(ctx)
+	return uid > 0 && (s.deps.Backups == nil || uid == s.deps.Backups.UserID())
 }
 
 // fillAuto loads the automatic backup section of p.
 func (s *server) fillAuto(ctx context.Context, p *backupPage) error {
 	v := &p.Auto
-	if !s.autoAvailable() {
+	if !s.autoAvailable(ctx) {
 		return nil
 	}
-	set := s.deps.Settings
+	set := s.setFor(ctx)
 	cfg, err := set.BackupConfig(ctx)
 	if err != nil {
 		return err
@@ -263,7 +275,7 @@ var backupClock = regexp.MustCompile(`^([01][0-9]|2[0-3]):([0-5][0-9])$`)
 // postBackupSchedule saves the schedule and retention count
 // (POST /settings/backup/schedule) and makes the runner read them again.
 func (s *server) postBackupSchedule(w http.ResponseWriter, r *http.Request) {
-	if !s.autoAvailable() {
+	if !s.autoAvailable(r.Context()) {
 		http.NotFound(w, r)
 		return
 	}
@@ -271,7 +283,7 @@ func (s *server) postBackupSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	cfg, err := s.deps.Settings.BackupConfig(ctx)
+	cfg, err := s.setFor(ctx).BackupConfig(ctx)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -321,7 +333,7 @@ func (s *server) postBackupSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg.Keep = keep
-	if err := s.deps.Settings.SetBackupConfig(ctx, cfg); err != nil {
+	if err := s.setFor(ctx).SetBackupConfig(ctx, cfg); err != nil {
 		s.internalError(w, r, err)
 		return
 	}
@@ -404,7 +416,7 @@ func (s *server) readBackupSecret(ctx context.Context, field string) (string, er
 	if s.backupSecret != nil {
 		return s.backupSecret(ctx, field)
 	}
-	return s.deps.Settings.BackupSecret(ctx, field)
+	return s.setFor(ctx).BackupSecret(ctx, field)
 }
 
 // postBackupTarget saves the upload target (POST /settings/backup/target).
@@ -412,7 +424,7 @@ func (s *server) readBackupSecret(ctx context.Context, field string) (string, er
 // and its server (scheme, host, port) stay the same, and is refused for
 // another server; clear=<field> removes one secret and changes nothing else. Secrets are never shown again.
 func (s *server) postBackupTarget(w http.ResponseWriter, r *http.Request) {
-	if !s.autoAvailable() {
+	if !s.autoAvailable(r.Context()) {
 		http.NotFound(w, r)
 		return
 	}
@@ -427,12 +439,12 @@ func (s *server) postBackupTarget(w http.ResponseWriter, r *http.Request) {
 			s.refuseAuto(w, r, "There is no such secret.", nil)
 			return
 		}
-		cfg, err := s.deps.Settings.BackupConfig(ctx)
+		cfg, err := s.setFor(ctx).BackupConfig(ctx)
 		if err != nil {
 			s.internalError(w, r, err)
 			return
 		}
-		if err := s.deps.Settings.ClearBackupSecret(ctx, field); err != nil {
+		if err := s.setFor(ctx).ClearBackupSecret(ctx, field); err != nil {
 			s.internalError(w, r, err)
 			return
 		}
@@ -443,7 +455,7 @@ func (s *server) postBackupTarget(w http.ResponseWriter, r *http.Request) {
 		s.redirectBackup(w, r, notice, "")
 		return
 	}
-	cfg, err := s.deps.Settings.BackupConfig(ctx)
+	cfg, err := s.setFor(ctx).BackupConfig(ctx)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -534,7 +546,7 @@ func (s *server) postBackupTarget(w http.ResponseWriter, r *http.Request) {
 	}
 	// one transaction: a failed write never leaves a new server with the old
 	// secret
-	if err := s.deps.Settings.SetBackupTarget(ctx, cfg, entered); err != nil {
+	if err := s.setFor(ctx).SetBackupTarget(ctx, cfg, entered); err != nil {
 		log.Printf("backup settings: %s", logSafe(err))
 		refuse("These settings could not be saved (see the log).")
 		return
@@ -546,7 +558,7 @@ func (s *server) postBackupTarget(w http.ResponseWriter, r *http.Request) {
 // action=clear, removes the password that encrypts uploaded backups
 // (POST /settings/backup/password).
 func (s *server) postBackupPassword(w http.ResponseWriter, r *http.Request) {
-	if !s.autoAvailable() {
+	if !s.autoAvailable(r.Context()) {
 		http.NotFound(w, r)
 		return
 	}
@@ -555,7 +567,7 @@ func (s *server) postBackupPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	if r.PostForm.Get("action") == "clear" {
-		if err := s.deps.Settings.ClearBackupSecret(ctx, "password"); err != nil {
+		if err := s.setFor(ctx).ClearBackupSecret(ctx, "password"); err != nil {
 			s.internalError(w, r, err)
 			return
 		}
@@ -576,7 +588,7 @@ func (s *server) postBackupPassword(w http.ResponseWriter, r *http.Request) {
 		s.refuseAuto(w, r, "The two passwords do not match.", nil)
 		return
 	}
-	if err := s.deps.Settings.SetBackupSecret(ctx, "password", pass); err != nil {
+	if err := s.setFor(ctx).SetBackupSecret(ctx, "password", pass); err != nil {
 		s.internalError(w, r, err)
 		return
 	}
@@ -586,7 +598,7 @@ func (s *server) postBackupPassword(w http.ResponseWriter, r *http.Request) {
 // postBackupNow writes a backup at once (POST /settings/backup/now). It
 // returns once the local file is written; the upload continues behind it.
 func (s *server) postBackupNow(w http.ResponseWriter, r *http.Request) {
-	if !s.autoAvailable() {
+	if !s.autoAvailable(r.Context()) {
 		http.NotFound(w, r)
 		return
 	}
@@ -601,7 +613,7 @@ func (s *server) postBackupNow(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		s.redirectBackup(w, r, "", "The backup failed: "+err.Error())
 	default:
-		st, err := s.deps.Settings.BackupState(ctx)
+		st, err := s.setFor(ctx).BackupState(ctx)
 		if err != nil || st.LastFile == "" {
 			s.redirectBackup(w, r, "The backup was written.", "")
 			return
@@ -614,11 +626,11 @@ func (s *server) postBackupNow(w http.ResponseWriter, r *http.Request) {
 // deletes a small file (POST /settings/backup/test). Target errors carry no
 // secrets or URLs.
 func (s *server) postBackupTest(w http.ResponseWriter, r *http.Request) {
-	if !s.autoAvailable() || s.deps.BackupTarget == nil {
+	if !s.autoAvailable(r.Context()) || s.deps.BackupTarget == nil {
 		http.NotFound(w, r)
 		return
 	}
-	cfg, err := s.deps.Settings.BackupConfig(r.Context())
+	cfg, err := s.setFor(r.Context()).BackupConfig(r.Context())
 	if err != nil {
 		s.internalError(w, r, err)
 		return

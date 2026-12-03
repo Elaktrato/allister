@@ -35,7 +35,7 @@ type UnitNote struct {
 // is not a count or pages track of the item's kind, a unit below 1 or above
 // the track's total when the item has one, and a body longer than
 // MaxUnitNoteRunes or with control characters (tab and newline are fine).
-// A stale run id is ErrNoRun.
+// A stale run id (or another user's run) is ErrNoRun.
 func (l *Library) SetUnitNote(ctx context.Context, runID int64, key string, unit int, body string) error {
 	blank := strings.TrimSpace(body) == ""
 	if !blank {
@@ -54,15 +54,11 @@ func (l *Library) SetUnitNote(ctx context.Context, runID int64, key string, unit
 		return fmt.Errorf("set unit note: %w", err)
 	}
 	defer tx.Rollback()
-	var itemID int64
-	err = tx.QueryRowContext(ctx, `SELECT item_id FROM `+tableRuns+` WHERE id = ?`, runID).Scan(&itemID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNoRun
-	}
+	itemID, err := ownedRun(ctx, tx, l.userID, runID)
 	if err != nil {
-		return fmt.Errorf("set unit note: %w", err)
+		return err
 	}
-	pluginID, kindKey, _, _, err := itemMeta(ctx, tx, itemID)
+	pluginID, kindKey, _, _, err := itemMeta(ctx, tx, l.userID, itemID)
 	if err != nil {
 		return err
 	}
@@ -111,10 +107,11 @@ func (l *Library) SetUnitNote(ctx context.Context, runID int64, key string, unit
 }
 
 // UnitNotes returns the unit notes of run runID ordered by track and unit;
-// an unknown run has none.
+// an unknown run (or another user's) has none.
 func (l *Library) UnitNotes(ctx context.Context, runID int64) ([]UnitNote, error) {
-	rows, err := l.db.QueryContext(ctx, `SELECT progress_key, unit, body, created_at, updated_at FROM `+tableUnitNotes+`
-		WHERE run_id = ? ORDER BY progress_key, unit`, runID)
+	rows, err := l.db.QueryContext(ctx, `SELECT n.progress_key, n.unit, n.body, n.created_at, n.updated_at FROM `+tableUnitNotes+` n
+		JOIN `+tableRuns+` r ON r.id = n.run_id JOIN items i ON i.id = r.item_id
+		WHERE n.run_id = ? AND i.user_id = ? ORDER BY n.progress_key, n.unit`, runID, l.userID)
 	if err != nil {
 		return nil, fmt.Errorf("load unit notes: %w", err)
 	}

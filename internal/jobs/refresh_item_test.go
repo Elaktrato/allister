@@ -29,8 +29,8 @@ func newRefreshEnv(t *testing.T) *refreshEnv {
 	t.Helper()
 	e := &refreshEnv{syncEnv: newSyncEnv(t), clk: newClock(), g: &gate{}}
 	e.q = testQueue(t, e.d, e.clk, WithPluginGate(e.g.allow))
-	e.q.Register(KindRefreshItem, RefreshItem(e.deps, func(_ context.Context, pluginID string, itemID int64) error {
-		if pluginID != "tv" {
+	e.q.Register(KindRefreshItem, RefreshItem(e.deps, func(_ context.Context, userID int64, pluginID string, itemID int64) error {
+		if pluginID != "tv" || userID != 1 {
 			t.Errorf("image sync for plugin %q", pluginID)
 		}
 		e.mu.Lock()
@@ -64,7 +64,7 @@ func (e *refreshEnv) start(t *testing.T) library.RefreshRun {
 		t.Fatal(err)
 	}
 	for _, it := range ids {
-		kind, p := RefreshJobFor("tv", run.ID)(it.ID)
+		kind, p := RefreshJobFor(1, "tv", run.ID)(it.ID)
 		if err := e.q.Enqueue(context.Background(), kind, p); err != nil {
 			t.Fatal(err)
 		}
@@ -92,12 +92,12 @@ func refreshCounts(r library.RefreshRun) [4]int {
 }
 
 func TestRefreshJobFor(t *testing.T) {
-	kind, p := RefreshJobFor("tv", 7)(9)
-	if kind != "refresh_item" || KindRefreshItem != library.RefreshJobKind || p != (RefreshPayload{RunID: 7, ItemID: 9, PluginID: "tv"}) {
+	kind, p := RefreshJobFor(1, "tv", 7)(9)
+	if kind != "refresh_item" || KindRefreshItem != library.RefreshJobKind || p != (RefreshPayload{UserID: 1, RunID: 7, ItemID: 9, PluginID: "tv"}) {
 		t.Fatalf("%s %+v", kind, p)
 	}
 	b, _ := json.Marshal(p)
-	if string(b) != `{"run_id":7,"item_id":9,"plugin_id":"tv"}` {
+	if string(b) != `{"user_id":1,"run_id":7,"item_id":9,"plugin_id":"tv"}` {
 		t.Fatalf("payload %s", b)
 	}
 }
@@ -232,7 +232,7 @@ func TestRefreshRunSurvivesRecover(t *testing.T) {
 	}
 	// a restart: a new queue over the same database
 	e.q = testQueue(t, e.d, e.clk)
-	e.q.Register(KindRefreshItem, RefreshItem(e.deps, func(context.Context, string, int64) error { return nil }))
+	e.q.Register(KindRefreshItem, RefreshItem(e.deps, func(context.Context, int64, string, int64) error { return nil }))
 	if err := e.q.Recover(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +288,7 @@ func TestRefreshItemEdgeCases(t *testing.T) {
 		t.Fatalf("bad payload: %v", err)
 	}
 	// a job of an unknown run does nothing
-	p, _ := json.Marshal(RefreshPayload{RunID: run.ID + 100, ItemID: b, PluginID: "tv"})
+	p, _ := json.Marshal(RefreshPayload{UserID: 1, RunID: run.ID + 100, ItemID: b, PluginID: "tv"})
 	if err := RefreshItem(e.deps, nil)(ctx, p); err != nil {
 		t.Fatalf("unknown run: %v", err)
 	}

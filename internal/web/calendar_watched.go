@@ -47,7 +47,7 @@ func (s *server) postWatched(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	_, err := s.deps.Library.MarkReleaseWatched(ctx, ref.ID, season, number, s.now())
+	_, err := s.libFor(ctx).MarkReleaseWatched(ctx, ref.ID, season, number, s.now())
 	ret := calendarReturn(r.PostFormValue("return"))
 	grid := isPartialRequest(r) && r.Header.Get("HX-Target") == "calendar-grid"
 	notice := ""

@@ -69,7 +69,7 @@ var errItemGone = errors.New("item gone")
 // duplicateSideOf builds one item of a pair (errItemGone for an item that
 // no longer exists).
 func (s *server) duplicateSideOf(r *http.Request, m plugin.Manifest, id int64) (duplicateSide, plugin.KindDef, error) {
-	it, err := s.deps.Library.Item(r.Context(), id)
+	it, err := s.libFor(r.Context()).Item(r.Context(), id)
 	if err != nil {
 		return duplicateSide{}, plugin.KindDef{}, err
 	}
@@ -80,7 +80,7 @@ func (s *server) duplicateSideOf(r *http.Request, m plugin.Manifest, id int64) (
 	if !ok {
 		k = m.Kinds[0]
 	}
-	e, err := s.deps.Library.Entry(r.Context(), id)
+	e, err := s.libFor(r.Context()).Entry(r.Context(), id)
 	if err != nil {
 		return duplicateSide{}, k, err
 	}
@@ -101,7 +101,7 @@ func (s *server) duplicateSideOf(r *http.Request, m plugin.Manifest, id int64) (
 
 // duplicateCount is the number of pairs the plugin's duplicates page shows.
 func (s *server) duplicateCount(r *http.Request, pluginID string) (int, error) {
-	pairs, err := s.deps.Library.Duplicates(r.Context(), pluginID)
+	pairs, err := s.libFor(r.Context()).Duplicates(r.Context(), pluginID)
 	return len(pairs), err
 }
 
@@ -111,7 +111,7 @@ func (s *server) getDuplicates(w http.ResponseWriter, r *http.Request, pluginID 
 		s.errorPage(w, r, http.StatusNotFound, "Not found", "There is no such list.", "")
 		return
 	}
-	pairs, err := s.deps.Library.Duplicates(r.Context(), pluginID)
+	pairs, err := s.libFor(r.Context()).Duplicates(r.Context(), pluginID)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -164,14 +164,14 @@ func (s *server) postDuplicateDismiss(w http.ResponseWriter, r *http.Request, pl
 			s.errorPage(w, r, http.StatusUnprocessableEntity, "Possible duplicates", "Both items are needed.", duplicatesURL(pluginID))
 			return
 		}
-		owner, err := s.deps.Library.ItemPluginID(r.Context(), id)
+		owner, err := s.libFor(r.Context()).ItemPluginID(r.Context(), id)
 		if err != nil || owner != pluginID {
 			s.errorPage(w, r, http.StatusNotFound, "Not found", "There is no such item.", "")
 			return
 		}
 		ids[i] = id
 	}
-	switch err := s.deps.Library.DismissDuplicate(r.Context(), ids[0], ids[1]); {
+	switch err := s.libFor(r.Context()).DismissDuplicate(r.Context(), ids[0], ids[1]); {
 	case errors.Is(err, library.ErrInvalid):
 		s.errorPage(w, r, http.StatusUnprocessableEntity, "Possible duplicates", invalidMessage(err), duplicatesURL(pluginID))
 	case err != nil:

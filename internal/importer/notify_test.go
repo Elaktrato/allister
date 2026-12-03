@@ -11,15 +11,19 @@ import (
 	"github.com/allister/allister/internal/plugin"
 )
 
-// notes records the runner's notifications as "title | message".
+// notes records the runner's notifications as "title | message" (user 1)
+// or "u<id> title | message" (any other user).
 type notes struct {
 	mu  sync.Mutex
 	got []string
 }
 
-func (n *notes) notify(title, message string) {
+func (n *notes) notify(userID int64, title, message string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if userID != 1 {
+		title = fmt.Sprintf("u%d %s", userID, title)
+	}
 	n.got = append(n.got, title+" | "+message)
 }
 
@@ -128,7 +132,7 @@ func TestCancelledOrPausedImportDoesNotNotify(t *testing.T) {
 	if err := e.run("book", id); err == nil {
 		t.Fatal("a disabled plugin's import did not pause")
 	}
-	if err := e.im.Cancel(context.Background()); err != nil {
+	if err := e.im.Cancel(context.Background(), 1); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.run("book", id); err != nil {
@@ -144,7 +148,7 @@ func TestEnqueueFailureNotifies(t *testing.T) {
 	e, n := notifyEnv(t)
 	e.bookImp.Result = plugin.ParseResult{Entries: []plugin.ParsedEntry{bookEntry("1", "One", plugin.Planned, 0)}}
 	e.q.err = errors.New("queue full")
-	if _, err := e.im.Submit(context.Background(), "book", "books-csv", "f.csv", strings.NewReader("x")); err == nil {
+	if _, err := e.im.Submit(context.Background(), 1, "book", "books-csv", "f.csv", strings.NewReader("x")); err == nil {
 		t.Fatal("submit did not fail")
 	}
 	want := "Import failed | Books: Stopped: could not queue the job: queue full"
@@ -183,10 +187,10 @@ func TestImportWithNothingDoneIsQuiet(t *testing.T) {
 // account had nothing to import stays quiet.
 func TestSubmitFailedNotifies(t *testing.T) {
 	e, n := notifyEnv(t)
-	e.im.SubmitFailed("book", &NoRowsError{What: "books"})
-	e.im.SubmitFailed("book", fmt.Errorf("round: %w", &ActiveError{ID: 1}))
-	e.im.SubmitFailed("book", fmt.Errorf("import: %w", plugin.ErrUnavailable))
-	e.im.SubmitFailed("book", &BadFileError{Reason: "no such user"})
+	e.im.SubmitFailed(1, "book", &NoRowsError{What: "books"})
+	e.im.SubmitFailed(1, "book", fmt.Errorf("round: %w", &ActiveError{ID: 1}))
+	e.im.SubmitFailed(1, "book", fmt.Errorf("import: %w", plugin.ErrUnavailable))
+	e.im.SubmitFailed(1, "book", &BadFileError{Reason: "no such user"})
 	got := n.take()
 	if len(got) != 2 || !strings.HasPrefix(got[0], "Import failed | Books: import: ") ||
 		got[1] != "Import failed | Books: no such user" {
@@ -200,11 +204,11 @@ func TestSubmitEnqueueFailureNotifiesOnce(t *testing.T) {
 	e, n := notifyEnv(t)
 	e.bookImp.AccountRows = []plugin.ParsedEntry{bookEntry("1", "One", plugin.Planned, 0)}
 	e.q.err = errors.New("queue down")
-	_, err := e.im.SubmitAccount(context.Background(), "book", "books-csv", "me", "")
+	_, err := e.im.SubmitAccount(context.Background(), 1, "book", "books-csv", "me", "")
 	if err == nil {
 		t.Fatal("expected an error")
 	}
-	e.im.SubmitFailed("book", err)
+	e.im.SubmitFailed(1, "book", err)
 	if got := n.take(); len(got) != 1 {
 		t.Fatalf("notifications = %q, want exactly one", got)
 	}
@@ -217,5 +221,5 @@ func TestNoNotifyHookIsFine(t *testing.T) {
 	if err := e.run("book", id); err != nil {
 		t.Fatal(err)
 	}
-	e.im.SubmitFailed("book", errors.New("x"))
+	e.im.SubmitFailed(1, "book", errors.New("x"))
 }

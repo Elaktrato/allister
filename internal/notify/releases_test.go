@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -40,8 +41,9 @@ func (s *sink) take() []Event {
 // its kind), the stores and a clock.
 type releaseEnv struct {
 	t   *testing.T
+	d   *sql.DB
 	lib *library.Library
-	st  *settings.Store
+	st  *settings.User
 	reg *plugin.Registry
 	out *sink
 	now time.Time
@@ -66,12 +68,16 @@ func newReleaseEnv(t *testing.T) *releaseEnv {
 			t.Fatal(err)
 		}
 	}
-	return &releaseEnv{t: t, lib: library.New(d, reg), st: settings.New(d), reg: reg, out: &sink{}, now: t0}
+	return &releaseEnv{t: t, d: d, lib: library.New(d, reg).For(1), st: settings.New(d).For(1), reg: reg, out: &sink{}, now: t0}
 }
+
+func (e *releaseEnv) libFor(int64) ReleaseLibrary  { return e.lib }
+func (e *releaseEnv) stFor(int64) ReleaseSettings  { return e.st }
+func userOneOnly(context.Context) ([]int64, error) { return []int64{1}, nil }
 
 // checker is a fresh checker over the env (a restart builds a new one).
 func (e *releaseEnv) checker() *ReleaseChecker {
-	return NewReleaseChecker(ReleaseDeps{Library: e.lib, Settings: e.st, Plugins: e.reg, Out: e.out,
+	return NewReleaseChecker(ReleaseDeps{Library: e.libFor, Settings: e.stFor, Users: userOneOnly, Plugins: e.reg, Out: e.out,
 		Now: func() time.Time { return e.now }})
 }
 
@@ -113,7 +119,7 @@ func (e *releaseEnv) add(id, title, rated string, airs []library.Airing) int64 {
 // check runs one check at the env's clock.
 func (e *releaseEnv) check(c *ReleaseChecker) []Event {
 	e.t.Helper()
-	if err := c.Check(context.Background()); err != nil {
+	if err := c.Check(context.Background(), 1); err != nil {
 		e.t.Fatal(err)
 	}
 	return e.out.take()
@@ -305,7 +311,7 @@ func TestReleaseRunSchedule(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var waits []time.Duration
 	var logs []string
-	c := NewReleaseChecker(ReleaseDeps{Library: e.lib, Settings: e.st, Plugins: e.reg, Out: e.out,
+	c := NewReleaseChecker(ReleaseDeps{Library: e.libFor, Settings: e.stFor, Users: userOneOnly, Plugins: e.reg, Out: e.out,
 		Now:  func() time.Time { return e.now },
 		Logf: func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) },
 		Wait: func(_ context.Context, d time.Duration) error {

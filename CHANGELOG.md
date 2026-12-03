@@ -29,9 +29,11 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 
 - **Backups are format 7** (dismissed needs-attention problems, on top of format 6's yearly goals, including those of disabled or removed plugins). Older Allister versions refuse such a backup instead of silently dropping them; formats 1 to 7 still restore, a merge skips what exists already, and a replace restore replaces goals and dismissals too. (Breaking for downgrades.)
 - **More reserved plugin ids.** `goals`, `review`, `stats`, `calendar` and `fonts` are core pages, so a plugin with one of these ids is refused (its pages would collide with them).
+- **Data is stored per user underneath.** Items, lists, tags, series, goals, imports, settings and queued jobs now belong to a user (everything of an existing installation belongs to the first account). There is no visible change for a single user. Migrations 00029 to 00031.
 
 ### Upgrading
 
+- **Upgrade note: back up the data volume first.** Migration 00029 rebuilds the main tables, 00030 moves the settings to the first account and 00031 tags queued jobs. Before upgrading, copy `allister.db` out of the data volume and check the copy on the host (the image has no `sqlite3`): `sqlite3 allister.db 'PRAGMA foreign_key_check;'` should print nothing. If the database already has broken references, the upgrade stops with a message naming the tables and rows and changes nothing; repair or remove those rows, then start again. An older Allister does not refuse the upgraded database but would show default settings: to go back, restore the copy instead of starting an older version.
 - **Mount the backup folder.** The automatic backups write to `/backups` in the container (`BACKUP_DIR`). The bundled Compose file mounts the volume `allister-backups` there; with your own Compose file or `docker run`, add a volume or bind mount for `/backups` (ideally on another disk). Otherwise Docker creates an anonymous volume on the same disk as your data, which is easy to lose and no protection against a disk failure.
 
 ## v0.7.0 - 2026-11-27

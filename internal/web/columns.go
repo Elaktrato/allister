@@ -109,7 +109,7 @@ func (s *server) visibleColumns(ctx context.Context, m plugin.Manifest, k plugin
 	if s.deps.Settings == nil {
 		return defaultColumns(offered)
 	}
-	keys, ok := s.deps.Settings.Columns(ctx, m.ID, k.Key)
+	keys, ok := s.setFor(ctx).Columns(ctx, m.ID, k.Key)
 	if !ok {
 		return defaultColumns(offered)
 	}

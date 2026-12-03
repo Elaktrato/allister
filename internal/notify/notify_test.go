@@ -43,8 +43,8 @@ type fakeConfig struct {
 	off       map[string]bool
 }
 
-func (c *fakeConfig) Target(context.Context) (Target, error) { return c.target, c.targetErr }
-func (c *fakeConfig) Enabled(_ context.Context, typ string) bool {
+func (c *fakeConfig) Target(context.Context, int64) (Target, error) { return c.target, c.targetErr }
+func (c *fakeConfig) Enabled(_ context.Context, _ int64, typ string) bool {
 	return !c.off[typ]
 }
 
@@ -120,7 +120,7 @@ func TestNotifierDelivers(t *testing.T) {
 	ft := &fakeTarget{}
 	n := New(&fakeConfig{target: ft}, (&logs{}).logf, fixedNow)
 	start(t, n)
-	n.Notify(Event{Type: Import, Title: "Import finished", Message: "Imported 3"})
+	n.Notify(Event{UserID: 1, Type: Import, Title: "Import finished", Message: "Imported 3"})
 	eventually(t, "delivery", func() bool { return len(ft.events()) == 1 })
 	ft.mu.Lock()
 	at := ft.at[0]
@@ -128,8 +128,8 @@ func TestNotifierDelivers(t *testing.T) {
 	if !at.Equal(clock) {
 		t.Errorf("time = %v, want the time of Notify %v", at, clock)
 	}
-	eventually(t, "the last delivery", func() bool { at, _ := n.LastDelivery(); return !at.IsZero() })
-	if at, msg := n.LastDelivery(); !at.Equal(clock) || msg != "" {
+	eventually(t, "the last delivery", func() bool { at, _ := n.LastDelivery(1); return !at.IsZero() })
+	if at, msg := n.LastDelivery(1); !at.Equal(clock) || msg != "" {
 		t.Errorf("LastDelivery = %v %q, want %v and no error", at, msg, clock)
 	}
 }
@@ -147,12 +147,12 @@ func TestNotifierNeverBlocks(t *testing.T) {
 	lg := &logs{}
 	n := New(&fakeConfig{target: ft}, lg.logf, fixedNow)
 	start(t, n)
-	n.Notify(Event{Type: Sync, Title: "0"})
+	n.Notify(Event{UserID: 1, Type: Sync, Title: "0"})
 	<-started // the first event is being sent and hangs
 
 	begin := time.Now()
 	for i := 1; i < 1000; i++ {
-		n.Notify(Event{Type: Sync, Title: fmt.Sprint(i)})
+		n.Notify(Event{UserID: 1, Type: Sync, Title: fmt.Sprint(i)})
 	}
 	if d := time.Since(begin); d > time.Second {
 		t.Fatalf("1000 Notify calls took %v with a hanging target", d)
@@ -178,8 +178,8 @@ func TestNotifierRetriesThenDrops(t *testing.T) {
 	sl := &noSleep{}
 	n.sleep = sl.sleep
 	start(t, n)
-	n.Notify(Event{Type: Backup, Title: "Backup failed"})
-	eventually(t, "the failure note", func() bool { _, msg := n.LastDelivery(); return msg != "" })
+	n.Notify(Event{UserID: 1, Type: Backup, Title: "Backup failed"})
+	eventually(t, "the failure note", func() bool { _, msg := n.LastDelivery(1); return msg != "" })
 	if c := len(ft.events()); c != 3 {
 		t.Errorf("attempts = %d, want 3", c)
 	}
@@ -193,7 +193,7 @@ func TestNotifierRetriesThenDrops(t *testing.T) {
 	if len(waits) != 2 || total < 9*time.Minute || total > 11*time.Minute {
 		t.Errorf("waits = %v, want 2 waits of about 10 minutes together", waits)
 	}
-	at, msg := n.LastDelivery()
+	at, msg := n.LastDelivery(1)
 	if !at.Equal(clock) || !strings.Contains(msg, "HTTP 503") {
 		t.Errorf("LastDelivery = %v %q", at, msg)
 	}
@@ -213,11 +213,11 @@ func TestNotifierRetrySucceeds(t *testing.T) {
 	}}
 	n := New(&fakeConfig{target: ft}, (&logs{}).logf, fixedNow)
 	n.sleep = (&noSleep{}).sleep
-	n.deliver(context.Background(), queued{e: Event{Type: Sync, Title: "x"}, at: clock})
+	n.deliver(context.Background(), queued{e: Event{UserID: 1, Type: Sync, Title: "x"}, at: clock})
 	if c := len(ft.events()); c != 3 {
 		t.Errorf("attempts = %d, want 3", c)
 	}
-	if at, msg := n.LastDelivery(); !at.Equal(clock) || msg != "" {
+	if at, msg := n.LastDelivery(1); !at.Equal(clock) || msg != "" {
 		t.Errorf("LastDelivery = %v %q, want a success", at, msg)
 	}
 }
@@ -228,7 +228,7 @@ func TestNotifierStopsRetryingOnShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	n.sleep = (&noSleep{}).sleep
-	n.deliver(ctx, queued{e: Event{Type: Sync}, at: clock})
+	n.deliver(ctx, queued{e: Event{UserID: 1, Type: Sync}, at: clock})
 	if c := len(ft.events()); c > 1 {
 		t.Errorf("attempts after shutdown = %d, want at most 1", c)
 	}
@@ -238,24 +238,24 @@ func TestNotifierSkipsDisabledAndUnset(t *testing.T) {
 	ft := &fakeTarget{}
 	cfg := &fakeConfig{target: ft, off: map[string]bool{Release: true}}
 	n := New(cfg, (&logs{}).logf, fixedNow)
-	n.deliver(context.Background(), queued{e: Event{Type: Release, Title: "off"}, at: clock})
+	n.deliver(context.Background(), queued{e: Event{UserID: 1, Type: Release, Title: "off"}, at: clock})
 	if len(ft.events()) != 0 {
 		t.Error("a disabled type was sent")
 	}
 	cfg.target = nil
-	n.deliver(context.Background(), queued{e: Event{Type: Import, Title: "no target"}, at: clock})
+	n.deliver(context.Background(), queued{e: Event{UserID: 1, Type: Import, Title: "no target"}, at: clock})
 	if len(ft.events()) != 0 {
 		t.Error("sent without a target")
 	}
-	if at, msg := n.LastDelivery(); !at.IsZero() || msg != "" {
+	if at, msg := n.LastDelivery(1); !at.IsZero() || msg != "" {
 		t.Errorf("LastDelivery = %v %q, want untouched", at, msg)
 	}
 
 	// The same through Run: only the enabled event arrives.
 	cfg.target = ft
 	start(t, n)
-	n.Notify(Event{Type: Release, Title: "off"})
-	n.Notify(Event{Type: Import, Title: "on"})
+	n.Notify(Event{UserID: 1, Type: Release, Title: "off"})
+	n.Notify(Event{UserID: 1, Type: Import, Title: "on"})
 	eventually(t, "the enabled event", func() bool { return len(ft.events()) == 1 })
 	if got := ft.events(); got[0].Title != "on" {
 		t.Errorf("sent %v", got)
@@ -265,8 +265,8 @@ func TestNotifierSkipsDisabledAndUnset(t *testing.T) {
 func TestNotifierTargetError(t *testing.T) {
 	lg := &logs{}
 	n := New(&fakeConfig{targetErr: errors.New("notification target: invalid URL")}, lg.logf, fixedNow)
-	n.deliver(context.Background(), queued{e: Event{Type: Import, Title: "x"}, at: clock})
-	if _, msg := n.LastDelivery(); !strings.Contains(msg, "invalid URL") {
+	n.deliver(context.Background(), queued{e: Event{UserID: 1, Type: Import, Title: "x"}, at: clock})
+	if _, msg := n.LastDelivery(1); !strings.Contains(msg, "invalid URL") {
 		t.Errorf("LastDelivery note = %q", msg)
 	}
 	if lg.count("invalid URL") != 1 {
@@ -278,39 +278,39 @@ func TestSendTest(t *testing.T) {
 	ft := &fakeTarget{}
 	cfg := &fakeConfig{target: ft, off: map[string]bool{Test: true, Release: true, Import: true, Sync: true, Backup: true}}
 	n := New(cfg, (&logs{}).logf, fixedNow)
-	if err := n.SendTest(context.Background()); err != nil {
+	if err := n.SendTest(context.Background(), 1); err != nil {
 		t.Fatal(err)
 	}
 	got := ft.events()
 	if len(got) != 1 || got[0].Type != Test || got[0].Title == "" || got[0].Message == "" {
 		t.Errorf("sent %+v, want one test event despite the switches", got)
 	}
-	if at, msg := n.LastDelivery(); !at.IsZero() || msg != "" {
+	if at, msg := n.LastDelivery(1); !at.IsZero() || msg != "" {
 		t.Errorf("the test changed LastDelivery: %v %q", at, msg)
 	}
 
 	ft.send = func(Event) error { return errors.New("HTTP 401: access denied") }
-	if err := n.SendTest(context.Background()); err == nil || !strings.Contains(err.Error(), "access denied") {
+	if err := n.SendTest(context.Background(), 1); err == nil || !strings.Contains(err.Error(), "access denied") {
 		t.Errorf("err = %v", err)
 	}
-	if at, _ := n.LastDelivery(); !at.IsZero() {
+	if at, _ := n.LastDelivery(1); !at.IsZero() {
 		t.Error("a failed test changed LastDelivery")
 	}
 
 	cfg.target = nil
-	if err := n.SendTest(context.Background()); !errors.Is(err, ErrNoTarget) {
+	if err := n.SendTest(context.Background(), 1); !errors.Is(err, ErrNoTarget) {
 		t.Errorf("err = %v, want ErrNoTarget", err)
 	}
 	cfg.targetErr = errors.New("bad config")
-	if err := n.SendTest(context.Background()); err == nil || !strings.Contains(err.Error(), "bad config") {
+	if err := n.SendTest(context.Background(), 1); err == nil || !strings.Contains(err.Error(), "bad config") {
 		t.Errorf("err = %v", err)
 	}
 }
 
 func TestNilNotifierIsSafe(t *testing.T) {
 	var n *Notifier
-	n.Notify(Event{Type: Import}) // callers may run without notifications
-	if at, msg := n.LastDelivery(); !at.IsZero() || msg != "" {
+	n.Notify(Event{UserID: 1, Type: Import}) // callers may run without notifications
+	if at, msg := n.LastDelivery(1); !at.IsZero() || msg != "" {
 		t.Error("nil notifier reports a delivery")
 	}
 }
@@ -320,14 +320,14 @@ func TestNotifierPermanentStatusIsNotRetried(t *testing.T) {
 	n := New(&fakeConfig{target: ft}, (&logs{}).logf, fixedNow)
 	sl := &noSleep{}
 	n.sleep = sl.sleep
-	n.deliver(context.Background(), queued{e: Event{Type: Backup, Title: "x"}, at: clock})
+	n.deliver(context.Background(), queued{e: Event{UserID: 1, Type: Backup, Title: "x"}, at: clock})
 	if c := len(ft.events()); c != 1 {
 		t.Errorf("attempts = %d, want 1 for a 401", c)
 	}
 	if len(sl.waits) != 0 {
 		t.Errorf("waits = %v, want none", sl.waits)
 	}
-	if at, msg := n.LastDelivery(); !at.Equal(clock) || !strings.Contains(msg, "401") {
+	if at, msg := n.LastDelivery(1); !at.Equal(clock) || !strings.Contains(msg, "401") {
 		t.Errorf("LastDelivery = %v %q, want the note at once", at, msg)
 	}
 }
@@ -337,7 +337,7 @@ func TestNotifierRetriesTimeoutAndRateLimit(t *testing.T) {
 		ft := &fakeTarget{send: func(Event) error { return &StatusError{Op: "ntfy", Code: code} }}
 		n := New(&fakeConfig{target: ft}, (&logs{}).logf, fixedNow)
 		n.sleep = (&noSleep{}).sleep
-		n.deliver(context.Background(), queued{e: Event{Type: Sync}, at: clock})
+		n.deliver(context.Background(), queued{e: Event{UserID: 1, Type: Sync}, at: clock})
 		if c := len(ft.events()); c != 3 {
 			t.Errorf("code %d: attempts = %d, want 3", code, c)
 		}
@@ -348,18 +348,18 @@ func TestNotifierShutdownDuringRetryWaitRecordsNothing(t *testing.T) {
 	ft := &fakeTarget{send: func(Event) error { return errors.New("down") }}
 	n := New(&fakeConfig{target: ft}, (&logs{}).logf, fixedNow)
 	n.sleep = func(context.Context, time.Duration) error { return context.Canceled }
-	n.deliver(context.Background(), queued{e: Event{Type: Sync}, at: clock})
+	n.deliver(context.Background(), queued{e: Event{UserID: 1, Type: Sync}, at: clock})
 	if c := len(ft.events()); c != 1 {
 		t.Errorf("attempts = %d, want 1", c)
 	}
-	if at, msg := n.LastDelivery(); !at.IsZero() || msg != "" {
+	if at, msg := n.LastDelivery(1); !at.IsZero() || msg != "" {
 		t.Errorf("LastDelivery = %v %q, want nothing recorded", at, msg)
 	}
 }
 
 func TestSendTestNilNotifier(t *testing.T) {
 	var n *Notifier
-	if err := n.SendTest(context.Background()); err == nil {
+	if err := n.SendTest(context.Background(), 1); err == nil {
 		t.Error("nil notifier: want an error")
 	}
 }

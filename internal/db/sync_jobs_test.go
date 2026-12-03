@@ -1,6 +1,7 @@
 package db
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/pressly/goose/v3"
@@ -9,7 +10,7 @@ import (
 // latestVersion is the newest migration. 00008 is unused; later migrations
 // continue at 00010 (goose cannot apply a lower number to a database already
 // at a higher version).
-const latestVersion = 28
+const latestVersion = 31
 
 func TestMigrationRewritesLegacySyncJobs(t *testing.T) {
 	path := tempPath(t)
@@ -54,8 +55,13 @@ func TestMigrationRewritesLegacySyncJobs(t *testing.T) {
 			if err := d.QueryRow(`SELECT kind, payload_json, state FROM jobs WHERE id = ?`, r.id).Scan(&kind, &payload, &state); err != nil {
 				t.Fatal(err)
 			}
-			if kind != r.wantKind || payload != r.want || state != r.state {
-				t.Errorf("job %d: %s %s %s, want %s %s %s", r.id, kind, payload, state, r.wantKind, r.want, r.state)
+			want := r.want
+			if r.state != "done" && strings.HasPrefix(want, "{") {
+				// 00031 gives every queued object payload user 1
+				want = strings.TrimSuffix(want, "}") + `,"user_id":1}`
+			}
+			if kind != r.wantKind || payload != want || state != r.state {
+				t.Errorf("job %d: %s %s %s, want %s %s %s", r.id, kind, payload, state, r.wantKind, want, r.state)
 			}
 		}
 	}

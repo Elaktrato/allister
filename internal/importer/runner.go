@@ -10,7 +10,9 @@
 // unmatched (not known to the source, saved as a manual item that keeps its
 // external id), skipped (already in the list, or not importable) and failed.
 // Every outcome is recorded at once, so an interrupted job continues with the
-// unfinished rows. One import is active (pending or running) at a time.
+// unfinished rows. Each import belongs to a user (imports.user_id) and saves
+// into that user's library; a user has one import active (pending or running)
+// at a time.
 package importer
 
 import (
@@ -95,8 +97,11 @@ var (
 	// ErrEnqueue: a submitted import could not be queued; the runner has
 	// already notified about it.
 	ErrEnqueue = errors.New("could not queue the import job")
-	// ErrActive is wrapped by *ActiveError: another import is pending or running.
+	// ErrActive is wrapped by *ActiveError: another import of the same user
+	// is pending or running.
 	ErrActive = errors.New("another import is still active")
+	// errNoUser: an import was submitted without a user.
+	errNoUser = errors.New("import without user")
 	// ErrNothingToResume: the latest import is not failed or cancelled, has no
 	// pending rows, or was made by an older version.
 	ErrNothingToResume = errors.New("there is nothing to resume")
@@ -134,9 +139,12 @@ type ActiveError struct{ ID int64 }
 func (e *ActiveError) Error() string { return fmt.Sprintf("import %d is still active", e.ID) }
 func (e *ActiveError) Unwrap() error { return ErrActive }
 
-// Payload is the payload of an import_run job. PluginID lets the queue's
-// plugin gate pause the job while the plugin is disabled (jobs.WithPluginGate).
+// Payload is the payload of an import_run job. UserID and PluginID let the
+// queue's plugin gate pause the job while the user has the plugin disabled
+// (jobs.WithPluginGate). A payload without a user, or with another user than
+// the import's owner, fails at once.
 type Payload struct {
+	UserID   int64  `json:"user_id"`
 	ImportID int64  `json:"import_id"`
 	PluginID string `json:"plugin_id"`
 }
@@ -148,16 +156,18 @@ type Queue interface {
 
 // Deps are the runner's dependencies.
 type Deps struct {
-	DB       *sql.DB
-	Library  *library.Library
+	DB *sql.DB
+	// Library is the instance root; an import saves through its owner's view.
+	Library  *library.Store
 	Registry *plugin.Registry
 	Queue    Queue
-	// SyncJobs maps a plugin id to the sync job of a newly saved item, like
-	// web.Deps.SyncJobs (cmd/allister builds one map for both). A plugin
-	// without an entry gets no sync job.
-	SyncJobs map[string]func(itemID int64) (kind string, payload any)
-	// Settings gives the idle cutoff of a plugin with an IdlePause importer
-	// and the time zone of "today"; nil means the default cutoff in UTC.
+	// SyncJobs maps a plugin id to the sync job of a user's newly saved
+	// item, like web.Deps.SyncJobs (cmd/allister builds one map for both). A
+	// plugin without an entry gets no sync job.
+	SyncJobs map[string]func(userID, itemID int64) (kind string, payload any)
+	// Settings is the instance root; the import owner's settings give the
+	// idle cutoff of a plugin with an IdlePause importer and the time zone
+	// of "today". nil means the default cutoff in UTC.
 	Settings *settings.Store
 	// Now and Sleep replace time.Now and a context-aware sleep (tests); nil
 	// gets the real ones.
@@ -165,10 +175,10 @@ type Deps struct {
 	Sleep func(ctx context.Context, d time.Duration) error
 	// Logf logs problems that cannot be returned; nil gets log.Printf.
 	Logf func(format string, args ...any)
-	// Notify, when set, hears once of each import that ends: finished
-	// (with its counts) or failed (with the reason). Cancelled or paused
-	// imports say nothing. It must not block.
-	Notify func(title, message string)
+	// Notify, when set, hears once of each import that ends, with the
+	// import's owner: finished (with its counts) or failed (with the
+	// reason). Cancelled or paused imports say nothing. It must not block.
+	Notify func(userID int64, title, message string)
 }
 
 // Runner stores uploaded files as imports and runs the import job.
@@ -351,12 +361,18 @@ type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-// reconcile marks pending or running imports that have no live import_run
-// job (pending or running, matched by payload import_id) as failed: the
-// queue gave up on the job (or it is gone) and nothing else will ever finish
-// the import. The job's last_error becomes the import's note. It returns
-// the ids of the imports it failed. Callers hold opMu.
-func reconcile(ctx context.Context, x queryer) ([]int64, error) {
+// stoppedImport is an import reconcile failed.
+type stoppedImport struct {
+	id, userID     int64
+	pluginID, note string
+}
+
+// reconcile marks pending or running imports of every user that have no
+// live import_run job (pending or running, matched by payload import_id) as
+// failed: the queue gave up on the job (or it is gone) and nothing else will
+// ever finish the import. The job's last_error becomes the import's note.
+// It returns the imports it failed, by id. Callers hold opMu.
+func reconcile(ctx context.Context, x queryer) ([]stoppedImport, error) {
 	rows, err := x.QueryContext(ctx, `UPDATE imports SET state=?, finished_at=`+nowSQL+`,
 		note = 'Stopped: ' || COALESCE((SELECT NULLIF(j.last_error, '') FROM jobs j
 			WHERE j.kind = ? AND CASE WHEN json_valid(j.payload_json) THEN json_extract(j.payload_json, '$.import_id') END = imports.id
@@ -364,23 +380,24 @@ func reconcile(ctx context.Context, x queryer) ([]int64, error) {
 		WHERE state IN ('pending','running') AND NOT EXISTS (SELECT 1 FROM jobs j
 			WHERE j.kind = ? AND j.state IN ('pending','running')
 			AND CASE WHEN json_valid(j.payload_json) THEN json_extract(j.payload_json, '$.import_id') END = imports.id)
-		RETURNING id`, stateFailed, KindRun, KindRun)
+		RETURNING id, user_id, plugin_id, COALESCE(note, '')`, stateFailed, KindRun, KindRun)
 	if err != nil {
 		return nil, fmt.Errorf("reconcile imports: %w", err)
 	}
 	defer rows.Close()
-	var ids []int64
+	var out []stoppedImport
 	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var st stoppedImport
+		if err := rows.Scan(&st.id, &st.userID, &st.pluginID, &st.note); err != nil {
 			return nil, fmt.Errorf("reconcile imports: %w", err)
 		}
-		ids = append(ids, id)
+		out = append(out, st)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("reconcile imports: %w", err)
 	}
-	return ids, nil
+	sort.Slice(out, func(i, j int) bool { return out[i].id < out[j].id })
+	return out, nil
 }
 
 // Reconcile fails stalled imports (see reconcile) and notifies them; Latest
@@ -388,23 +405,24 @@ func reconcile(ctx context.Context, x queryer) ([]int64, error) {
 func (r *Runner) Reconcile(ctx context.Context) error {
 	r.opMu.Lock()
 	defer r.opMu.Unlock()
-	ids, err := reconcile(ctx, r.d.DB)
+	stopped, err := reconcile(ctx, r.d.DB)
 	if err != nil {
 		return err
 	}
-	r.notifyFailedIDs(ctx, ids)
+	r.notifyStopped(stopped)
 	return nil
 }
 
-// activeCheck reconciles, then returns *ActiveError when an import is still
-// pending or running. Callers hold opMu and pass their transaction; they
-// notify the reconciled imports (stopped) once it commits.
-func (r *Runner) activeCheck(ctx context.Context, tx queryer) (stopped []int64, err error) {
+// activeCheck reconciles (every user's imports), then returns *ActiveError
+// when an import of the user is still pending or running. Callers hold opMu
+// and pass their transaction; they notify the reconciled imports (stopped)
+// once it commits.
+func (r *Runner) activeCheck(ctx context.Context, tx queryer, userID int64) (stopped []stoppedImport, err error) {
 	if stopped, err = reconcile(ctx, tx); err != nil {
 		return nil, err
 	}
 	var activeID int64
-	err = tx.QueryRowContext(ctx, `SELECT id FROM imports WHERE state IN ('pending','running') ORDER BY id DESC LIMIT 1`).Scan(&activeID)
+	err = tx.QueryRowContext(ctx, `SELECT id FROM imports WHERE user_id = ? AND state IN ('pending','running') ORDER BY id DESC LIMIT 1`, userID).Scan(&activeID)
 	if err == nil {
 		return nil, &ActiveError{ID: activeID}
 	}
@@ -414,10 +432,10 @@ func (r *Runner) activeCheck(ctx context.Context, tx queryer) (stopped []int64, 
 	return stopped, nil
 }
 
-// notify hands an import notification to the hook, when one is set.
-func (r *Runner) notify(title, message string) {
+// notify hands a notification for the user to the hook, when one is set.
+func (r *Runner) notify(userID int64, title, message string) {
 	if r.d.Notify != nil {
-		r.d.Notify(title, message)
+		r.d.Notify(userID, title, message)
 	}
 }
 
@@ -429,34 +447,26 @@ func (r *Runner) pluginName(id string) string {
 	return id
 }
 
-// notifyFailed reports an import of plugin pluginID that ended failed.
-func (r *Runner) notifyFailed(pluginID, reason string) {
-	r.notify("Import failed", r.pluginName(pluginID)+": "+reason)
+// notifyFailed reports a user's import of plugin pluginID that ended failed.
+func (r *Runner) notifyFailed(userID int64, pluginID, reason string) {
+	r.notify(userID, "Import failed", r.pluginName(pluginID)+": "+reason)
 }
 
-// notifyFailedIDs reports the failed imports ids with their notes.
-func (r *Runner) notifyFailedIDs(ctx context.Context, ids []int64) {
-	if r.d.Notify == nil {
-		return
-	}
-	for _, id := range ids {
-		var pluginID, note string
-		if err := r.d.DB.QueryRowContext(context.WithoutCancel(ctx), `SELECT plugin_id, COALESCE(note, '') FROM imports WHERE id=?`, id).
-			Scan(&pluginID, &note); err != nil {
-			r.logf("import %d: notify: %v", id, err)
-			continue
-		}
-		r.notifyFailed(pluginID, note)
+// notifyStopped reports the imports reconcile failed, each to its owner,
+// with their notes.
+func (r *Runner) notifyStopped(stopped []stoppedImport) {
+	for _, st := range stopped {
+		r.notifyFailed(st.userID, st.pluginID, st.note)
 	}
 }
 
-// notifyDone reports a finished import with its counts, unless it
+// notifyDone reports a user's finished import with its counts, unless it
 // imported, updated and failed nothing.
-func (r *Runner) notifyDone(ctx context.Context, id int64) {
+func (r *Runner) notifyDone(ctx context.Context, userID, id int64) {
 	if r.d.Notify == nil {
 		return
 	}
-	rep, err := r.Report(context.WithoutCancel(ctx), id)
+	rep, err := r.Report(context.WithoutCancel(ctx), userID, id)
 	if err != nil || rep == nil {
 		r.logf("import %d: notify: %v", id, err)
 		return
@@ -470,26 +480,28 @@ func (r *Runner) notifyDone(ctx context.Context, id int64) {
 		fmt.Fprintf(&b, ", updated %d", rep.Updated)
 	}
 	fmt.Fprintf(&b, ", skipped %d, failed %d", rep.Skipped, rep.Failed)
-	r.notify("Import finished", r.pluginName(rep.PluginID)+": "+b.String())
+	r.notify(userID, "Import finished", r.pluginName(rep.PluginID)+": "+b.String())
 }
 
-// SubmitFailed reports a scheduled account import that could not start
-// (the account is unknown, the source is down). An account with nothing
-// to import (ErrNoRows), a round skipped because another import is
-// active and a failed enqueue (already notified by the submit) say nothing.
-func (r *Runner) SubmitFailed(pluginID string, err error) {
+// SubmitFailed reports a user's scheduled account import that could not
+// start (the account is unknown, the source is down) to that user. An
+// account with nothing to import (ErrNoRows), a round skipped because
+// another import is active and a failed enqueue (already notified by the
+// submit) say nothing.
+func (r *Runner) SubmitFailed(userID int64, pluginID string, err error) {
 	var active *ActiveError
 	if err == nil || errors.Is(err, ErrNoRows) || errors.Is(err, ErrEnqueue) || errors.As(err, &active) {
 		return
 	}
-	r.notifyFailed(pluginID, err.Error())
+	r.notifyFailed(userID, pluginID, err.Error())
 }
 
-// Resume puts the latest import back to pending when it is failed or
+// Resume puts the user's latest import back to pending when it is failed or
 // cancelled and still has pending rows, and enqueues a new job for it. It
-// returns *ActiveError while another import is active and ErrNothingToResume
-// when there is nothing to continue (also for an import of an older version).
-func (r *Runner) Resume(ctx context.Context) (int64, error) {
+// returns *ActiveError while another import of the user is active and
+// ErrNothingToResume when there is nothing to continue (also for an import
+// of an older version).
+func (r *Runner) Resume(ctx context.Context, userID int64) (int64, error) {
 	r.opMu.Lock()
 	defer r.opMu.Unlock()
 	tx, err := r.d.DB.BeginTx(ctx, nil)
@@ -497,7 +509,7 @@ func (r *Runner) Resume(ctx context.Context) (int64, error) {
 		return 0, fmt.Errorf("resume import: %w", err)
 	}
 	defer tx.Rollback()
-	stopped, err := r.activeCheck(ctx, tx)
+	stopped, err := r.activeCheck(ctx, tx, userID)
 	if err != nil {
 		return 0, err
 	}
@@ -506,7 +518,7 @@ func (r *Runner) Resume(ctx context.Context) (int64, error) {
 	var pending int
 	err = tx.QueryRowContext(ctx, `SELECT i.id, i.state, i.plugin_id, i.importer_id,
 		(SELECT COUNT(*) FROM import_rows r WHERE r.import_id = i.id AND r.outcome = ?)
-		FROM imports i ORDER BY i.id DESC LIMIT 1`, outcomePending).Scan(&id, &state, &pluginID, &importerID, &pending)
+		FROM imports i WHERE i.user_id = ? ORDER BY i.id DESC LIMIT 1`, outcomePending, userID).Scan(&id, &state, &pluginID, &importerID, &pending)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrNothingToResume
 	}
@@ -516,54 +528,72 @@ func (r *Runner) Resume(ctx context.Context) (int64, error) {
 	if (state != stateFailed && state != stateCancelled) || pending == 0 || importerID == "" {
 		return 0, ErrNothingToResume // rolled back: a later reconcile notifies
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE imports SET state=?, finished_at=NULL, note='' WHERE id=?`, statePending, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE imports SET state=?, finished_at=NULL, note='' WHERE id=? AND user_id=?`, statePending, id, userID); err != nil {
 		return 0, fmt.Errorf("resume import: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("resume import: %w", err)
 	}
-	r.notifyFailedIDs(ctx, stopped)
-	if err := r.d.Queue.Enqueue(ctx, KindRun, Payload{ImportID: id, PluginID: pluginID}); err != nil {
+	r.notifyStopped(stopped)
+	if err := r.d.Queue.Enqueue(ctx, KindRun, Payload{UserID: userID, ImportID: id, PluginID: pluginID}); err != nil {
 		note := "Stopped: could not queue the job: " + err.Error()
 		if _, uerr := r.d.DB.ExecContext(context.WithoutCancel(ctx),
-			`UPDATE imports SET state=?, finished_at=`+nowSQL+`, note=? WHERE id=?`, stateFailed, note, id); uerr != nil {
+			`UPDATE imports SET state=?, finished_at=`+nowSQL+`, note=? WHERE id=? AND user_id=?`, stateFailed, note, id, userID); uerr != nil {
 			r.logf("import %d: mark failed: %v", id, uerr)
 		}
-		r.notifyFailed(pluginID, note)
+		r.notifyFailed(userID, pluginID, note)
 		return 0, fmt.Errorf("resume import: enqueue: %w", err)
 	}
 	return id, nil
 }
 
-// setNote sets (or with "" clears) the status line of a running import.
-func (r *Runner) setNote(ctx context.Context, id int64, note string) {
-	if _, err := r.d.DB.ExecContext(context.WithoutCancel(ctx), `UPDATE imports SET note=? WHERE id=? AND state=?`, note, id, stateRunning); err != nil {
+// setNote sets (or with "" clears) the status line of a user's running
+// import.
+func (r *Runner) setNote(ctx context.Context, userID, id int64, note string) {
+	if _, err := r.d.DB.ExecContext(context.WithoutCancel(ctx), `UPDATE imports SET note=? WHERE id=? AND user_id=? AND state=?`, note, id, userID, stateRunning); err != nil {
 		r.logf("import %d: set note: %v", id, err)
 	}
 }
 
-// Cancel marks the active import cancelled; the job stops at the next row.
-// It does nothing when no import is active.
-func (r *Runner) Cancel(ctx context.Context) error {
-	_, err := r.d.DB.ExecContext(ctx, `UPDATE imports SET state=?, finished_at=`+nowSQL+`, note='' WHERE state IN ('pending','running')`, stateCancelled)
+// Cancel marks the user's active import cancelled; the job stops at the
+// next row. It does nothing when the user has no active import.
+func (r *Runner) Cancel(ctx context.Context, userID int64) error {
+	_, err := r.d.DB.ExecContext(ctx, `UPDATE imports SET state=?, finished_at=`+nowSQL+`, note='' WHERE user_id=? AND state IN ('pending','running')`, stateCancelled, userID)
 	if err != nil {
 		return fmt.Errorf("cancel import: %w", err)
 	}
 	return nil
 }
 
-// fail ends an import of plugin pluginID that cannot run with a note and
-// notifies it.
-func (r *Runner) fail(ctx context.Context, id int64, pluginID, note string) error {
+// fail ends a user's import of plugin pluginID that cannot run with a note
+// and notifies it.
+func (r *Runner) fail(ctx context.Context, userID, id int64, pluginID, note string) error {
 	res, err := r.d.DB.ExecContext(context.WithoutCancel(ctx),
-		`UPDATE imports SET state=?, finished_at=`+nowSQL+`, note=? WHERE id=? AND state IN ('pending','running')`, stateFailed, note, id)
+		`UPDATE imports SET state=?, finished_at=`+nowSQL+`, note=? WHERE id=? AND user_id=? AND state IN ('pending','running')`, stateFailed, note, id, userID)
 	if err != nil {
 		return fmt.Errorf("import %d: %w", id, err)
 	}
 	if n, err := res.RowsAffected(); err == nil && n > 0 {
-		r.notifyFailed(pluginID, note)
+		r.notifyFailed(userID, pluginID, note)
 	}
 	return nil
+}
+
+// importOwner returns the user an import belongs to (the imports row is the
+// source of truth for a job's user), or sql.ErrNoRows when it is gone.
+func (r *Runner) importOwner(ctx context.Context, importID int64) (int64, error) {
+	var owner int64
+	if err := r.d.DB.QueryRowContext(ctx, `SELECT user_id FROM imports WHERE id=?`, importID).Scan(&owner); err != nil {
+		return 0, err
+	}
+	return owner, nil
+}
+
+// importJob is one run of an import: its owner and the owner's library.
+type importJob struct {
+	userID, importID int64
+	lib              *library.Library
+	mode             string
 }
 
 // Handler is the import_run job handler. It processes the pending rows of
@@ -574,15 +604,31 @@ func (r *Runner) fail(ctx context.Context, id int64, pluginID, note string) erro
 // when its plugin is disabled while it runs it pauses with jobs.ErrPaused
 // (before the next row; an import whose last row is done finishes instead).
 // An import of an older version, or of an importer that is no longer
-// installed, is failed with a note.
+// installed, is failed with a note. The import's owner (its imports row) must
+// be the payload's user, else the job fails permanently; rows are saved into
+// the owner's library.
 func (r *Runner) Handler() jobs.Handler {
 	return func(ctx context.Context, raw json.RawMessage) error {
 		var p Payload
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return fmt.Errorf("import: bad payload: %w", err)
 		}
+		if p.UserID <= 0 {
+			return fmt.Errorf("import %d: job without user: %w", p.ImportID, jobs.ErrPermanent)
+		}
+		owner, err := r.importOwner(ctx, p.ImportID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil // deleted
+		}
+		if err != nil {
+			return fmt.Errorf("import %d: %w", p.ImportID, err)
+		}
+		if owner != p.UserID {
+			return fmt.Errorf("import %d: job of user %d for an import of user %d: %w", p.ImportID, p.UserID, owner, jobs.ErrPermanent)
+		}
+		uid := owner
 		var state, pluginID, importerID, mode string
-		err := r.d.DB.QueryRowContext(ctx, `SELECT state, plugin_id, importer_id, mode FROM imports WHERE id=?`, p.ImportID).
+		err = r.d.DB.QueryRowContext(ctx, `SELECT state, plugin_id, importer_id, mode FROM imports WHERE id=? AND user_id=?`, p.ImportID, uid).
 			Scan(&state, &pluginID, &importerID, &mode)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil // deleted
@@ -594,27 +640,28 @@ func (r *Runner) Handler() jobs.Handler {
 			return nil // already finished
 		}
 		if importerID == "" {
-			return r.fail(ctx, p.ImportID, pluginID, legacyNote)
+			return r.fail(ctx, uid, p.ImportID, pluginID, legacyNote)
 		}
 		ref, ok := r.resolve(pluginID, importerID)
 		if !ok {
-			return r.fail(ctx, p.ImportID, pluginID, "Stopped: the importer is no longer installed")
+			return r.fail(ctx, uid, p.ImportID, pluginID, "Stopped: the importer is no longer installed")
 		}
 		switch err := ref.usable(); {
 		case errors.Is(err, ErrSourceMissing):
-			return r.fail(ctx, p.ImportID, pluginID, "Stopped: the importer's source is no longer provided by its plugin")
+			return r.fail(ctx, uid, p.ImportID, pluginID, "Stopped: the importer's source is no longer provided by its plugin")
 		case err != nil:
-			return r.fail(ctx, p.ImportID, pluginID, "Stopped: the importer's source cannot look up external ids")
+			return r.fail(ctx, uid, p.ImportID, pluginID, "Stopped: the importer's source cannot look up external ids")
 		}
-		if _, err := r.d.DB.ExecContext(ctx, `UPDATE imports SET state=?, note='' WHERE id=? AND state=?`, stateRunning, p.ImportID, statePending); err != nil {
+		if _, err := r.d.DB.ExecContext(ctx, `UPDATE imports SET state=?, note='' WHERE id=? AND user_id=? AND state=?`, stateRunning, p.ImportID, uid, statePending); err != nil {
 			return fmt.Errorf("import %d: %w", p.ImportID, err)
 		}
-		r.loadIdle(ctx, ref)
+		r.loadIdle(ctx, uid, ref)
+		job := importJob{userID: uid, importID: p.ImportID, lib: r.d.Library.For(uid), mode: mode}
 		for {
 			if err := ctx.Err(); err != nil {
 				return fmt.Errorf("import %d: %w", p.ImportID, err)
 			}
-			if state, err := r.state(ctx, p.ImportID); err != nil {
+			if state, err := r.state(ctx, uid, p.ImportID); err != nil {
 				return err
 			} else if state != stateRunning {
 				return nil // cancelled
@@ -633,27 +680,28 @@ func (r *Runner) Handler() jobs.Handler {
 			if !r.d.Registry.IsEnabled(pluginID) {
 				return fmt.Errorf("import %d: plugin %q is disabled, paused: %w", p.ImportID, pluginID, jobs.ErrPaused)
 			}
-			if err := r.process(ctx, ref, p.ImportID, mode, row); errors.Is(err, errStopped) {
+			if err := r.process(ctx, ref, job, row); errors.Is(err, errStopped) {
 				return nil // cancelled while retrying
 			} else if err != nil {
 				return err
 			}
 		}
 		res, err := r.d.DB.ExecContext(context.WithoutCancel(ctx),
-			`UPDATE imports SET state=?, finished_at=`+nowSQL+`, note='' WHERE id=? AND state IN ('pending','running')`, stateDone, p.ImportID)
+			`UPDATE imports SET state=?, finished_at=`+nowSQL+`, note='' WHERE id=? AND user_id=? AND state IN ('pending','running')`, stateDone, p.ImportID, uid)
 		if err != nil {
 			return fmt.Errorf("import %d: %w", p.ImportID, err)
 		}
 		if n, err := res.RowsAffected(); err == nil && n > 0 {
-			r.notifyDone(ctx, p.ImportID)
+			r.notifyDone(ctx, uid, p.ImportID)
 		}
 		return nil
 	}
 }
 
-func (r *Runner) state(ctx context.Context, id int64) (string, error) {
+// state is the state of a user's import ("" when it is gone).
+func (r *Runner) state(ctx context.Context, userID, id int64) (string, error) {
 	var s string
-	err := r.d.DB.QueryRowContext(ctx, `SELECT state FROM imports WHERE id=?`, id).Scan(&s)
+	err := r.d.DB.QueryRowContext(ctx, `SELECT state FROM imports WHERE id=? AND user_id=?`, id, userID).Scan(&s)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -717,7 +765,10 @@ func (r *Runner) pace(ctx context.Context, ref *importerRef, si plugin.SourceInf
 
 // rowCtx is one row being processed.
 type rowCtx struct {
-	ref      *importerRef
+	ref *importerRef
+	// lib is the import owner's library (userID); every row is saved there.
+	lib      *library.Library
+	userID   int64
 	importID int64
 	seq      int
 	mode     string // how an existing entry is treated (Mode*)
@@ -734,8 +785,9 @@ func (rc *rowCtx) pluginID() string { return rc.ref.manifest.ID }
 
 // process handles one row. It returns an error only when the job must stop:
 // context cancellation, the source staying unavailable, or a database failure.
-func (r *Runner) process(ctx context.Context, ref *importerRef, importID int64, mode string, pr pendingRow) error {
-	rc := &rowCtx{ref: ref, importID: importID, seq: pr.seq, idType: ref.info.ExternalIDType, mode: normalizeMode(mode)}
+func (r *Runner) process(ctx context.Context, ref *importerRef, job importJob, pr pendingRow) error {
+	importID := job.importID
+	rc := &rowCtx{ref: ref, lib: job.lib, userID: job.userID, importID: importID, seq: pr.seq, idType: ref.info.ExternalIDType, mode: normalizeMode(job.mode)}
 	var se storedEntry
 	if err := json.Unmarshal([]byte(pr.data), &se); err != nil {
 		return r.record(ctx, importID, pr.seq, outcomeFailed, 0, "stored row is unreadable: "+err.Error())
@@ -760,7 +812,7 @@ func (r *Runner) process(ctx context.Context, ref *importerRef, importID int64, 
 		if value == "" {
 			continue
 		}
-		if saved, err := r.d.Library.ItemByExternalID(ctx, rc.pluginID(), kind.Key, typ, value); err != nil {
+		if saved, err := rc.lib.ItemByExternalID(ctx, rc.pluginID(), kind.Key, typ, value); err != nil {
 			return fmt.Errorf("import %d: %w", importID, err)
 		} else if saved != nil {
 			return r.handleSaved(ctx, rc, saved)
@@ -813,7 +865,7 @@ func (r *Runner) process(ctx context.Context, ref *importerRef, importID int64, 
 
 	// The lookup is paid for: save and record even when shutdown has begun.
 	dctx := context.WithoutCancel(ctx)
-	r.setNote(dctx, importID, "")
+	r.setNote(dctx, rc.userID, importID, "")
 	if !found {
 		return r.saveUnmatched(dctx, rc, missReason(lastMiss, ref.sourceNames()))
 	}
@@ -854,7 +906,7 @@ func (r *Runner) ask(ctx context.Context, rc *rowCtx, sr sourceRef, what string,
 	name := sr.info.Name
 	for attempt := 0; ; attempt++ {
 		if attempt > 0 { // a Cancel during the wait must stop the retries
-			if state, err := r.state(ctx, rc.importID); err != nil {
+			if state, err := r.state(ctx, rc.userID, rc.importID); err != nil {
 				return nil, err
 			} else if state != stateRunning {
 				return nil, errStopped
@@ -877,10 +929,10 @@ func (r *Runner) ask(ctx context.Context, rc *rowCtx, sr sourceRef, what string,
 			return err, nil
 		}
 		if attempt >= maxRetries {
-			r.setNote(ctx, rc.importID, name+" is not answering, the import will be retried later")
+			r.setNote(ctx, rc.userID, rc.importID, name+" is not answering, the import will be retried later")
 			return nil, fmt.Errorf("import %d: %s: %s is not answering: %w: %w", rc.importID, what, name, jobs.ErrRetryLater, err)
 		}
-		r.setNote(ctx, rc.importID, fmt.Sprintf("Waiting for %s (retry %d/%d)", name, attempt+1, maxRetries))
+		r.setNote(ctx, rc.userID, rc.importID, fmt.Sprintf("Waiting for %s (retry %d/%d)", name, attempt+1, maxRetries))
 		if err := r.sleep(ctx, rateLimitWait); err != nil {
 			return nil, fmt.Errorf("import %d: %w", rc.importID, err)
 		}
@@ -912,7 +964,7 @@ func (r *Runner) resolveTitle(ctx context.Context, rc *rowCtx) error {
 	if stop != nil {
 		return stop
 	}
-	r.setNote(dctx, rc.importID, "")
+	r.setNote(dctx, rc.userID, rc.importID, "")
 	if answer != nil {
 		return r.titleMissed(dctx, rc, answer, sr.info.Name)
 	}
@@ -924,7 +976,7 @@ func (r *Runner) resolveTitle(ctx context.Context, rc *rowCtx) error {
 	if source == "" {
 		source = sr.info.ID
 	}
-	saved, err := r.d.Library.ItemBySource(dctx, rc.pluginID(), rc.kind.Key, source, match.ID)
+	saved, err := rc.lib.ItemBySource(dctx, rc.pluginID(), rc.kind.Key, source, match.ID)
 	if err != nil {
 		return fmt.Errorf("import %d: %w", rc.importID, err)
 	}
@@ -942,7 +994,7 @@ func (r *Runner) resolveTitle(ctx context.Context, rc *rowCtx) error {
 	if stop != nil {
 		return stop
 	}
-	r.setNote(dctx, rc.importID, "")
+	r.setNote(dctx, rc.userID, rc.importID, "")
 	if answer != nil {
 		return r.titleMissed(dctx, rc, answer, sr.info.Name)
 	}
@@ -989,11 +1041,11 @@ func (r *Runner) saveFound(dctx context.Context, rc *rowCtx, data plugin.ItemDat
 		}
 	}
 	entry, notes := rc.build(&library.Item{ProgressKeys: kind.Progress.Defaults, Fields: data.Fields})
-	id, err := r.d.Library.AddToList(dctx, rc.pluginID(), kind.Key, data, entry)
+	id, err := rc.lib.AddToList(dctx, rc.pluginID(), kind.Key, data, entry)
 	var exists *library.AlreadySavedError
 	switch {
 	case errors.As(err, &exists):
-		saved, ferr := r.d.Library.Item(dctx, exists.ExistingID)
+		saved, ferr := rc.lib.Item(dctx, exists.ExistingID)
 		if ferr != nil {
 			return fmt.Errorf("import %d: %w", rc.importID, ferr)
 		}
@@ -1017,14 +1069,14 @@ func noIDMessage(ref *importerRef) string {
 	return "no external id in the row, it cannot be matched"
 }
 
-// syncJob enqueues the sync job of a saved item; it returns a note when that
-// failed.
-func (r *Runner) syncJob(ctx context.Context, pluginID string, itemID int64) string {
-	mk := r.d.SyncJobs[pluginID]
+// syncJob enqueues the sync job of an item the row's import saved for its
+// owner; it returns a note when that failed.
+func (r *Runner) syncJob(ctx context.Context, rc *rowCtx, itemID int64) string {
+	mk := r.d.SyncJobs[rc.pluginID()]
 	if mk == nil {
 		return ""
 	}
-	kind, payload := mk(itemID)
+	kind, payload := mk(rc.userID, itemID)
 	if err := r.d.Queue.Enqueue(ctx, kind, payload); err != nil {
 		return "sync not queued: " + err.Error()
 	}
@@ -1039,13 +1091,13 @@ func (r *Runner) syncJob(ctx context.Context, pluginID string, itemID int64) str
 // crash before its job was enqueued) gets a sync job.
 func (r *Runner) handleSaved(ctx context.Context, rc *rowCtx, saved *library.Item) error {
 	dctx := context.WithoutCancel(ctx)
-	le, err := r.d.Library.Entry(dctx, saved.ID)
+	le, err := rc.lib.Entry(dctx, saved.ID)
 	if err != nil {
 		return fmt.Errorf("import %d: %w", rc.importID, err)
 	}
 	syncNote := ""
 	if saved.SyncState == "pending" {
-		syncNote = r.syncJob(dctx, rc.pluginID(), saved.ID)
+		syncNote = r.syncJob(dctx, rc, saved.ID)
 	}
 	if le != nil {
 		status := rc.idleStatus(le.Status)
@@ -1056,7 +1108,7 @@ func (r *Runner) handleSaved(ctx context.Context, rc *rowCtx, saved *library.Ite
 				newerThan = nil
 			}
 			upd := library.Entry{Status: status, Rating: rc.entry.Rating, Progress: rc.entry.Progress}
-			updated, uerr := r.d.Library.ApplyImport(dctx, saved.ID, upd, newerThan)
+			updated, uerr := rc.lib.ApplyImport(dctx, saved.ID, upd, newerThan)
 			if uerr != nil {
 				return r.record(dctx, rc.importID, rc.seq, outcomeFailed, saved.ID, uerr.Error())
 			}
@@ -1075,7 +1127,7 @@ func (r *Runner) handleSaved(ctx context.Context, rc *rowCtx, saved *library.Ite
 		// status changes, and only when the entry's own last change is past
 		// the cutoff too (a status set by hand since then stays)
 		if rc.mode != ModeSkip && rc.idle.paused && le.Status == library.Active && rc.ref.idle.idleSince(le.UpdatedAt, r.now()) {
-			updated, uerr := r.d.Library.ApplyImport(dctx, saved.ID, library.Entry{Status: library.Paused}, nil)
+			updated, uerr := rc.lib.ApplyImport(dctx, saved.ID, library.Entry{Status: library.Paused}, nil)
 			if uerr != nil {
 				return r.record(dctx, rc.importID, rc.seq, outcomeFailed, saved.ID, uerr.Error())
 			}
@@ -1087,7 +1139,7 @@ func (r *Runner) handleSaved(ctx context.Context, rc *rowCtx, saved *library.Ite
 	}
 	entry, notes := rc.build(saved)
 	entry.ItemID = saved.ID
-	err = r.d.Library.CreateEntry(dctx, entry)
+	err = rc.lib.CreateEntry(dctx, entry)
 	switch {
 	case errors.Is(err, library.ErrEntryExists):
 		return r.record(dctx, rc.importID, rc.seq, outcomeSkipped, saved.ID, joinNotes("already in your list", syncNote))
@@ -1186,7 +1238,7 @@ func (r *Runner) saveManual(ctx context.Context, rc *rowCtx, reason, outcome str
 		d.CoverURL = u
 	}
 	entry, notes := rc.build(&library.Item{ProgressKeys: rc.kind.Progress.Defaults, Fields: d.Fields})
-	id, err := r.d.Library.AddToList(ctx, rc.pluginID(), rc.kind.Key, d, entry, library.WithSyncState("pending"))
+	id, err := rc.lib.AddToList(ctx, rc.pluginID(), rc.kind.Key, d, entry, library.WithSyncState("pending"))
 	switch {
 	case errors.Is(err, library.ErrAlreadySaved):
 		return r.record(ctx, rc.importID, rc.seq, outcomeSkipped, 0, "already in your list")
@@ -1199,5 +1251,5 @@ func (r *Runner) saveManual(ctx context.Context, rc *rowCtx, reason, outcome str
 // finishSaved enqueues the sync job (cover, credits) for a saved item and
 // records the row.
 func (r *Runner) finishSaved(ctx context.Context, rc *rowCtx, itemID int64, outcome, msg string) error {
-	return r.record(ctx, rc.importID, rc.seq, outcome, itemID, joinNotes(msg, r.syncJob(ctx, rc.pluginID(), itemID)))
+	return r.record(ctx, rc.importID, rc.seq, outcome, itemID, joinNotes(msg, r.syncJob(ctx, rc, itemID)))
 }

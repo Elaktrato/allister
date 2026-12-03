@@ -19,7 +19,7 @@ func (s *server) location(ctx context.Context) *time.Location {
 	if s.deps.Settings == nil {
 		return time.UTC
 	}
-	return s.deps.Settings.TimeLocation(ctx)
+	return s.setFor(ctx).TimeLocation(ctx)
 }
 
 // timeZoneView is the time zone form of the General page.
@@ -32,7 +32,7 @@ type timeZoneView struct {
 func (s *server) timeZoneForm(ctx context.Context, typed, problem string) timeZoneView {
 	v := timeZoneView{Default: settings.DefaultTimeZone(), Error: problem}
 	if s.deps.Settings != nil {
-		v.Value, _ = s.deps.Settings.StoredTimeZone(ctx)
+		v.Value, _ = s.setFor(ctx).StoredTimeZone(ctx)
 	}
 	if problem != "" {
 		v.Value = typed
@@ -56,7 +56,7 @@ func (s *server) postTimeZone(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, errors.New("no settings store"))
 		return
 	}
-	if err := s.deps.Settings.SetTimeZone(r.Context(), name); err != nil {
+	if err := s.setFor(r.Context()).SetTimeZone(r.Context(), name); err != nil {
 		s.internalError(w, r, err)
 		return
 	}

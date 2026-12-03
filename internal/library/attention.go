@@ -247,7 +247,7 @@ type dismissKey struct {
 // dismissedAttention is the plugin's dismissals.
 func (l *Library) dismissedAttention(ctx context.Context, pluginID string) (map[dismissKey]bool, error) {
 	out := map[dismissKey]bool{}
-	err := l.scanRows(ctx, `SELECT d.item_id, d.problem FROM dismissed_attention d JOIN items i ON i.id = d.item_id WHERE i.plugin_id = ?`, []any{pluginID},
+	err := l.scanRows(ctx, `SELECT d.item_id, d.problem FROM dismissed_attention d JOIN items i ON i.id = d.item_id WHERE i.user_id = ? AND i.plugin_id = ?`, []any{l.userID, pluginID},
 		func(r *sql.Rows) error {
 			var k dismissKey
 			if err := r.Scan(&k.item, &k.typ); err != nil {
@@ -261,17 +261,18 @@ func (l *Library) dismissedAttention(ctx context.Context, pluginID string) (map[
 
 // DismissAttention hides one problem type of one item from the page, the
 // header count and Attention for good (until UndismissAttention). A second
-// dismissal is a no-op; an unknown problem type or item is ErrInvalid.
+// dismissal is a no-op; an unknown problem type is ErrInvalid, an unknown
+// item (or another user's) errUnknownItem (ErrInvalid and ErrNoEntry).
 func (l *Library) DismissAttention(ctx context.Context, itemID int64, problem string) error {
 	if !validProblem(problem) {
 		return invalid("unknown problem %q", problem)
 	}
 	var n int
-	if err := l.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM items WHERE id = ?`, itemID).Scan(&n); err != nil {
+	if err := l.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM items WHERE id = ? AND user_id = ?`, itemID, l.userID).Scan(&n); err != nil {
 		return err
 	}
 	if n != 1 {
-		return invalid("unknown item")
+		return errUnknownItem
 	}
 	_, err := l.db.ExecContext(ctx, `INSERT OR IGNORE INTO dismissed_attention(item_id, problem, dismissed_at)
 VALUES (?, ?, `+nowSQL+`)`, itemID, problem)
@@ -279,12 +280,13 @@ VALUES (?, ?, `+nowSQL+`)`, itemID, problem)
 }
 
 // UndismissAttention shows a dismissed problem again; one that is not
-// dismissed is a no-op.
+// dismissed (or another user's item) is a no-op.
 func (l *Library) UndismissAttention(ctx context.Context, itemID int64, problem string) error {
 	if !validProblem(problem) {
 		return invalid("unknown problem %q", problem)
 	}
-	_, err := l.db.ExecContext(ctx, `DELETE FROM dismissed_attention WHERE item_id = ? AND problem = ?`, itemID, problem)
+	_, err := l.db.ExecContext(ctx, `DELETE FROM dismissed_attention WHERE item_id = ? AND problem = ?
+		AND item_id IN (SELECT id FROM items WHERE user_id = ?)`, itemID, problem, l.userID)
 	return err
 }
 
@@ -293,7 +295,7 @@ func validProblem(typ string) bool {
 }
 
 // AttentionOf re-checks one item: its list row and its problems. An item
-// without an entry (or an unknown one) is nil, nil, nil.
+// without an entry (or an unknown one, or another user's) is nil, nil, nil.
 func (l *Library) AttentionOf(ctx context.Context, itemID int64, lang string) ([]Problem, *Row, error) {
 	row, err := l.Row(ctx, itemID, lang)
 	if err != nil || row == nil {

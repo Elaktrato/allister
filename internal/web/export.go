@@ -109,7 +109,7 @@ func (s *server) getExport(w http.ResponseWriter, r *http.Request, pluginID stri
 		s.errorPage(w, r, http.StatusNotFound, "Not found", "There is no such export.", "")
 		return
 	}
-	entries, err := s.deps.Library.ExportEntries(r.Context(), pluginID, kind)
+	entries, err := s.libFor(r.Context()).ExportEntries(r.Context(), pluginID, kind)
 	if err != nil {
 		s.internalError(w, r, err)
 		return

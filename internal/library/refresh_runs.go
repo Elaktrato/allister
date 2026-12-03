@@ -68,16 +68,16 @@ type RefreshRun struct {
 // Done is the number of items the run has recorded.
 func (r RefreshRun) Done() int { return r.Updated + r.Unchanged + r.Failed }
 
-// refreshCandidatesSQL selects the items a run of plugin ? asks: sourced
-// (not manual) items with a list entry, in id order.
+// refreshCandidatesSQL selects the items a run of user ? and plugin ? asks:
+// sourced (not manual) items with a list entry, in id order.
 const refreshCandidatesSQL = `FROM items i JOIN ` + tableEntries + ` e ON e.item_id = i.id
-	WHERE i.plugin_id = ? AND i.source <> 'manual' AND i.source_id <> ''`
+	WHERE i.user_id = ? AND i.plugin_id = ? AND i.source <> 'manual' AND i.source_id <> ''`
 
 // RefreshCandidates is the number of items a refresh run of the plugin
 // would ask now.
 func (l *Library) RefreshCandidates(ctx context.Context, pluginID string) (int, error) {
 	var n int
-	if err := l.db.QueryRowContext(ctx, `SELECT COUNT(*) `+refreshCandidatesSQL, pluginID).Scan(&n); err != nil {
+	if err := l.db.QueryRowContext(ctx, `SELECT COUNT(*) `+refreshCandidatesSQL, l.userID, pluginID).Scan(&n); err != nil {
 		return 0, fmt.Errorf("refresh candidates: %w", err)
 	}
 	return n, nil
@@ -93,18 +93,19 @@ type RefreshTarget struct {
 // StartRefreshRun starts a refresh run of the plugin over its sourced,
 // non-manual items with a list entry and returns the run and those items
 // (in id order); the caller enqueues one job per item. A run without items
-// is finished at once. ErrRefreshRunning while the plugin has an unfinished
-// run (after reconciling runs whose jobs are gone).
+// is finished at once. ErrRefreshRunning while the view's user has an
+// unfinished run of the plugin (after reconciling runs whose jobs are gone);
+// other users' runs do not count.
 func (l *Library) StartRefreshRun(ctx context.Context, pluginID string) (RefreshRun, []RefreshTarget, error) {
 	tx, err := l.db.BeginTx(ctx, nil)
 	if err != nil {
 		return RefreshRun{}, nil, fmt.Errorf("start refresh: %w", err)
 	}
 	defer tx.Rollback()
-	if err := reconcileRefreshRuns(ctx, tx); err != nil {
+	if err := reconcileRefreshRuns(ctx, tx, l.userID); err != nil {
 		return RefreshRun{}, nil, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT i.id, i.kind, i.source `+refreshCandidatesSQL+` ORDER BY i.id`, pluginID)
+	rows, err := tx.QueryContext(ctx, `SELECT i.id, i.kind, i.source `+refreshCandidatesSQL+` ORDER BY i.id`, l.userID, pluginID)
 	if err != nil {
 		return RefreshRun{}, nil, fmt.Errorf("start refresh: %w", err)
 	}
@@ -127,17 +128,17 @@ func (l *Library) StartRefreshRun(ctx context.Context, pluginID string) (Refresh
 		finished = nowSQL
 	}
 	var id int64
-	err = tx.QueryRowContext(ctx, `INSERT INTO source_refresh_runs(plugin_id, started_at, finished_at, total)
-		SELECT ?, `+nowSQL+`, `+finished+`, ?
-		WHERE NOT EXISTS (SELECT 1 FROM source_refresh_runs WHERE plugin_id = ? AND finished_at IS NULL)
-		RETURNING id`, pluginID, len(ids), pluginID).Scan(&id)
+	err = tx.QueryRowContext(ctx, `INSERT INTO source_refresh_runs(user_id, plugin_id, started_at, finished_at, total)
+		SELECT ?, ?, `+nowSQL+`, `+finished+`, ?
+		WHERE NOT EXISTS (SELECT 1 FROM source_refresh_runs WHERE user_id = ? AND plugin_id = ? AND finished_at IS NULL)
+		RETURNING id`, l.userID, pluginID, len(ids), l.userID, pluginID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RefreshRun{}, nil, ErrRefreshRunning
 	}
 	if err != nil {
 		return RefreshRun{}, nil, fmt.Errorf("start refresh: %w", err)
 	}
-	run, err := refreshRun(ctx, tx, `id = ?`, id)
+	run, err := refreshRun(ctx, tx, l.userID, `id = ?`, id)
 	if err != nil {
 		return RefreshRun{}, nil, err
 	}
@@ -153,7 +154,7 @@ func (l *Library) StartRefreshRun(ctx context.Context, pluginID string) (Refresh
 // and the finish check are one transaction of increments, so concurrent
 // workers never lose a count. A finished run (counted out, or stopped by
 // StopRefreshRun) is left as it is. ErrInvalid for another outcome,
-// ErrNoRefreshRun for an unknown run.
+// ErrNoRefreshRun for an unknown run or another user's.
 func (l *Library) RecordRefresh(ctx context.Context, runID int64, outcome, title string) error {
 	var (
 		stmt string
@@ -161,14 +162,14 @@ func (l *Library) RecordRefresh(ctx context.Context, runID int64, outcome, title
 	)
 	switch outcome {
 	case RefreshUpdated:
-		stmt = `UPDATE source_refresh_runs SET updated = updated + 1 WHERE id = ? AND finished_at IS NULL`
+		stmt = `UPDATE source_refresh_runs SET updated = updated + 1 WHERE user_id = ? AND id = ? AND finished_at IS NULL`
 	case RefreshUnchanged:
-		stmt = `UPDATE source_refresh_runs SET unchanged = unchanged + 1 WHERE id = ? AND finished_at IS NULL`
+		stmt = `UPDATE source_refresh_runs SET unchanged = unchanged + 1 WHERE user_id = ? AND id = ? AND finished_at IS NULL`
 	case RefreshFailed:
 		stmt = `UPDATE source_refresh_runs SET failed = failed + 1,
 			failed_titles = CASE WHEN ? <> '' AND json_array_length(failed_titles) < ?
 				THEN json_insert(failed_titles, '$[#]', ?) ELSE failed_titles END
-			WHERE id = ? AND finished_at IS NULL`
+			WHERE user_id = ? AND id = ? AND finished_at IS NULL`
 		t := plugin.SingleLine(title, maxFailedTitleRunes)
 		args = []any{t, maxFailedTitles, t}
 	default:
@@ -179,7 +180,7 @@ func (l *Library) RecordRefresh(ctx context.Context, runID int64, outcome, title
 		return fmt.Errorf("record refresh: %w", err)
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, stmt, append(args, runID)...)
+	res, err := tx.ExecContext(ctx, stmt, append(args, l.userID, runID)...)
 	if err != nil {
 		return fmt.Errorf("record refresh: %w", err)
 	}
@@ -187,7 +188,7 @@ func (l *Library) RecordRefresh(ctx context.Context, runID int64, outcome, title
 		return fmt.Errorf("record refresh: %w", err)
 	} else if n == 0 {
 		var exists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM source_refresh_runs WHERE id = ?)`, runID).Scan(&exists); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM source_refresh_runs WHERE user_id = ? AND id = ?)`, l.userID, runID).Scan(&exists); err != nil {
 			return fmt.Errorf("record refresh: %w", err)
 		}
 		if !exists {
@@ -196,7 +197,7 @@ func (l *Library) RecordRefresh(ctx context.Context, runID int64, outcome, title
 		return nil // finished already: nothing to count
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE source_refresh_runs SET finished_at = `+nowSQL+`
-		WHERE id = ? AND finished_at IS NULL AND updated + unchanged + failed >= total`, runID); err != nil {
+		WHERE user_id = ? AND id = ? AND finished_at IS NULL AND updated + unchanged + failed >= total`, l.userID, runID); err != nil {
 		return fmt.Errorf("record refresh: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -210,30 +211,31 @@ func (l *Library) RecordRefresh(ctx context.Context, runID int64, outcome, title
 // as failed. Its remaining jobs find the run finished and return without
 // asking the source or counting (RecordRefresh leaves a finished run
 // alone). A run that is finished already keeps its finish time and counts
-// and only takes the reason.
+// and only takes the reason. Another user's run is left alone.
 func (l *Library) StopRefreshRun(ctx context.Context, runID int64, reason string) error {
 	if _, err := l.db.ExecContext(ctx, `UPDATE source_refresh_runs SET stopped = ?,
 		finished_at = COALESCE(finished_at, `+nowSQL+`), failed = MAX(failed, total - updated - unchanged)
-		WHERE id = ? AND stopped = ''`,
-		plugin.SingleLine(reason, 40), runID); err != nil {
+		WHERE user_id = ? AND id = ? AND stopped = ''`,
+		plugin.SingleLine(reason, 40), l.userID, runID); err != nil {
 		return fmt.Errorf("stop refresh: %w", err)
 	}
 	return nil
 }
 
-// RefreshRunByID returns the run, nil when there is none.
+// RefreshRunByID returns the run, nil when there is none or it is another
+// user's.
 func (l *Library) RefreshRunByID(ctx context.Context, runID int64) (*RefreshRun, error) {
-	return refreshRun(ctx, l.db, `id = ?`, runID)
+	return refreshRun(ctx, l.db, l.userID, `id = ?`, runID)
 }
 
 // LatestRefreshRun returns the plugin's newest refresh run, nil when it has
 // none. It first finishes runs whose jobs are gone (see
 // reconcileRefreshRuns).
 func (l *Library) LatestRefreshRun(ctx context.Context, pluginID string) (*RefreshRun, error) {
-	if err := reconcileRefreshRuns(ctx, l.db); err != nil {
+	if err := reconcileRefreshRuns(ctx, l.db, l.userID); err != nil {
 		return nil, err
 	}
-	return refreshRun(ctx, l.db, `plugin_id = ? ORDER BY id DESC LIMIT 1`, pluginID)
+	return refreshRun(ctx, l.db, l.userID, `plugin_id = ? ORDER BY id DESC LIMIT 1`, pluginID)
 }
 
 // refreshJobRunSQL is a job row's run_id (NULL for a payload that is not
@@ -245,31 +247,32 @@ const refreshJobRunSQL = `CASE WHEN json_valid(j.payload_json) THEN json_extract
 // item's job was enqueued (the queue gave up on some, or they are gone),
 // the run was stopped, or it started more than refreshGrace ago (its start
 // was interrupted while enqueuing, or its done jobs were pruned). Their
-// uncounted items count as failed.
-func reconcileRefreshRuns(ctx context.Context, x execer) error {
+// uncounted items count as failed. Only user userID's runs are looked at.
+func reconcileRefreshRuns(ctx context.Context, x execer, userID int64) error {
 	_, err := x.ExecContext(ctx, `UPDATE source_refresh_runs SET finished_at = `+nowSQL+`,
 		failed = MAX(failed, total - updated - unchanged)
-		WHERE finished_at IS NULL
+		WHERE user_id = ? AND finished_at IS NULL
 		AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = ? AND j.state IN ('pending','running')
 			AND `+refreshJobRunSQL+` = source_refresh_runs.id)
 		AND (stopped <> '' OR started_at < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?)
 			OR (SELECT COUNT(*) FROM jobs j WHERE j.kind = ?
 			AND `+refreshJobRunSQL+` = source_refresh_runs.id) >= total)`,
-		RefreshJobKind, fmt.Sprintf("-%d seconds", int(refreshGrace/time.Second)), RefreshJobKind)
+		userID, RefreshJobKind, fmt.Sprintf("-%d seconds", int(refreshGrace/time.Second)), RefreshJobKind)
 	if err != nil {
 		return fmt.Errorf("reconcile refresh runs: %w", err)
 	}
 	return nil
 }
 
-func refreshRun(ctx context.Context, q queryer, where string, args ...any) (*RefreshRun, error) {
+// refreshRun reads the run of user userID matching where (with args).
+func refreshRun(ctx context.Context, q queryer, userID int64, where string, args ...any) (*RefreshRun, error) {
 	var (
 		r               RefreshRun
 		started, titles string
 		finished        sql.NullString
 	)
 	err := q.QueryRowContext(ctx, `SELECT id, plugin_id, started_at, finished_at, total, updated, unchanged, failed,
-		failed_titles, stopped FROM source_refresh_runs WHERE `+where, args...).
+		failed_titles, stopped FROM source_refresh_runs WHERE user_id = ? AND `+where, append([]any{userID}, args...)...).
 		Scan(&r.ID, &r.PluginID, &started, &finished, &r.Total, &r.Updated, &r.Unchanged, &r.Failed, &titles, &r.Stopped)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil

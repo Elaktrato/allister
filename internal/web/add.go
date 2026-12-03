@@ -215,7 +215,7 @@ func (s *server) parseEntryForm(kind plugin.KindDef, keys []string, r *http.Requ
 	if e.FinishedOn, msg = parseDay(v.FinishedOn, "Finish date"); msg != "" {
 		return v, e, msg
 	}
-	if err := s.deps.Library.ValidateEntry(kind, &library.Item{ProgressKeys: keys}, e); err != nil {
+	if err := s.libFor(r.Context()).ValidateEntry(kind, &library.Item{ProgressKeys: keys}, e); err != nil {
 		return v, e, invalidMessage(err)
 	}
 	return v, e, ""
@@ -224,8 +224,8 @@ func (s *server) parseEntryForm(kind plugin.KindDef, keys []string, r *http.Requ
 // validateAgainstItem is the total-dependent second step of the entry form:
 // library.ValidateEntry against the item's active keys and field values
 // (progress above a total). msg is "" when e can be written.
-func (s *server) validateAgainstItem(kind plugin.KindDef, pc progressContext, e library.Entry) string {
-	if err := s.deps.Library.ValidateEntry(kind, &library.Item{ProgressKeys: pc.Keys, Fields: pc.Fields}, e); err != nil {
+func (s *server) validateAgainstItem(ctx context.Context, kind plugin.KindDef, pc progressContext, e library.Entry) string {
+	if err := s.libFor(ctx).ValidateEntry(kind, &library.Item{ProgressKeys: pc.Keys, Fields: pc.Fields}, e); err != nil {
 		return invalidMessage(err)
 	}
 	return ""
@@ -411,7 +411,7 @@ func (s *server) resolveAdd(ctx context.Context, m plugin.Manifest, ref itemRef)
 	if saved != nil {
 		t := &addTarget{man: m, kind: k, ref: ref, saved: saved, resultID: ref.ID}
 		t.ref.Kind = k.Key
-		if t.entry, err = s.deps.Library.Entry(ctx, saved.ID); err != nil {
+		if t.entry, err = s.libFor(ctx).Entry(ctx, saved.ID); err != nil {
 			return nil, err
 		}
 		return t, nil
@@ -460,7 +460,7 @@ func (s *server) adoptCanonical(ctx context.Context, t *addTarget) error {
 	t.data.ID = cref.ID
 	if saved != nil {
 		t.saved, t.kind = saved, k
-		t.entry, err = s.deps.Library.Entry(ctx, saved.ID)
+		t.entry, err = s.libFor(ctx).Entry(ctx, saved.ID)
 		return err
 	}
 	return nil
@@ -611,7 +611,7 @@ func (s *server) postAdd(w http.ResponseWriter, r *http.Request, pluginID string
 			s.addConflict(w, r, t, v)
 			return
 		}
-		msg = s.validateAgainstItem(t.kind, t.progress(), entry)
+		msg = s.validateAgainstItem(r.Context(), t.kind, t.progress(), entry)
 	}
 	if msg != "" {
 		f := t.form(v)
@@ -620,7 +620,7 @@ func (s *server) postAdd(w http.ResponseWriter, r *http.Request, pluginID string
 		return
 	}
 	if t.saved == nil {
-		id, err := s.deps.Library.AddToList(ctx, m.ID, t.kind.Key, t.data, entry)
+		id, err := s.libFor(ctx).AddToList(ctx, m.ID, t.kind.Key, t.data, entry)
 		switch {
 		case err == nil:
 			s.enqueueSync(ctx, m.ID, id)
@@ -651,7 +651,7 @@ func (s *server) postAdd(w http.ResponseWriter, r *http.Request, pluginID string
 // entry yet: an entry that appeared meanwhile is the same 409 as before.
 func (s *server) attachEntry(w http.ResponseWriter, r *http.Request, t *addTarget, v entryValues, entry library.Entry, ser *library.Series, lst *library.List) {
 	entry.ItemID = t.saved.ID
-	err := s.deps.Library.CreateEntry(r.Context(), entry)
+	err := s.libFor(r.Context()).CreateEntry(r.Context(), entry)
 	switch {
 	case err == nil:
 		s.addFinished(w, r, t, t.saved.ID, ser, lst)
@@ -698,7 +698,7 @@ func (s *server) enqueueSync(ctx context.Context, pluginID string, itemID int64)
 		log.Printf("enqueue sync for %s item %d: no job queue", pluginID, itemID)
 		return
 	}
-	kind, payload := job(itemID)
+	kind, payload := job(requestUser(ctx), itemID)
 	if err := s.deps.Jobs.Enqueue(ctx, kind, payload); err != nil {
 		log.Printf("enqueue sync for %s item %d: %v", pluginID, itemID, err)
 	}

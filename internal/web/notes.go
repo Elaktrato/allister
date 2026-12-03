@@ -105,7 +105,7 @@ func (s *server) getUnitNote(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	notes, err := s.deps.Library.UnitNotes(r.Context(), t.run.ID)
+	notes, err := s.libFor(r.Context()).UnitNotes(r.Context(), t.run.ID)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -129,7 +129,7 @@ func (s *server) postUnitNote(w http.ResponseWriter, r *http.Request) {
 	}
 	d := noteDialog{Body: lfBreaks(strings.TrimSpace(r.PostFormValue("body")))}
 	ret := t.runReturn(r.PostFormValue("return"))
-	err := s.deps.Library.SetUnitNote(r.Context(), t.run.ID, t.def.Key, t.unit, d.Body)
+	err := s.libFor(r.Context()).SetUnitNote(r.Context(), t.run.ID, t.def.Key, t.unit, d.Body)
 	switch {
 	case err == nil:
 		s.done(w, r, ret)

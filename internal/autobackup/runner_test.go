@@ -28,14 +28,14 @@ func (c *clock) Set(t time.Time) {
 	c.t = t
 }
 
-func newStore(t *testing.T) *settings.Store {
+func newStore(t *testing.T) *settings.User {
 	t.Helper()
 	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.Close() })
-	return settings.New(d)
+	return settings.New(d).For(1)
 }
 
 func writeBytes(_ context.Context, w io.Writer, now time.Time) error {
@@ -78,7 +78,7 @@ func TestRunWritesLocalBackupAndPrunes(t *testing.T) {
 	touch(t, filepath.Join(dir, "allister-backup-20200101-000000-before-replace.zip"), start.AddDate(-6, 0, 0))
 	touch(t, filepath.Join(dir, "allister-backup-20200101-000000.zip.part"), start.AddDate(-6, 0, 0))
 	touch(t, filepath.Join(dir, "notes.txt"), start.AddDate(-6, 0, 0))
-	r := New(Deps{Dir: dir, Settings: store, Write: writeBytes, Now: clk.Now})
+	r := New(Deps{UserID: 1, Dir: dir, Settings: store, Write: writeBytes, Now: clk.Now})
 	for i := range 9 {
 		clk.Set(start.AddDate(0, 0, i))
 		if err := r.BackupNow(ctx); err != nil {
@@ -134,7 +134,7 @@ func TestRunFailureKeepsOldBackups(t *testing.T) {
 		}
 		return boom
 	}
-	r := New(Deps{Dir: dir, Settings: store, Write: failing, Now: func() time.Time { return now }, Logf: t.Logf})
+	r := New(Deps{UserID: 1, Dir: dir, Settings: store, Write: failing, Now: func() time.Time { return now }, Logf: t.Logf})
 	if err := r.BackupNow(ctx); !errors.Is(err, boom) {
 		t.Fatalf("BackupNow = %v, want %v", err, boom)
 	}
@@ -159,7 +159,7 @@ func TestBackupNowRefusedWhileRunning(t *testing.T) {
 		<-release
 		return writeBytes(ctx, w, now)
 	}
-	r := New(Deps{Dir: t.TempDir(), Settings: newStore(t), Write: blocking,
+	r := New(Deps{UserID: 1, Dir: t.TempDir(), Settings: newStore(t), Write: blocking,
 		Now: func() time.Time { return time.Date(2026, 11, 30, 3, 30, 0, 0, time.UTC) }})
 	done := make(chan error, 1)
 	go func() { done <- r.BackupNow(ctx) }()
@@ -207,7 +207,7 @@ func TestBackupNowReturnsBeforeTheUpload(t *testing.T) {
 	store := newStore(t)
 	up := &fakeUploader{release: make(chan struct{})}
 	clk := &clock{t: time.Date(2026, 11, 30, 3, 30, 0, 0, time.UTC)}
-	r := New(Deps{Dir: t.TempDir(), Settings: store, Write: writeBytes, Upload: up, Now: clk.Now})
+	r := New(Deps{UserID: 1, Dir: t.TempDir(), Settings: store, Write: writeBytes, Upload: up, Now: clk.Now})
 	runDone := make(chan struct{})
 	go func() { r.Run(ctx); close(runDone) }()
 	if err := r.BackupNow(ctx); err != nil {
@@ -265,7 +265,7 @@ func TestRunFollowsTheScheduleAndReschedule(t *testing.T) {
 		ch chan time.Time
 	}
 	waits := make(chan wait)
-	r := New(Deps{Dir: dir, Settings: store, Write: write, Now: clk.Now,
+	r := New(Deps{UserID: 1, Dir: dir, Settings: store, Write: write, Now: clk.Now,
 		Location: func(context.Context) *time.Location { return time.UTC }})
 	r.after = func(d time.Duration) <-chan time.Time {
 		ch := make(chan time.Time, 1)
@@ -345,7 +345,7 @@ func TestScheduledSlotDuringAManualRunIsCovered(t *testing.T) {
 	}
 	waits := make(chan time.Duration, 16)
 	fire := make(chan time.Time)
-	r := New(Deps{Dir: t.TempDir(), Settings: store, Write: write, Now: clk.Now,
+	r := New(Deps{UserID: 1, Dir: t.TempDir(), Settings: store, Write: write, Now: clk.Now,
 		Location: func(context.Context) *time.Location { return time.UTC }})
 	r.after = func(d time.Duration) <-chan time.Time {
 		waits <- d
@@ -407,7 +407,7 @@ func TestRunStoresStateWhenTheCallerCancelsAfterTheWrite(t *testing.T) {
 	}
 	up := &okUploader{}
 	now := time.Date(2026, 11, 30, 3, 30, 0, 0, time.UTC)
-	r := New(Deps{Dir: dir, Settings: store, Write: write, Upload: up,
+	r := New(Deps{UserID: 1, Dir: dir, Settings: store, Write: write, Upload: up,
 		Now: func() time.Time { return now }, Logf: t.Logf})
 	if err := r.BackupNow(ctx); err != nil {
 		t.Fatal(err)
@@ -481,7 +481,7 @@ func TestScheduledSlotDuringABlockedUploadWritesItsBackup(t *testing.T) {
 	}
 	waits := make(chan time.Duration, 16)
 	fire := make(chan time.Time)
-	r := New(Deps{Dir: dir, Settings: store, Write: write, Upload: up, Now: clk.Now,
+	r := New(Deps{UserID: 1, Dir: dir, Settings: store, Write: write, Upload: up, Now: clk.Now,
 		Location: func(context.Context) *time.Location { return time.UTC }, Logf: t.Logf})
 	r.after = func(d time.Duration) <-chan time.Time {
 		waits <- d
@@ -551,7 +551,7 @@ func TestRunKeepsPartFilesBeingWritten(t *testing.T) {
 	}
 	// a clock far ahead of the files' real modification times
 	clk := &clock{t: time.Date(2030, 1, 1, 1, 0, 0, 0, time.UTC)}
-	r := New(Deps{Dir: dir, Settings: store, Write: write, Now: clk.Now, Logf: t.Logf})
+	r := New(Deps{UserID: 1, Dir: dir, Settings: store, Write: write, Now: clk.Now, Logf: t.Logf})
 	type result struct {
 		name string
 		err  error

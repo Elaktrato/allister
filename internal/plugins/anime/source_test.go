@@ -555,7 +555,7 @@ func newLibrary(t *testing.T, p plugin.Plugin) *library.Library {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { d.Close() })
-	return library.New(d, testRegistry(t, p))
+	return library.New(d, testRegistry(t, p)).For(1)
 }
 
 func TestSourceOutputIsAcceptedByLibrary(t *testing.T) {

@@ -888,7 +888,7 @@ func TestListLoadsRowsWithBoundedQueries(t *testing.T) {
 	var n atomic.Int64
 	counted := sql.OpenDB(countingConnector{path, &n})
 	defer counted.Close()
-	cl := New(counted, e.reg)
+	cl := New(counted, e.reg).For(1)
 	run := func(size int) int64 {
 		n.Store(0)
 		pg, err := cl.List(bg, Query{PluginID: "tv", Kind: "show", PageSize: size}, "en")
@@ -1010,7 +1010,7 @@ func TestTitleSortFollowsTheFallbackOrder(t *testing.T) {
 	if err := reg.Register(ordered); err != nil {
 		t.Fatal(err)
 	}
-	l := New(d, reg)
+	l := New(d, reg).For(1)
 	mk := func(id, en, original string) {
 		data := tvData(id, nil)
 		data.Titles = []plugin.Title{{Lang: "en", Text: en}, {Lang: "original", Text: original}}
@@ -1054,7 +1054,7 @@ func TestListAndRowUseTheKindsTitleFallback(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	l := New(d, reg)
+	l := New(d, reg).For(1)
 	for _, pid := range []string{"tv", "tv2"} {
 		data := tvData("1", nil)
 		data.Titles = []plugin.Title{{Lang: "en", Text: "English"}, {Lang: "original", Text: "Original"}}

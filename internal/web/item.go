@@ -275,7 +275,7 @@ func (s *server) carryAdd(r *http.Request, li *loadedItem, v *itemView) error {
 	var carry addCarry
 	var ser *library.Series
 	if uid := seriesParam(r); uid != "" {
-		got, err := s.deps.Library.SeriesByUID(ctx, li.man.ID, uid)
+		got, err := s.libFor(ctx).SeriesByUID(ctx, li.man.ID, uid)
 		switch {
 		case errors.Is(err, library.ErrNoSeries):
 		case err != nil:
@@ -286,7 +286,7 @@ func (s *server) carryAdd(r *http.Request, li *loadedItem, v *itemView) error {
 	}
 	var lst library.List
 	if id := listParam(r); id > 0 {
-		got, err := s.deps.Library.CustomList(ctx, id)
+		got, err := s.libFor(ctx).CustomList(ctx, id)
 		switch {
 		case errors.Is(err, library.ErrNoList):
 		case err != nil:
@@ -408,7 +408,7 @@ func (s *server) loadItem(ctx context.Context, m plugin.Manifest, ref itemRef, u
 // are errAmbiguousKind (like an unsaved id of a plugin with several kinds,
 // the URL must name the kind).
 func (s *server) findSaved(ctx context.Context, m plugin.Manifest, ref itemRef) (*library.Item, plugin.KindDef, error) {
-	items, err := s.deps.Library.ItemByPluginSource(ctx, ref.Plugin, ref.Source, ref.ID)
+	items, err := s.libFor(ctx).ItemByPluginSource(ctx, ref.Plugin, ref.Source, ref.ID)
 	if err != nil {
 		return nil, plugin.KindDef{}, err
 	}
@@ -434,11 +434,11 @@ func (s *server) loadSaved(ctx context.Context, m plugin.Manifest, k plugin.Kind
 		BannerURL: it.BannerPath, Trailer: it.Trailer, Links: it.Links,
 	}}
 	var err error
-	if li.entry, err = s.deps.Library.Entry(ctx, it.ID); err != nil {
+	if li.entry, err = s.libFor(ctx).Entry(ctx, it.ID); err != nil {
 		return nil, err
 	}
 	if hasSection(k, plugin.SectionPeople) {
-		cs, err := s.deps.Library.Credits(ctx, it.ID)
+		cs, err := s.libFor(ctx).Credits(ctx, it.ID)
 		if err != nil {
 			return nil, err
 		}

@@ -35,7 +35,13 @@ func newStore(t *testing.T) (*Store, *fakeClock, *sql.DB) {
 	t.Helper()
 	d := openDB(t)
 	c := newClock()
-	return NewStore(d, settings.New(d), c.now), c, d
+	return NewStore(d, settings.New(d), perUser(d), c.now), c, d
+}
+
+// perUser gives the auth store each user's settings view.
+func perUser(d *sql.DB) func(int64) SettingsStore {
+	st := settings.New(d)
+	return func(id int64) SettingsStore { return st.For(id) }
 }
 
 func TestEnableChangeDisable(t *testing.T) {
@@ -46,7 +52,7 @@ func TestEnableChangeDisable(t *testing.T) {
 	if s.Check(bg, "longenough") {
 		t.Error("Check true with no password set")
 	}
-	if tok, err := s.CalendarToken(bg); err != nil || tok != "" {
+	if tok, err := s.CalendarToken(bg, OwnerID); err != nil || tok != "" {
 		t.Errorf("open mode token = %q, %v", tok, err)
 	}
 	if err := s.EnablePassword(bg, "short"); !errors.Is(err, ErrWeakPassword) {
@@ -68,7 +74,7 @@ func TestEnableChangeDisable(t *testing.T) {
 	if err := d.QueryRow(`SELECT password_hash FROM users WHERE id = 1`).Scan(&hash); err != nil || hash == "first password" || !CheckPassword(hash, "first password") {
 		t.Errorf("stored hash = %q, %v", hash, err)
 	}
-	tok1, err := s.CalendarToken(bg)
+	tok1, err := s.CalendarToken(bg, OwnerID)
 	if err != nil || tok1 == "" {
 		t.Fatalf("token = %q, %v", tok1, err)
 	}
@@ -121,10 +127,10 @@ func TestEnableChangeDisable(t *testing.T) {
 	if _, ok, _ := s.Session(bg, keep); ok {
 		t.Error("session survived disable")
 	}
-	if tok, _ := s.CalendarToken(bg); tok != "" {
+	if tok, _ := s.CalendarToken(bg, OwnerID); tok != "" {
 		t.Errorf("token after disable = %q", tok)
 	}
-	if s.CheckCalendarToken(bg, tok1) {
+	if calOK(s, tok1) {
 		t.Error("old token accepted after disable")
 	}
 	// a later enable asks for a new password and makes a new token
@@ -134,7 +140,7 @@ func TestEnableChangeDisable(t *testing.T) {
 	if s.Check(bg, "second password") || !s.Check(bg, "third password") {
 		t.Error("password after re-enable")
 	}
-	if tok2, _ := s.CalendarToken(bg); tok2 == "" || tok2 == tok1 {
+	if tok2, _ := s.CalendarToken(bg, OwnerID); tok2 == "" || tok2 == tok1 {
 		t.Errorf("token after re-enable = %q (was %q)", tok2, tok1)
 	}
 
@@ -269,31 +275,31 @@ func TestSessionLifecycle(t *testing.T) {
 
 func TestCalendarToken(t *testing.T) {
 	s, _, d := newStore(t)
-	if s.CheckCalendarToken(bg, "") || s.CheckCalendarToken(bg, "anything") {
+	if calOK(s, "") || calOK(s, "anything") {
 		t.Error("token accepted while none exists")
 	}
 	if err := s.EnablePassword(bg, "long enough pw"); err != nil {
 		t.Fatal(err)
 	}
-	tok, err := s.CalendarToken(bg)
+	tok, err := s.CalendarToken(bg, OwnerID)
 	if err != nil || tok == "" {
 		t.Fatal(tok, err)
 	}
-	if again, _ := s.CalendarToken(bg); again != tok {
+	if again, _ := s.CalendarToken(bg, OwnerID); again != tok {
 		t.Error("token not stable")
 	}
-	if !s.CheckCalendarToken(bg, tok) || s.CheckCalendarToken(bg, tok+"x") || s.CheckCalendarToken(bg, "") || s.CheckCalendarToken(bg, tok[:len(tok)-1]) {
+	if !calOK(s, tok) || calOK(s, tok+"x") || calOK(s, "") || calOK(s, tok[:len(tok)-1]) {
 		t.Error("CheckCalendarToken wrong")
 	}
-	fresh, err := s.NewCalendarToken(bg)
+	fresh, err := s.NewCalendarToken(bg, OwnerID)
 	if err != nil || fresh == "" || fresh == tok {
 		t.Fatalf("new token = %q, %v", fresh, err)
 	}
-	if s.CheckCalendarToken(bg, tok) || !s.CheckCalendarToken(bg, fresh) {
+	if calOK(s, tok) || !calOK(s, fresh) {
 		t.Error("old token still valid or new one not")
 	}
 	var v string
-	if err := d.QueryRow(`SELECT value FROM settings WHERE key = 'access.calendar_token'`).Scan(&v); err != nil || v != fresh {
+	if err := d.QueryRow(`SELECT value FROM settings WHERE key = 'u.1.access.calendar_token'`).Scan(&v); err != nil || v != fresh {
 		t.Errorf("setting = %q, %v", v, err)
 	}
 }
@@ -352,5 +358,65 @@ func TestNewPasswordLength(t *testing.T) {
 		if err := s.ChangePassword(bg, "long enough", pw, ""); !errors.Is(err, ErrWeakPassword) {
 			t.Errorf("change %d bytes: %v", len(pw), err)
 		}
+	}
+}
+
+// calOK reports whether plain is a valid calendar token of any user.
+func calOK(s *Store, plain string) bool {
+	_, ok := s.CheckCalendarToken(bg, plain)
+	return ok
+}
+
+func TestCalendarTokenResolvesItsUser(t *testing.T) {
+	s, _, d := newStore(t)
+	if _, err := d.Exec(`INSERT INTO users(id, created_at) VALUES(2, '2026-12-03T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	t1, err := s.NewCalendarToken(bg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t2, err := s.NewCalendarToken(bg, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if t1 == t2 {
+		t.Fatal("two users got the same token")
+	}
+	if got, _ := s.CalendarToken(bg, 2); got != t2 {
+		t.Errorf("CalendarToken(2) = %q, want %q", got, t2)
+	}
+	for _, c := range []struct {
+		plain string
+		id    int64
+		ok    bool
+	}{{t1, 1, true}, {t2, 2, true}, {"", 0, false}, {"junk", 0, false}, {t1 + "x", 0, false}} {
+		if id, ok := s.CheckCalendarToken(bg, c.plain); id != c.id || ok != c.ok {
+			t.Errorf("CheckCalendarToken(%q) = %d, %v, want %d, %v", c.plain, id, ok, c.id, c.ok)
+		}
+	}
+	var key string
+	if err := d.QueryRow(`SELECT key FROM settings WHERE value = ?`, t2).Scan(&key); err != nil || key != "u.2.access.calendar_token" {
+		t.Errorf("token key = %q, %v", key, err)
+	}
+	// a key that only looks like a token key resolves to nobody
+	if _, err := d.Exec(`INSERT INTO settings(key, value) VALUES('u.1.plugin.x.access.calendar_token', 'lookalike'), ('u.0.access.calendar_token', 'zero'), ('u.x.access.calendar_token', 'nan')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"lookalike", "zero", "nan"} {
+		if id, ok := s.CheckCalendarToken(bg, p); ok {
+			t.Errorf("look-alike %q resolved to user %d", p, id)
+		}
+	}
+	if err := s.Reset(bg); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{1, 2} {
+		if tok, err := s.CalendarToken(bg, id); err != nil || tok != "" {
+			t.Errorf("after Reset user %d token = %q, %v", id, tok, err)
+		}
+	}
+	if calOK(s, t1) || calOK(s, t2) {
+		t.Error("a token still works after Reset")
 	}
 }

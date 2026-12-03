@@ -170,12 +170,12 @@ func (s *server) postManualNew(w http.ResponseWriter, r *http.Request, pluginID 
 		Genres: genres, Tags: tags,
 	}
 	if msg == "" {
-		if err := s.deps.Library.ValidateItem(m.ID, k.Key, d); err != nil {
+		if err := s.libFor(r.Context()).ValidateItem(m.ID, k.Key, d); err != nil {
 			msg = invalidMessage(err)
 		}
 	}
 	if msg == "" {
-		msg = s.validateAgainstItem(k, progressContext{Keys: k.Progress.Defaults, Fields: fields}, entry)
+		msg = s.validateAgainstItem(r.Context(), k, progressContext{Keys: k.Progress.Defaults, Fields: fields}, entry)
 	}
 	if msg == "" && fh != nil && s.deps.CoversDir == "" {
 		msg = "Cover upload is not available on this server."
@@ -214,7 +214,7 @@ func (s *server) postManualNew(w http.ResponseWriter, r *http.Request, pluginID 
 	}
 	d.ID = id
 	// No sync job: manual items have nothing to sync.
-	item, err := s.deps.Library.AddToList(ctx, m.ID, k.Key, d, entry, library.WithSyncState("done"))
+	item, err := s.libFor(ctx).AddToList(ctx, m.ID, k.Key, d, entry, library.WithSyncState("done"))
 	if err != nil {
 		s.cleanupCover(ctx, d.CoverURL)
 		if errors.Is(err, library.ErrInvalid) {

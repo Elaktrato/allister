@@ -25,7 +25,7 @@ const manualSource = "manual"
 // the new data (for example a count of 30 units against a new total of 12) is
 // clamped to that total; only then does the entry's updated_at change.
 //
-// Errors: ErrNoEntry (no such item), ErrInvalid (the item is not a manual
+// Errors: ErrNoEntry (no such item, or another user's), ErrInvalid (the item is not a manual
 // item, d's source is manual, or d fails validation), *AlreadySavedError (the
 // identity of d belongs to another item). Any failure rolls everything back.
 func (l *Library) ConvertToSource(ctx context.Context, itemID int64, d plugin.ItemData) error {
@@ -36,7 +36,7 @@ func (l *Library) ConvertToSource(ctx context.Context, itemID int64, d plugin.It
 	defer tx.Rollback()
 
 	var pluginID, kindKey, source, pk string
-	switch err := tx.QueryRowContext(ctx, `SELECT plugin_id, kind, source, progress_keys FROM items WHERE id = ?`, itemID).
+	switch err := tx.QueryRowContext(ctx, `SELECT plugin_id, kind, source, progress_keys FROM items WHERE id = ? AND user_id = ?`, itemID, l.userID).
 		Scan(&pluginID, &kindKey, &source, &pk); {
 	case errors.Is(err, sql.ErrNoRows):
 		return ErrNoEntry
@@ -57,7 +57,7 @@ func (l *Library) ConvertToSource(ctx context.Context, itemID int64, d plugin.It
 	if p.source == manualSource {
 		return invalid("the match target needs a source other than manual")
 	}
-	if existing, err := identityOwner(ctx, tx, pluginID, kindKey, p.source, p.sourceID); err != nil {
+	if existing, err := identityOwner(ctx, tx, l.userID, pluginID, kindKey, p.source, p.sourceID); err != nil {
 		return fmt.Errorf("convert item: %w", err)
 	} else if existing != 0 {
 		return &AlreadySavedError{ExistingID: existing}
@@ -65,8 +65,8 @@ func (l *Library) ConvertToSource(ctx context.Context, itemID int64, d plugin.It
 
 	trailerURL, trailerThumb := trailerColumns(p.trailer)
 	if _, err := tx.ExecContext(ctx, `UPDATE items SET source = ?, source_id = ?, cover_path = ?, cover_source = '', external_url = ?,
-		banner_path = ?, trailer_url = ?, trailer_thumb = ?, sync_state = 'pending', updated_at = `+nowSQL+` WHERE id = ?`,
-		p.source, p.sourceID, d.CoverURL, d.ExternalURL, p.banner, trailerURL, trailerThumb, itemID); err != nil {
+		banner_path = ?, trailer_url = ?, trailer_thumb = ?, sync_state = 'pending', updated_at = `+nowSQL+` WHERE id = ? AND user_id = ?`,
+		p.source, p.sourceID, d.CoverURL, d.ExternalURL, p.banner, trailerURL, trailerThumb, itemID, l.userID); err != nil {
 		return fmt.Errorf("convert item: %w", err)
 	}
 	for _, q := range []string{

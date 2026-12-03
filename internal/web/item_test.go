@@ -136,9 +136,9 @@ func TestOverviewProviderErrors(t *testing.T) {
 func TestOverviewNilProviderIs503(t *testing.T) {
 	d, _ := db.Open(filepath.Join(t.TempDir(), "t.db"))
 	t.Cleanup(func() { d.Close() })
-	set := settings.New(d)
+	set := settings.New(d).For(1)
 	reg := animeRegistry(t, set, nil)
-	h := NewServer(Deps{Settings: set, Registry: reg, Library: library.New(d, reg)})
+	h := NewServer(Deps{Settings: settings.New(d), Registry: reg, Library: library.New(d, reg)})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/anime/anilist/1535", nil))
 	if rec.Code != 503 {

@@ -69,7 +69,7 @@ func (l *Library) finishedWithSequels(ctx context.Context, pluginIDs []string) (
 		return nil, nil
 	}
 	marks := strings.TrimSuffix(strings.Repeat("?,", len(pluginIDs)), ",")
-	args := []any{manualSource}
+	args := []any{l.userID, manualSource}
 	for _, id := range pluginIDs {
 		args = append(args, id)
 	}
@@ -77,7 +77,7 @@ func (l *Library) finishedWithSequels(ctx context.Context, pluginIDs []string) (
 	rows, err := l.db.QueryContext(ctx, `SELECT i.id, i.plugin_id, i.kind
 		FROM items i JOIN entries e ON e.item_id = i.id
 		JOIN entry_runs r ON r.id = e.display_run_id
-		WHERE r.status = 'completed' AND i.source <> '' AND i.source <> ? AND i.plugin_id IN (`+marks+`)
+		WHERE i.user_id = ? AND r.status = 'completed' AND i.source <> '' AND i.source <> ? AND i.plugin_id IN (`+marks+`)
 		ORDER BY i.id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("finished items: %w", err)
@@ -104,7 +104,7 @@ func (l *Library) finishedWithSequels(ctx context.Context, pluginIDs []string) (
 	rrows, err := l.db.QueryContext(ctx, `SELECT g.item_id, g.source, g.source_id, g.kind_item, g.titles_json, g.fields_json
 		FROM `+tableRelations+` g JOIN items i ON i.id = g.item_id JOIN entries e ON e.item_id = i.id
 		JOIN entry_runs r ON r.id = e.display_run_id
-		WHERE g.kind = ? AND r.status = 'completed' AND i.source <> '' AND i.source <> ? AND i.plugin_id IN (`+marks+`)
+		WHERE g.kind = ? AND i.user_id = ? AND r.status = 'completed' AND i.source <> '' AND i.source <> ? AND i.plugin_id IN (`+marks+`)
 		ORDER BY g.item_id, g.seq`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("finished items: %w", err)
@@ -185,10 +185,10 @@ func isAdult(k plugin.KindDef, fields map[string]plugin.FieldValue) bool {
 // An empty pluginID matches any plugin.
 func (l *Library) inList(ctx context.Context, pluginID, kind, source, id string) (bool, error) {
 	q := `SELECT 1 FROM items i JOIN entries e ON e.item_id = i.id
-		WHERE i.kind = ? AND i.source = ? AND i.source_id = ?`
+		WHERE i.user_id = ? AND i.kind = ? AND i.source = ? AND i.source_id = ?`
 	a := `SELECT 1 FROM item_aliases a JOIN entries e ON e.item_id = a.item_id
-		WHERE a.kind = ? AND a.source = ? AND a.source_id = ?`
-	args := []any{kind, source, id}
+		WHERE a.user_id = ? AND a.kind = ? AND a.source = ? AND a.source_id = ?`
+	args := []any{l.userID, kind, source, id}
 	if pluginID != "" {
 		q += ` AND i.plugin_id = ?`
 		a += ` AND a.plugin_id = ?`
@@ -372,9 +372,9 @@ func (l *Library) MissingSequels(ctx context.Context, pluginIDs []string, titleL
 	return out, nil
 }
 
-// notifiedSequels is the set of alerted targets.
+// notifiedSequels is the set of the view user's alerted targets.
 func (l *Library) notifiedSequels(ctx context.Context) (map[SequelKey]bool, error) {
-	rows, err := l.db.QueryContext(ctx, `SELECT kind, source, source_id FROM notified_sequels`)
+	rows, err := l.db.QueryContext(ctx, `SELECT kind, source, source_id FROM notified_sequels WHERE user_id = ?`, l.userID)
 	if err != nil {
 		return nil, fmt.Errorf("notified sequels: %w", err)
 	}
@@ -393,7 +393,7 @@ func (l *Library) notifiedSequels(ctx context.Context) (map[SequelKey]bool, erro
 	return out, nil
 }
 
-// MarkSequelsNotified records the targets as alerted, in
+// MarkSequelsNotified records the targets as alerted for the view's user, in
 // one transaction. A pair that is already recorded keeps its first time.
 func (l *Library) MarkSequelsNotified(ctx context.Context, keys []SequelKey) error {
 	if len(keys) == 0 {
@@ -406,7 +406,7 @@ func (l *Library) MarkSequelsNotified(ctx context.Context, keys []SequelKey) err
 	defer tx.Rollback()
 	ts := time.Now().UTC().Format(scheduleLayout)
 	for _, k := range keys {
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO notified_sequels(kind, source, source_id, notified_at) VALUES (?,?,?,?)`, k.Kind, k.Source, k.SourceID, ts); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO notified_sequels(user_id, kind, source, source_id, notified_at) VALUES (?,?,?,?,?)`, l.userID, k.Kind, k.Source, k.SourceID, ts); err != nil {
 			return fmt.Errorf("mark sequels notified: %w", err)
 		}
 	}

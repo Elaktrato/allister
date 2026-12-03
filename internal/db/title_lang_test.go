@@ -37,13 +37,14 @@ func TestTitleLangMigrationMovesTheGlobalValue(t *testing.T) {
 	if v, err := goose.GetDBVersion(d); err != nil || v != latestVersion {
 		t.Fatalf("version = %d, %v", v, err)
 	}
-	if v, ok := setting(t, d, "plugin.anime.title_lang"); !ok || v != "en" {
-		t.Fatalf("plugin.anime.title_lang = %q %v", v, ok)
+	// 00030 then moved every key to user 1
+	if v, ok := setting(t, d, "u.1.plugin.anime.title_lang"); !ok || v != "en" {
+		t.Fatalf("u.1.plugin.anime.title_lang = %q %v", v, ok)
 	}
-	if _, ok := setting(t, d, "title_lang"); ok {
+	if _, ok := setting(t, d, "u.1.title_lang"); ok {
 		t.Fatal("global title_lang still stored")
 	}
-	if v, ok := setting(t, d, "plugin.anime.enabled"); !ok || v != "1" {
+	if v, ok := setting(t, d, "u.1.plugin.anime.enabled"); !ok || v != "1" {
 		t.Fatalf("other settings changed: %q %v", v, ok)
 	}
 

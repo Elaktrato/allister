@@ -41,16 +41,16 @@ func (f *fakeProvider) Cast(ctx context.Context, id string) ([]anilist.CastMembe
 	return nil, anilist.ErrNotFound
 }
 
-func searchServer(t *testing.T, fp *fakeProvider) (http.Handler, *settings.Store) {
+func searchServer(t *testing.T, fp *fakeProvider) (http.Handler, *settings.User) {
 	t.Helper()
 	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { d.Close() })
-	st := settings.New(d)
+	st := settings.New(d).For(1)
 	reg := animeRegistry(t, st, fp)
-	return NewServer(Deps{Settings: st, Registry: reg, Library: library.New(d, reg)}), st
+	return NewServer(Deps{Settings: settings.New(d), Registry: reg, Library: library.New(d, reg)}), st
 }
 
 func doSearch(h http.Handler, q string, htmx bool) *httptest.ResponseRecorder {

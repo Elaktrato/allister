@@ -3,15 +3,17 @@ package library
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/allister/allister/internal/plugin"
 )
 
-// replaceTables are the library tables a replace empties.
+// replaceTables are the library tables a replace empties (of the view's
+// user; progress_upgrades is instance-wide and stays).
 var replaceTables = []string{"items", "entries", "entry_runs", "run_progress", "unit_notes", "entry_events", "entry_user_tags",
 	"user_tags", "lists", "list_items", "series", "series_parts", "series_fields", "item_aliases", "dismissed_duplicates", "dismissed_attention",
-	"progress_upgrades", "credits", "people", "item_titles", "item_fields", "item_terms", "external_ids", "goals"}
+	"credits", "people", "item_titles", "item_fields", "item_terms", "external_ids", "goals"}
 
 // fillLibrary stores items with entries, notes, own tags, a list, a series,
 // an alias, a dismissed pair, credits and a progress upgrade record.
@@ -82,7 +84,7 @@ func fillLibrary(t *testing.T, e *env) (a, b int64) {
 	if _, err := e.db.Exec(`INSERT INTO progress_upgrades(plugin_id, kind, upgrade_id, items, applied_at) VALUES ('book', 'book', 'u1', 0, '2026-01-01T00:00:00Z')`); err != nil {
 		t.Fatal(err)
 	}
-	for _, tbl := range replaceTables {
+	for _, tbl := range append(slices.Clone(replaceTables), "progress_upgrades") {
 		if count(t, e.db, `SELECT count(*) FROM `+tbl) == 0 {
 			t.Fatalf("fixture has no %s rows", tbl)
 		}
@@ -110,7 +112,7 @@ func TestWipeForReplaceEmptiesTheLibraryOnly(t *testing.T) {
 			t.Errorf("%s: %d rows left", tbl, n)
 		}
 	}
-	for _, tbl := range []string{"settings", "imports"} {
+	for _, tbl := range []string{"settings", "imports", "progress_upgrades"} {
 		if count(t, e.db, `SELECT count(*) FROM `+tbl) == 0 {
 			t.Errorf("%s was emptied", tbl)
 		}

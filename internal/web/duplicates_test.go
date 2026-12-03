@@ -88,7 +88,7 @@ func TestDuplicateRowsSkipAPairWhoseItemIsGone(t *testing.T) {
 	fe := newFixtureEnv(t)
 	a, b := fe.twoBooksSameISBN(t)
 	m, _ := fe.reg.Manifest("book")
-	r := httptest.NewRequest("GET", "/book/duplicates", nil)
+	r := asOwner(httptest.NewRequest("GET", "/book/duplicates", nil))
 	pairs := []library.DuplicatePair{{A: a, B: 999999, Reason: "id:isbn"}, {A: 999998, B: b, Reason: "id:isbn"}, {A: a, B: b, Reason: "id:isbn"}}
 	rows, err := fe.srv.duplicateRows(r, m, pairs)
 	if err != nil {

@@ -84,7 +84,7 @@ func TestSidebarIconIsEscapedData(t *testing.T) {
 	if m.Icon != "live_tv" || plugin.Validate(m) != nil {
 		t.Fatalf("anime icon %q", m.Icon)
 	}
-	v := e.srv.navItems(httptestRequest("/anime"))
+	v := e.srv.navItems(asOwner(httptestRequest("/anime")))
 	if len(v.Items) != 1 || v.Items[0].Icon != "live_tv" || !v.Items[0].Active || v.Settings.Active {
 		t.Fatalf("nav %+v", v)
 	}

@@ -143,12 +143,13 @@ func (s *server) sourceKeyField(ctx context.Context, id, field string) (string, 
 
 // storedSourceKeyField is the value this install stores for one field of
 // source id (never one the environment supplies), so the page can tell a
-// configured source from a removable one.
+// configured source from a removable one. The credentials are the owner's
+// (the plugins read them; phase-1 carry-over), as Deps.SourceKeyField's.
 func (s *server) storedSourceKeyField(ctx context.Context, id, field string) (string, error) {
 	if s.deps.Settings == nil {
 		return "", nil
 	}
-	return s.deps.Settings.SourceKeyField(ctx, id, field)
+	return s.ownerSettings().SourceKeyField(ctx, id, field)
 }
 
 // sourceConfigured reports whether si has everything it needs: a source that
@@ -276,9 +277,9 @@ func (s *server) postSourceKey(w http.ResponseWriter, r *http.Request) {
 	if r.PostForm.Get("remove") == "1" {
 		var err error
 		if len(si.KeyFields) > 0 {
-			err = s.deps.Settings.ClearSourceKeys(ctx, id)
+			err = s.setFor(ctx).ClearSourceKeys(ctx, id)
 		} else {
-			err = s.deps.Settings.ClearSourceKey(ctx, id)
+			err = s.setFor(ctx).ClearSourceKey(ctx, id)
 		}
 		if err != nil {
 			s.internalError(w, r, err)
@@ -296,7 +297,7 @@ func (s *server) postSourceKey(w http.ResponseWriter, r *http.Request) {
 		s.renderPlugins(w, r, http.StatusBadRequest, problem)
 		return
 	}
-	if err := s.deps.Settings.SetSourceKey(ctx, id, key); err != nil {
+	if err := s.setFor(ctx).SetSourceKey(ctx, id, key); err != nil {
 		s.internalError(w, r, err)
 		return
 	}
@@ -317,7 +318,7 @@ func (s *server) storeSourceKeyFields(w http.ResponseWriter, r *http.Request, si
 		}
 		values[f.Name] = value
 	}
-	if err := s.deps.Settings.SetSourceKeyFields(r.Context(), si.ID, values); err != nil {
+	if err := s.setFor(r.Context()).SetSourceKeyFields(r.Context(), si.ID, values); err != nil {
 		s.internalError(w, r, err)
 		return
 	}

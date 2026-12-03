@@ -140,7 +140,7 @@ func attentionDomID(itemID int64, typ string) string {
 
 // attentionCount is the number of problems the plugin's page shows.
 func (s *server) attentionCount(r *http.Request, pluginID string) (int, error) {
-	ps, err := s.deps.Library.Attention(r.Context(), pluginID)
+	ps, err := s.libFor(r.Context()).Attention(r.Context(), pluginID)
 	return len(ps), err
 }
 
@@ -164,9 +164,9 @@ func (s *server) getAttention(w http.ResponseWriter, r *http.Request, pluginID s
 // showAttention renders the whole page; notes are keyed by row DOM id.
 func (s *server) showAttention(w http.ResponseWriter, r *http.Request, m plugin.Manifest, status int, notes map[string]*attentionNote) {
 	hidden := r.URL.Query().Get("hidden") == "1"
-	load := s.deps.Library.AttentionRows
+	load := s.libFor(r.Context()).AttentionRows
 	if hidden {
-		load = s.deps.Library.AttentionHidden
+		load = s.libFor(r.Context()).AttentionHidden
 	}
 	rows, err := load(r.Context(), m.ID, s.titleLang(r.Context(), m))
 	if err != nil {
@@ -315,7 +315,7 @@ func (s *server) postAttention(w http.ResponseWriter, r *http.Request, pluginID 
 		s.errorPage(w, r, http.StatusNotFound, "Not found", "There is no such problem.", "")
 		return
 	}
-	owner, err := s.deps.Library.ItemPluginID(r.Context(), id)
+	owner, err := s.libFor(r.Context()).ItemPluginID(r.Context(), id)
 	if err != nil || owner != pluginID {
 		s.errorPage(w, r, http.StatusNotFound, "Not found", "There is no such item.", "")
 		return
@@ -337,7 +337,7 @@ func (s *server) postAttention(w http.ResponseWriter, r *http.Request, pluginID 
 	}
 	ctx := r.Context()
 	lang := s.titleLang(ctx, m)
-	ps, row, err := s.deps.Library.AttentionOf(ctx, id, lang)
+	ps, row, err := s.libFor(ctx).AttentionOf(ctx, id, lang)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -361,7 +361,7 @@ func (s *server) postAttention(w http.ResponseWriter, r *http.Request, pluginID 
 			return
 		}
 	}
-	ps, row, err = s.deps.Library.AttentionOf(ctx, id, lang)
+	ps, row, err = s.libFor(ctx).AttentionOf(ctx, id, lang)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -422,18 +422,18 @@ func (s *server) postAttentionDismissal(w http.ResponseWriter, r *http.Request, 
 	if action == actDismiss {
 		var ps []library.Problem
 		var row *library.Row
-		if ps, row, err = s.deps.Library.AttentionOf(ctx, id, ""); err == nil {
+		if ps, row, err = s.libFor(ctx).AttentionOf(ctx, id, ""); err == nil {
 			if row == nil {
 				s.entryNotFound(w, r)
 				return
 			}
 			// a problem that is gone already is not stored
 			if _, still := findProblem(ps, typ); still {
-				err = s.deps.Library.DismissAttention(ctx, id, typ)
+				err = s.libFor(ctx).DismissAttention(ctx, id, typ)
 			}
 		}
 	} else {
-		err = s.deps.Library.UndismissAttention(ctx, id, typ)
+		err = s.libFor(ctx).UndismissAttention(ctx, id, typ)
 	}
 	if err != nil {
 		s.internalError(w, r, err)
@@ -472,7 +472,7 @@ type attentionAnswer struct {
 
 // currentAttentionCounts reads the plugin's current counts as out-of-band spans.
 func (s *server) currentAttentionCounts(r *http.Request, pluginID string) attentionCounts {
-	ps, err := s.deps.Library.Attention(r.Context(), pluginID)
+	ps, err := s.libFor(r.Context()).Attention(r.Context(), pluginID)
 	if err != nil {
 		log.Printf("attention counts of %s: %s", logSafe(pluginID), logSafe(err))
 	}
@@ -533,19 +533,19 @@ func (s *server) applyAttention(w http.ResponseWriter, r *http.Request, m plugin
 			return refuse("Rating must be a whole number from 0 to 10.")
 		}
 		rating := int(n)
-		return failIf(s.deps.Library.UpdateRun(ctx, e.RunID, library.RunUpdate{Status: e.Status, Rating: &rating, Review: e.Review, StartedOn: e.StartedOn, FinishedOn: e.FinishedOn}), fail)
+		return failIf(s.libFor(ctx).UpdateRun(ctx, e.RunID, library.RunUpdate{Status: e.Status, Rating: &rating, Review: e.Review, StartedOn: e.StartedOn, FinishedOn: e.FinishedOn}), fail)
 	case actProgressToTotal:
 		e.Progress = map[string]float64{rv.primary.Key: rv.totalValue}
-		return failIf(s.deps.Library.UpdateEntry(ctx, e, nil), fail)
+		return failIf(s.libFor(ctx).UpdateEntry(ctx, e, nil), fail)
 	case actTotalToProgress:
 		fd, ok := fieldDef(k, rv.primary.TotalField)
 		if !ok || !fd.Editable || rv.progressAt <= 0 {
 			return refuse("The total cannot be changed here.")
 		}
 		v := rv.progressAt
-		return failIf(s.deps.Library.SetItemFields(ctx, rv.rowID, map[string]plugin.FieldValue{fd.Key: {Num: &v}}), fail)
+		return failIf(s.libFor(ctx).SetItemFields(ctx, rv.rowID, map[string]plugin.FieldValue{fd.Key: {Num: &v}}), fail)
 	case actNotCompleted:
-		return failIf(s.deps.Library.UpdateRun(ctx, e.RunID, library.RunUpdate{Status: library.Active, Rating: e.Rating, Review: e.Review, StartedOn: e.StartedOn}), fail)
+		return failIf(s.libFor(ctx).UpdateRun(ctx, e.RunID, library.RunUpdate{Status: library.Active, Rating: e.Rating, Review: e.Review, StartedOn: e.StartedOn}), fail)
 	case actFields:
 		return s.applyAttentionFields(w, r, k, rv, fail, refuse)
 	case actFill:
@@ -584,7 +584,7 @@ func (s *server) applyAttentionFields(w http.ResponseWriter, r *http.Request, k 
 	if len(set) == 0 {
 		return refuse("Enter a value first.")
 	}
-	return failIf(s.deps.Library.SetItemFields(r.Context(), rv.rowID, set), fail)
+	return failIf(s.libFor(r.Context()).SetItemFields(r.Context(), rv.rowID, set), fail)
 }
 
 // applyAttentionFill asks the item's source once and applies the fill-only
@@ -614,7 +614,7 @@ func (s *server) applyAttentionFill(w http.ResponseWriter, r *http.Request, m pl
 		log.Printf("attention fill %s item %d: %s", logSafe(m.ID), it.ID, logSafe(err))
 		return &attentionNote{Text: "The source returned an answer we could not use."}, http.StatusOK
 	}
-	applied, err := s.deps.Library.FillFromSource(ctx, it.ID, d, credits, withCredits)
+	applied, err := s.libFor(ctx).FillFromSource(ctx, it.ID, d, credits, withCredits)
 	switch {
 	case errors.Is(err, library.ErrInvalid):
 		return &attentionNote{Text: "The source's answer could not be stored."}, http.StatusOK

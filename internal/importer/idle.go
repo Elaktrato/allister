@@ -28,15 +28,17 @@ type idleRule struct {
 	loc  *time.Location
 }
 
-// loadIdle reads the cutoff and the time zone of ref's plugin for one run.
-func (r *Runner) loadIdle(ctx context.Context, ref *importerRef) {
+// loadIdle reads the import owner's cutoff and time zone of ref's plugin for
+// one run.
+func (r *Runner) loadIdle(ctx context.Context, userID int64, ref *importerRef) {
 	ref.idle = idleRule{}
 	if !ref.info.IdlePause {
 		return
 	}
 	days, loc := settings.DefaultIdleDays, time.UTC
 	if r.d.Settings != nil {
-		days, loc = r.d.Settings.IdleDays(ctx, ref.manifest.ID), r.d.Settings.TimeLocation(ctx)
+		st := r.d.Settings.For(userID)
+		days, loc = st.IdleDays(ctx, ref.manifest.ID), st.TimeLocation(ctx)
 	}
 	if days > 0 {
 		ref.idle = idleRule{days: days, loc: loc}

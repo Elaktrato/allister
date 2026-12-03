@@ -6,12 +6,14 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/allister/allister/internal/settings"
 )
 
 func coversServer(t *testing.T, coversDir string) http.Handler {
 	t.Helper()
-	_, st, _ := newTestServer(t)
-	return NewServer(Deps{Settings: st, CoversDir: coversDir})
+	_, _, d := newTestServer(t)
+	return NewServer(Deps{Settings: settings.New(d), CoversDir: coversDir})
 }
 
 func serve(h http.Handler, target string) *httptest.ResponseRecorder {

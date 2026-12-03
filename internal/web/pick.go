@@ -309,7 +309,7 @@ func (s *server) buildPick(r *http.Request, m plugin.Manifest, lq listQuery) (*p
 	k, _ := kindDef(m, lq.Kind)
 	q := s.listLibraryQuery(ctx, m, k, lq)
 	q.Sort = library.Sort{Kind: library.SortTitle} // a stable order for the draw
-	rows, err := s.deps.Library.Rows(ctx, q, s.titleLang(ctx, m), s.pickCap+1, 0)
+	rows, err := s.libFor(ctx).Rows(ctx, q, s.titleLang(ctx, m), s.pickCap+1, 0)
 	if errors.Is(err, library.ErrInvalid) && lq.Filters.active() {
 		// parseFilters checks every part against the schema: a safety net
 		log.Printf("pick %s: filters refused: %s", m.ID, logSafe(err))
@@ -400,7 +400,7 @@ func (s *server) postStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	e, err := s.deps.Library.Entry(ctx, ref.ID)
+	e, err := s.libFor(ctx).Entry(ctx, ref.ID)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -411,7 +411,7 @@ func (s *server) postStart(w http.ResponseWriter, r *http.Request) {
 	}
 	if e.Status == library.Planned {
 		e.Status = library.Active
-		switch err := s.deps.Library.UpdateEntry(ctx, *e, nil); {
+		switch err := s.libFor(ctx).UpdateEntry(ctx, *e, nil); {
 		case errors.Is(err, library.ErrNoEntry):
 			s.entryNotFound(w, r)
 			return

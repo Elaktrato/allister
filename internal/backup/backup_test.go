@@ -62,7 +62,7 @@ func newEnv(t *testing.T) *env {
 			t.Fatal(err)
 		}
 	}
-	return &env{db: d, lib: library.New(d, reg), reg: reg, covers: filepath.Join(root, "covers"), root: root, t: t}
+	return &env{db: d, lib: library.New(d, reg).For(1), reg: reg, covers: filepath.Join(root, "covers"), root: root, t: t}
 }
 
 func fp(f float64) *float64 { return &f }

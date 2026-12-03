@@ -16,7 +16,7 @@ func (s *server) listPaging(ctx context.Context) string {
 	if s.deps.Settings == nil {
 		return settings.ListPagingScroll
 	}
-	return s.deps.Settings.ListPaging(ctx)
+	return s.setFor(ctx).ListPaging(ctx)
 }
 
 // scrollLists reports whether the lists load more while scrolling.
@@ -41,7 +41,7 @@ func (s *server) postListPaging(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, errors.New("no settings store"))
 		return
 	}
-	if err := s.deps.Settings.SetListPaging(r.Context(), v); err != nil {
+	if err := s.setFor(r.Context()).SetListPaging(r.Context(), v); err != nil {
 		s.internalError(w, r, err)
 		return
 	}

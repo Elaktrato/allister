@@ -84,7 +84,7 @@ func TestExportEntriesFilterByKindAndOrderByItem(t *testing.T) {
 	if err := reg.Register(p); err != nil {
 		t.Fatal(err)
 	}
-	l := New(d, reg)
+	l := New(d, reg).For(1)
 	add := func(kind, id string) {
 		t.Helper()
 		data := bookData(id)

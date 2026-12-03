@@ -122,11 +122,12 @@ func NotStarted(kind plugin.KindDef, item *Item, e Entry) bool {
 	return true
 }
 
-// itemMeta reads what the progress operations need of an item inside tx.
-func itemMeta(ctx context.Context, tx *sql.Tx, itemID int64) (pluginID, kind string, active []string, hasEntry bool, err error) {
+// itemMeta reads what the progress operations need of user userID's item
+// inside tx; another user's item is ErrNoEntry.
+func itemMeta(ctx context.Context, tx *sql.Tx, userID, itemID int64) (pluginID, kind string, active []string, hasEntry bool, err error) {
 	var pk string
 	err = tx.QueryRowContext(ctx, `SELECT i.plugin_id, i.kind, i.progress_keys,
-		EXISTS(SELECT 1 FROM `+tableEntries+` e WHERE e.item_id = i.id) FROM items i WHERE i.id = ?`, itemID).
+		EXISTS(SELECT 1 FROM `+tableEntries+` e WHERE e.item_id = i.id) FROM items i WHERE i.id = ? AND i.user_id = ?`, itemID, userID).
 		Scan(&pluginID, &kind, &pk, &hasEntry)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", nil, false, ErrNoEntry
@@ -156,7 +157,7 @@ func (l *Library) Increment(ctx context.Context, itemID int64) error {
 		return fmt.Errorf("increment progress: %w", err)
 	}
 	defer tx.Rollback()
-	pluginID, kindKey, active, hasEntry, err := itemMeta(ctx, tx, itemID)
+	pluginID, kindKey, active, hasEntry, err := itemMeta(ctx, tx, l.userID, itemID)
 	if err != nil {
 		return err
 	}
@@ -252,7 +253,7 @@ func incrementPoint(ctx context.Context, tx *sql.Tx, runID int64, key string) (s
 // txItem builds the Item that entry validation needs (active keys and the
 // numeric total fields) from reads inside tx, and returns its KindDef.
 func (l *Library) txItem(ctx context.Context, tx *sql.Tx, itemID int64) (*Item, plugin.KindDef, error) {
-	pluginID, kindKey, active, _, err := itemMeta(ctx, tx, itemID)
+	pluginID, kindKey, active, _, err := itemMeta(ctx, tx, l.userID, itemID)
 	if err != nil {
 		return nil, plugin.KindDef{}, err
 	}
@@ -294,7 +295,7 @@ func (l *Library) SetActiveProgress(ctx context.Context, itemID int64, keys []st
 		return fmt.Errorf("set active progress: %w", err)
 	}
 	defer tx.Rollback()
-	pluginID, kindKey, _, _, err := itemMeta(ctx, tx, itemID)
+	pluginID, kindKey, _, _, err := itemMeta(ctx, tx, l.userID, itemID)
 	if err != nil {
 		return err
 	}
@@ -313,7 +314,7 @@ func (l *Library) SetActiveProgress(ctx context.Context, itemID int64, keys []st
 	if err != nil {
 		return fmt.Errorf("set active progress: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE items SET progress_keys = ?, updated_at = `+nowSQL+` WHERE id = ?`, string(pk), itemID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE items SET progress_keys = ?, updated_at = `+nowSQL+` WHERE id = ? AND user_id = ?`, string(pk), itemID, l.userID); err != nil {
 		return fmt.Errorf("set active progress: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -331,7 +332,7 @@ func (l *Library) ClearProgress(ctx context.Context, itemID int64, keys ...strin
 		return fmt.Errorf("clear progress: %w", err)
 	}
 	defer tx.Rollback()
-	if _, _, _, hasEntry, err := itemMeta(ctx, tx, itemID); err != nil {
+	if _, _, _, hasEntry, err := itemMeta(ctx, tx, l.userID, itemID); err != nil {
 		return err
 	} else if !hasEntry {
 		return ErrNoEntry
@@ -377,7 +378,7 @@ func (l *Library) UpdateEntry(ctx context.Context, e Entry, activeKeys []string)
 		return fmt.Errorf("update entry: %w", err)
 	}
 	defer tx.Rollback()
-	pluginID, kindKey, active, hasEntry, err := itemMeta(ctx, tx, e.ItemID)
+	pluginID, kindKey, active, hasEntry, err := itemMeta(ctx, tx, l.userID, e.ItemID)
 	if err != nil {
 		return err
 	}
@@ -398,14 +399,14 @@ func (l *Library) UpdateEntry(ctx context.Context, e Entry, activeKeys []string)
 			if err != nil {
 				return fmt.Errorf("update entry: %w", err)
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE items SET progress_keys = ?, updated_at = `+nowSQL+` WHERE id = ?`, string(pk), e.ItemID); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE items SET progress_keys = ?, updated_at = `+nowSQL+` WHERE id = ? AND user_id = ?`, string(pk), e.ItemID, l.userID); err != nil {
 				return fmt.Errorf("update entry: %w", err)
 			}
 		}
 	}
 	// the baseline is read after the combination switch so that keys the
 	// update activates show their retained stored values in the log, not 0
-	old, err := entryTx(ctx, tx, e.ItemID)
+	old, err := entryTx(ctx, tx, l.userID, e.ItemID)
 	if err != nil {
 		return err
 	}
@@ -429,11 +430,11 @@ func (l *Library) UpdateEntry(ctx context.Context, e Entry, activeKeys []string)
 }
 
 // ItemPluginID returns the plugin id of item id (with or without an entry),
-// or ErrNoEntry when there is no such item. The web layer uses it to guard
+// or ErrNoEntry when there is no such item (or it is another user's). The web layer uses it to guard
 // the entry routes by the item's plugin before anything else happens.
 func (l *Library) ItemPluginID(ctx context.Context, id int64) (string, error) {
 	var p string
-	err := l.db.QueryRowContext(ctx, `SELECT plugin_id FROM items WHERE id = ?`, id).Scan(&p)
+	err := l.db.QueryRowContext(ctx, `SELECT plugin_id FROM items WHERE id = ? AND user_id = ?`, id, l.userID).Scan(&p)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNoEntry
 	}
@@ -445,10 +446,11 @@ func (l *Library) ItemPluginID(ctx context.Context, id int64) (string, error) {
 
 // StoredProgress returns every stored progress value of the item's display
 // run: the active ones and those retained for keys that are not active (see
-// SetActiveProgress). An unknown item or one without values yields an empty
-// map. The edit dialog shows retained values next to their inactive tracks.
+// SetActiveProgress). An unknown item (or another user's) or one without
+// values yields an empty map. The edit dialog shows retained values next to their inactive tracks.
 func (l *Library) StoredProgress(ctx context.Context, itemID int64) (map[string]float64, error) {
-	rows, err := l.db.QueryContext(ctx, `SELECT key, value FROM `+viewDisplayProgress+` WHERE item_id = ?`, itemID)
+	rows, err := l.db.QueryContext(ctx, `SELECT d.key, d.value FROM `+viewDisplayProgress+` d JOIN items i ON i.id = d.item_id
+		WHERE d.item_id = ? AND i.user_id = ?`, itemID, l.userID)
 	if err != nil {
 		return nil, fmt.Errorf("stored progress: %w", err)
 	}
@@ -487,7 +489,7 @@ func (l *Library) MarkReleaseWatched(ctx context.Context, itemID int64, season, 
 		return false, fmt.Errorf("mark release watched: %w", err)
 	}
 	defer tx.Rollback()
-	pluginID, kindKey, active, hasEntry, err := itemMeta(ctx, tx, itemID)
+	pluginID, kindKey, active, hasEntry, err := itemMeta(ctx, tx, l.userID, itemID)
 	if err != nil {
 		return false, err
 	}
