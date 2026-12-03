@@ -208,7 +208,7 @@ func newEnv(t *testing.T) *env {
 	if err := e.reg.Register(anime.New(anime.Options{Provider: e.res})); err != nil {
 		t.Fatal(err)
 	}
-	e.lib = library.New(d, e.reg)
+	e.lib = library.New(d, e.reg).For(1)
 	e.im = New(Deps{DB: d, Library: e.lib, Registry: e.reg, Queue: e.q,
 		SyncJobs: map[string]func(int64) (string, any){animeID: jobs.SyncJobFor(animeID)},
 		Now:      e.clk.now, Sleep: e.clk.sleep})

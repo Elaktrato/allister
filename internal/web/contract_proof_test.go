@@ -88,7 +88,7 @@ func newProofEnv(t *testing.T, mod ...func(book, tv *plugintest.Plugin, bc, tc *
 			t.Fatal(err)
 		}
 	}
-	e.lib = library.New(d, e.reg)
+	e.lib = library.New(d, e.reg).For(1)
 
 	// cmd/allister's wiring, with a fast poll and no pacing or backoff
 	pe.queue = jobs.NewQueue(d, jobs.WithPollInterval(time.Millisecond), jobs.WithPluginGate(e.reg.IsEnabled),

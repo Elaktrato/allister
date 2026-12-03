@@ -15,7 +15,7 @@ import (
 // for writes (they would wait for the transaction's write lock).
 func (l *Library) InTransaction(ctx context.Context, fn func(tx *Library) error) error {
 	return db.InTransaction(ctx, l.db, func(tx *sql.DB) error {
-		return fn(&Library{db: tx, reg: l.reg})
+		return fn(&Library{db: tx, reg: l.reg, userID: l.userID})
 	})
 }
 

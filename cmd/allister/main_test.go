@@ -295,7 +295,7 @@ func TestBackupWriterWritesTheUniversalBackup(t *testing.T) {
 	if err := reg.Register(anime.New(anime.Options{})); err != nil {
 		t.Fatal(err)
 	}
-	lib := library.New(database, reg)
+	lib := library.New(database, reg).For(1)
 	app := appearance.NewService(st, appearance.NewFontStore(database, t.TempDir()))
 	var buf bytes.Buffer
 	now := time.Date(2026, 11, 30, 3, 30, 0, 0, time.UTC)

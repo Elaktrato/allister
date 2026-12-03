@@ -58,7 +58,7 @@ func newEnvWith(t *testing.T, extra ...plugin.Plugin) *env {
 			t.Fatal(err)
 		}
 	}
-	return &env{lib: New(d, reg), db: d, reg: reg}
+	return &env{lib: New(d, reg).For(1), db: d, reg: reg}
 }
 
 func newLib(t *testing.T) *Library { return newEnv(t).lib }

@@ -66,7 +66,7 @@ func newReleaseEnv(t *testing.T) *releaseEnv {
 			t.Fatal(err)
 		}
 	}
-	return &releaseEnv{t: t, lib: library.New(d, reg), st: settings.New(d), reg: reg, out: &sink{}, now: t0}
+	return &releaseEnv{t: t, lib: library.New(d, reg).For(1), st: settings.New(d), reg: reg, out: &sink{}, now: t0}
 }
 
 // checker is a fresh checker over the env (a restart builds a new one).

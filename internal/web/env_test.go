@@ -114,7 +114,7 @@ func newEnvWith(t *testing.T, mk func(es plugin.EnabledStore) *plugin.Registry) 
 	} else {
 		e.reg = animeRegistry(t, e.set, e.fp)
 	}
-	e.lib = library.New(d, e.reg)
+	e.lib = library.New(d, e.reg).For(1)
 	fonts := appearance.NewFontStore(d, filepath.Join(filepath.Dir(e.covers), "fonts"))
 	e.acc = auth.NewStore(d, e.set, func() time.Time { return *e.now })
 	trusted, err := auth.ParseTrustedProxies("10.0.0.0/8")

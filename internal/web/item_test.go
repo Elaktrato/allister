@@ -138,7 +138,7 @@ func TestOverviewNilProviderIs503(t *testing.T) {
 	t.Cleanup(func() { d.Close() })
 	set := settings.New(d)
 	reg := animeRegistry(t, set, nil)
-	h := NewServer(Deps{Settings: set, Registry: reg, Library: library.New(d, reg)})
+	h := NewServer(Deps{Settings: set, Registry: reg, Library: library.New(d, reg).For(1)})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/anime/anilist/1535", nil))
 	if rec.Code != 503 {

@@ -53,7 +53,7 @@ func newSyncEnv(t *testing.T) *syncEnv {
 			t.Fatal(err)
 		}
 	}
-	lib := library.New(d, reg)
+	lib := library.New(d, reg).For(1)
 	src := tv.Sources["tvdata"].(*plugintest.FakeSource)
 	return &syncEnv{d: d, lib: lib, reg: reg, src: src, tv: tv, srv: srv, deps: SyncDeps{
 		Library:   lib,

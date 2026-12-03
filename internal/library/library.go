@@ -103,12 +103,30 @@ type SavedCredit struct {
 
 // Library is the persistence layer over *sql.DB.
 type Library struct {
+	db     *sql.DB
+	reg    *plugin.Registry
+	userID int64
+}
+
+// Store is the instance root of the library: it owns the database handle and
+// the plugin registry and hands out the per-user views (For). Instance-wide
+// work, which belongs to no single user, lives on it.
+type Store struct {
 	db  *sql.DB
 	reg *plugin.Registry
 }
 
-// New returns a Library that validates against the manifests in reg.
-func New(db *sql.DB, reg *plugin.Registry) *Library { return &Library{db: db, reg: reg} }
+// New returns the library root that validates against the manifests in reg.
+func New(db *sql.DB, reg *plugin.Registry) *Store { return &Store{db: db, reg: reg} }
+
+// For returns the view of one user's library. It is never nil; a view for a
+// userID <= 0 is valid but owns nothing, so it fails closed.
+func (s *Store) For(userID int64) *Library {
+	return &Library{db: s.db, reg: s.reg, userID: userID}
+}
+
+// UserID returns the user whose library l is.
+func (l *Library) UserID() int64 { return l.userID }
 
 // kindDef returns the validated KindDef of an installed plugin's kind.
 func (l *Library) kindDef(pluginID, kind string) (plugin.KindDef, error) {

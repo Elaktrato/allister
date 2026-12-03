@@ -133,7 +133,7 @@ func newGenEnvWith(t *testing.T, fallback, manual bool, tweaks ...func(*pluginte
 			t.Fatal(err)
 		}
 	}
-	e.lib = library.New(d, e.reg)
+	e.lib = library.New(d, e.reg).For(1)
 	e.settings = settings.New(d)
 	e.im = New(Deps{DB: d, Library: e.lib, Registry: e.reg, Queue: e.q, Settings: e.settings,
 		SyncJobs: map[string]func(int64) (string, any){
@@ -1200,7 +1200,7 @@ func newTitleEnvWith(t *testing.T, searchOnly bool) (*genEnv, *titleSource, *plu
 	if err := e.reg.Register(bk); err != nil {
 		t.Fatal(err)
 	}
-	e.lib = library.New(d, e.reg)
+	e.lib = library.New(d, e.reg).For(1)
 	e.im = New(Deps{DB: d, Library: e.lib, Registry: e.reg, Queue: e.q,
 		SyncJobs: map[string]func(int64) (string, any){"book": jobs.SyncJobFor("book")},
 		Now:      e.clk.now, Sleep: e.clk.sleep})

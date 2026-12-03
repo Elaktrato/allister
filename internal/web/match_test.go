@@ -49,7 +49,7 @@ func newMatchEnv(t *testing.T) *matchEnv {
 	reg := animeRegistry(t, e.set, mp)
 	e.srv, e.h = newServer(Deps{
 		Settings: e.set, Jobs: e.jobs, SyncJobs: testSyncJobs(), CoversDir: e.covers,
-		Registry: reg, Library: library.New(e.d, reg),
+		Registry: reg, Library: library.New(e.d, reg).For(1),
 	}, func() time.Time { return *e.now })
 	e.reg, e.lib = e.srv.deps.Registry, e.srv.deps.Library
 	return &matchEnv{env: e, mp: mp}

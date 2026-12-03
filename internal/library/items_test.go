@@ -573,7 +573,7 @@ func TestItemByPluginSourceAcrossKinds(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	l := New(d, reg)
+	l := New(d, reg).For(1)
 	book := mustSave(t, l, "book", "book", bookData("7"))
 	cd := bookData("7")
 	cd.Kind = "comic"
@@ -664,7 +664,7 @@ func TestTextValueReadsAsListAfterTypeChange(t *testing.T) {
 		if err := reg.Register(p); err != nil {
 			t.Fatal(err)
 		}
-		return New(d, reg)
+		return New(d, reg).For(1)
 	}
 	before := withStudio(plugin.FieldText)
 	data := bookData("1")

@@ -132,7 +132,10 @@ func run() error {
 	// Jobs of a disabled plugin stay pending until it is enabled again.
 	queue := jobs.NewQueue(database, jobs.WithMinInterval(2*time.Second),
 		jobs.WithPluginGate(registry.IsEnabled))
-	lib := library.New(database, registry)
+	// Everything works on the owner's library for now (user 1); the web layer
+	// and the jobs take the user explicitly in later steps.
+	libStore := library.New(database, registry)
+	lib := libStore.For(auth.OwnerID)
 	// Plugins that now track more by default switch existing items once.
 	// A failed upgrade is logged and tried again at the next start.
 	n, err := lib.ApplyProgressUpgrades(workerCtx)
