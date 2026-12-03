@@ -4,7 +4,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -121,6 +123,26 @@ func TestLoginUnknownUserComparesDummy(t *testing.T) {
 	}
 	if first := dummyHash(); first == "" || dummyHash() != first {
 		t.Error("dummy hash is not made once")
+	}
+}
+
+// TestDummyHashMadeAtStartup: the store makes the dummy hash when it is
+// built, so the first login of an unknown user does not pay for making it
+// (a first-request timing signal), and it costs the real iteration count.
+func TestDummyHashMadeAtStartup(t *testing.T) {
+	dummyOnce, dummyEnc = sync.Once{}, ""
+	newStore(t)
+	if dummyEnc == "" {
+		t.Fatal("NewStore did not make the dummy hash")
+	}
+	for _, enc := range []string{dummyEnc, dummyFallback} {
+		parts := strings.Split(enc, "$")
+		if len(parts) != 4 || parts[0] != algorithm || parts[1] != strconv.Itoa(iterations) {
+			t.Errorf("dummy hash %q does not use %d iterations", enc, iterations)
+		}
+		if !strings.HasPrefix(enc, algorithm+"$") || CheckPassword(enc, "x") {
+			t.Errorf("dummy hash %q is not a well-formed hash of nothing known", enc)
+		}
 	}
 }
 
@@ -499,5 +521,89 @@ func TestUserIDsAreNeverReused(t *testing.T) {
 	}
 	if err := d.QueryRow(`SELECT high FROM user_ids`).Scan(&high); err != nil || high != 10 {
 		t.Errorf("high after a refusal = %d, %v", high, err)
+	}
+}
+
+// TestUniqueViolationIsTheUsernameOnly: only a clash on the username (the
+// column or its case-insensitive index) reads as a taken name; a primary
+// key clash is another error.
+func TestUniqueViolationIsTheUsernameOnly(t *testing.T) {
+	_, _, d := newStore(t)
+	addUser(t, d, 2, "Anna", "")
+	ins := func(id int64, name string) error {
+		_, err := d.Exec(`INSERT INTO users(id, username, created_at) VALUES(?, ?, '2026-01-01T00:00:00Z')`, id, name)
+		return err
+	}
+	for _, c := range []struct {
+		what  string
+		err   error
+		taken bool
+	}{
+		{"same name", ins(3, "Anna"), true},
+		{"name in another case", ins(3, "ANNA"), true},
+		{"existing id", ins(2, "Bert"), false},
+	} {
+		if c.err == nil {
+			t.Fatalf("%s: inserted", c.what)
+		}
+		if got := isUniqueViolation(c.err); got != c.taken {
+			t.Errorf("%s (%v): isUniqueViolation = %v, want %v", c.what, c.err, got, c.taken)
+		}
+	}
+}
+
+// TestCreateUserWithoutCalendarToken: when the calendar token cannot be
+// made after the user was committed, CreateUser still returns the new id
+// (the account exists and can log in), with ErrNoCalendarToken, like
+// AcceptInvite; the token is made later.
+func TestCreateUserWithoutCalendarToken(t *testing.T) {
+	s, _, d := newStore(t)
+	toAccounts(t, s)
+	if _, err := d.Exec(`CREATE TRIGGER no_cal BEFORE INSERT ON settings WHEN NEW.key = 'u.2.access.calendar_token'
+		BEGIN SELECT RAISE(ABORT, 'no calendar token'); END`); err != nil {
+		t.Fatal(err)
+	}
+	id, err := s.CreateUser(bg, "Bob", annaPW)
+	if id != 2 || !errors.Is(err, ErrNoCalendarToken) {
+		t.Fatalf("CreateUser = %d, %v, want 2 and ErrNoCalendarToken", id, err)
+	}
+	if got, err := s.Login(bg, "bob", annaPW); err != nil || got != id {
+		t.Errorf("Login = %d, %v", got, err)
+	}
+}
+
+// TestEnablePasswordWaitsForDisable: the password lock switched on while
+// the admin switches Accounts mode off waits for that switch (the same lock
+// as the other switches) and then reads the mode and the users in its own
+// transaction: it is not refused by the old mode, and it ends in Password
+// mode with the one user.
+func TestEnablePasswordWaitsForDisable(t *testing.T) {
+	s, _, _ := newStore(t)
+	toAccounts(t, s)
+	done := make(chan error, 1)
+	early := false
+	orig := afterDisableCommit
+	t.Cleanup(func() { afterDisableCommit = orig })
+	afterDisableCommit = func() {
+		go func() { done <- s.EnablePassword(bg, "new lock password") }()
+		select {
+		case err := <-done:
+			early = true
+			done <- err
+		case <-time.After(1500 * time.Millisecond):
+		}
+	}
+	if err := s.DisableAccounts(bg, adminPW, ModeOpen, ""); err != nil {
+		t.Fatal(err)
+	}
+	err := <-done
+	if early {
+		t.Error("EnablePassword ran inside the switch-off")
+	}
+	if err != nil {
+		t.Errorf("EnablePassword after the switch-off: %v", err)
+	}
+	if n, _ := s.UserCount(bg); n != 1 || modeOf(t, s) != ModePassword || !s.Check(bg, "new lock password") {
+		t.Errorf("%d users in mode %q", n, modeOf(t, s))
 	}
 }

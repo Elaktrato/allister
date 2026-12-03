@@ -14,6 +14,7 @@ package web
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"time"
@@ -147,7 +148,8 @@ func (s *server) renderUsers(w http.ResponseWriter, r *http.Request, status int,
 	s.renderStatus(w, r, status, "settings_users", p)
 }
 
-// refuseUsers re-renders the page with a 422 and msg.
+// refuseUsers re-renders the page with a 422 and p (its Error, and the
+// typed username to fill in again).
 func (s *server) refuseUsers(w http.ResponseWriter, r *http.Request, p usersPage) {
 	s.renderUsers(w, r, http.StatusUnprocessableEntity, p)
 }
@@ -212,8 +214,13 @@ func (s *server) postUserCreate(w http.ResponseWriter, r *http.Request) {
 		s.refuseUsers(w, r, usersPage{Error: msg, Username: username})
 		return
 	}
-	_, err := s.deps.Access.CreateUser(r.Context(), username, pw)
+	id, err := s.deps.Access.CreateUser(r.Context(), username, pw)
 	switch {
+	case errors.Is(err, auth.ErrNoCalendarToken) && id > 0:
+		// the account stands; its calendar token is made when its
+		// Security page is shown
+		log.Printf("users: account %d made without a calendar token: %s", id, logSafe(err))
+		s.redirectUsers(w, r, flash{notice: username + " can log in now."})
 	case errors.Is(err, auth.ErrUsernameTaken):
 		s.refuseUsers(w, r, usersPage{Error: "That username is taken.", Username: username})
 	case errors.Is(err, auth.ErrBadUsername):

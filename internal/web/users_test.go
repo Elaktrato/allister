@@ -369,3 +369,20 @@ func TestUsersRoutesAdminAndAccountsOnly(t *testing.T) {
 		t.Errorf("admin: %d", r.Code)
 	}
 }
+
+// TestCreateUserWithoutCalendarToken: a user made while their calendar token
+// cannot be stored is still a success on the Users page (the account
+// exists); the token is made when their Security page is shown.
+func TestCreateUserWithoutCalendarToken(t *testing.T) {
+	e := newEnv(t)
+	a := e.accounts(t)
+	if _, err := e.d.Exec(`CREATE TRIGGER no_cal BEFORE INSERT ON settings WHEN NEW.key = 'u.2.access.calendar_token'
+		BEGIN SELECT RAISE(ABORT, 'no calendar token'); END`); err != nil {
+		t.Fatal(err)
+	}
+	rec := e.secDo("POST", "/settings/users", url.Values{"username": {"Anna"}, "password": {annaPassword}, "confirm": {annaPassword}}, a)
+	mustContain(t, e.usersFollow(t, rec, a).Body.String(), "Anna can log in now.")
+	if e.userCount(t) != 2 {
+		t.Fatalf("users = %d", e.userCount(t))
+	}
+}

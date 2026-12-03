@@ -70,8 +70,11 @@ type SessionInfo struct {
 
 // NewStore returns the store over the database, the instance settings st
 // (access.mode) and perUser, which gives a user's settings (the calendar
-// token is per user).
+// token is per user). It makes the login's dummy hash (once per process).
 func NewStore(db *sql.DB, st SettingsStore, perUser func(userID int64) SettingsStore, now func() time.Time) *Store {
+	// made here, at startup, so the first refused login does not take
+	// longer than the others by making it
+	dummyHash()
 	return &Store{db: db, set: st, perUser: perUser, now: now}
 }
 
@@ -125,25 +128,20 @@ func (s *Store) CheckUser(ctx context.Context, userID int64, pw string) bool {
 // mode with a new calendar token. It refuses while the lock is already on
 // (use ChangePassword) and in Accounts mode (ErrAlreadyEnabled), and while
 // users other than the owner exist (ErrOtherUsers, left over from a reset in
-// Accounts mode): the password lock is single-user.
+// Accounts mode): the password lock is single-user. The mode and the users
+// are read inside the write transaction, under the lock the other switches
+// and user creation hold, and the mode is written before that lock is let
+// go.
 func (s *Store) EnablePassword(ctx context.Context, pw string) error {
 	if err := CheckNewPassword(pw); err != nil {
 		return err
-	}
-	if m, err := s.Mode(ctx); err != nil {
-		return err
-	} else if m == ModePassword || m == ModeAccounts {
-		return ErrAlreadyEnabled
-	}
-	if n, err := s.UserCount(ctx); err != nil {
-		return err
-	} else if n > 1 {
-		return ErrOtherUsers
 	}
 	enc, err := HashPassword(pw)
 	if err != nil {
 		return err
 	}
+	s.modeMu.Lock()
+	defer s.modeMu.Unlock()
 	if err := s.setHashEndSessions(ctx, enc); err != nil {
 		return err
 	}
@@ -153,7 +151,8 @@ func (s *Store) EnablePassword(ctx context.Context, pw string) error {
 	return s.set.Set(ctx, keyMode, ModePassword)
 }
 
-// setHashEndSessions stores the hash and deletes every session in one
+// setHashEndSessions checks that the mode is Open and the owner is the only
+// user, then stores the hash and deletes every session, all in one
 // transaction, so nothing issued before can be valid under the new password.
 func (s *Store) setHashEndSessions(ctx context.Context, enc string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -161,8 +160,27 @@ func (s *Store) setHashEndSessions(ctx context.Context, enc string) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	// the first write takes the write lock before the reads below, so no
+	// other writer can change what they see before the commit
 	if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, enc, OwnerID); err != nil {
 		return err
+	}
+	var mode string
+	if err := tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, keyMode).Scan(&mode); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if mode != "" && mode != ModeOpen {
+		if mode == ModePassword || mode == ModeAccounts {
+			return ErrAlreadyEnabled
+		}
+		return fmt.Errorf("auth: unknown access mode %q", mode)
+	}
+	var users int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&users); err != nil {
+		return err
+	}
+	if users > 1 {
+		return ErrOtherUsers
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions`); err != nil {
 		return err

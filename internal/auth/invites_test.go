@@ -4,6 +4,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
+	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -458,5 +461,29 @@ func TestAcceptInviteWithoutCalendarToken(t *testing.T) {
 	}
 	if tok, err := s.CalendarToken(bg, id); err != nil || tok != "" {
 		t.Errorf("CalendarToken = %q, %v", tok, err)
+	}
+}
+
+// TestInvitesUnreadableStamp: a pending invite whose stored stamps cannot be
+// read is still listed (so it can be cancelled), with zero times, and the
+// problem is logged instead of passing silently.
+func TestInvitesUnreadableStamp(t *testing.T) {
+	s, _, d := newStore(t)
+	toAccounts(t, s)
+	if _, err := d.Exec(`INSERT INTO invites(token_hash, created_by, created_at, expires_at) VALUES('h', 1, 'garbled', '9999-garbled')`); err != nil {
+		t.Fatal(err)
+	}
+	var buf strings.Builder
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	invs, err := s.Invites(bg)
+	if err != nil || len(invs) != 1 {
+		t.Fatalf("Invites = %v, %v", invs, err)
+	}
+	if !invs[0].CreatedAt.IsZero() || !invs[0].ExpiresAt.IsZero() {
+		t.Errorf("times %v %v, want zero", invs[0].CreatedAt, invs[0].ExpiresAt)
+	}
+	if got := buf.String(); !strings.Contains(got, "invite") || !strings.Contains(got, "garbled") {
+		t.Errorf("log %q does not name the unreadable stamp", got)
 	}
 }

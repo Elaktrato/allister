@@ -121,9 +121,11 @@ func endSessionsExcept(ctx context.Context, tx *sql.Tx, keepToken string) error 
 }
 
 // isUniqueViolation reports whether err is SQLite's unique constraint
-// failure.
+// failure on the username (SQLite names the column, users.username, for
+// the column's own constraint and for its case-insensitive index alike).
+// Any other clash, such as on the primary key, is not a taken name.
 func isUniqueViolation(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
+	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed: users.username")
 }
 
 // DisableAccounts switches Accounts mode off, to ModePassword or ModeOpen,

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 )
 
@@ -135,8 +136,10 @@ func (s *Store) Invites(ctx context.Context) ([]Invite, error) {
 		if err := rows.Scan(&inv.ID, &created, &expires); err != nil {
 			return nil, err
 		}
-		inv.CreatedAt, _ = time.Parse(time.RFC3339, created)
-		inv.ExpiresAt, _ = time.Parse(time.RFC3339, expires)
+		// an unreadable stamp (never written by Allister) leaves its time
+		// zero and is logged; the invite stays listed so it can be cancelled
+		inv.CreatedAt = parseStamp("invite created_at", created)
+		inv.ExpiresAt = parseStamp("invite expires_at", expires)
 		out = append(out, inv)
 	}
 	return out, rows.Err()
@@ -276,4 +279,15 @@ func (s *Store) acceptInvite(ctx context.Context, hash, username, enc string) (i
 		return 0, &InviteError{Status: st}
 	}
 	return id, tx.Commit()
+}
+
+// parseStamp reads a stored RFC 3339 stamp; an unreadable one is logged
+// (naming what) and read as the zero time.
+func parseStamp(what, v string) time.Time {
+	t, err := time.Parse(time.RFC3339, v)
+	if err != nil {
+		log.Printf("auth: unreadable %s %q: %v", what, v, err)
+		return time.Time{}
+	}
+	return t
 }

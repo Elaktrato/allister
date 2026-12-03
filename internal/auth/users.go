@@ -58,8 +58,9 @@ var (
 	dummyEnc  string
 )
 
-// dummyFallback is a well-formed hash of nothing anyone knows, used only if
-// a random one cannot be made, so a refusal always costs one PBKDF2 run.
+// dummyFallback is a well-formed hash of nothing anyone knows, with the
+// real iteration count (a test checks it), used only if a random one cannot
+// be made, so a refusal always costs one PBKDF2 run.
 const dummyFallback = "pbkdf2-sha256$600000$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 
 // dummyHash returns a hash of a random value, made once, which Login
@@ -188,7 +189,9 @@ var afterDisableCommit = func() {}
 // mode (ErrNotAccounts), read inside the insert's transaction and under the
 // lock DisableAccounts holds until its mode write, so no user can appear
 // while the mode is switched off. A name taken in any case is
-// ErrUsernameTaken.
+// ErrUsernameTaken. When the calendar token cannot be made after the
+// insert, the new id is returned with ErrNoCalendarToken (the account
+// stands; its token is made when its Security page is shown).
 func (s *Store) CreateUser(ctx context.Context, username, password string) (int64, error) {
 	if err := ValidUsername(username); err != nil {
 		return 0, err
@@ -205,7 +208,7 @@ func (s *Store) CreateUser(ctx context.Context, username, password string) (int6
 		return 0, err
 	}
 	if _, err := s.NewCalendarToken(ctx, id); err != nil {
-		return 0, err
+		return id, fmt.Errorf("%w: %w", ErrNoCalendarToken, err)
 	}
 	return id, nil
 }
@@ -236,9 +239,10 @@ func (s *Store) createUser(ctx context.Context, username, enc string) (int64, er
 // InsertUserTx inserts a user (never the admin) named username with the
 // password hash enc inside tx and returns the new id. The id is one above
 // both the highest id ever given out (user_ids) and the highest existing
-// one, and becomes the new mark in the same transaction, so a deleted
-// user's id is never given out again. A name taken in any case is
-// ErrUsernameTaken (the mark stays when tx is rolled back). Every way of
+// one, and is stored as the new high mark in the same transaction, so once
+// tx commits a deleted user's id is never given out again. A name taken in
+// any case is ErrUsernameTaken, returned before the mark is written; the
+// caller then rolls tx back, and nothing of this call is kept. Every way of
 // making a user (CreateUser, accepting an invite) goes through it; the
 // caller checks the mode and commits.
 func InsertUserTx(ctx context.Context, tx *sql.Tx, username, enc string, now time.Time) (int64, error) {
