@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/allister/allister/internal/library"
 )
 
 const (
@@ -461,4 +463,31 @@ func checkUser(what string, userID int64) error {
 		return fmt.Errorf("%s: %w", what, errNoUser)
 	}
 	return nil
+}
+
+// errUserGone ends a job whose user was deleted while it ran: nothing it
+// does can succeed any more, and nothing of it may be written back.
+var errUserGone = fmt.Errorf("the job's user was deleted: %w", ErrPermanent)
+
+// endIfUserGone wraps a per-user handler: when it fails (with any error that
+// is not already permanent) and the payload's user no longer exists, the
+// error becomes permanent, so the job is never retried. A failed lookup
+// keeps the handler's error as it is.
+func endIfUserGone(users *library.Store, h Handler) Handler {
+	return func(ctx context.Context, raw json.RawMessage) error {
+		err := h(ctx, raw)
+		if err == nil || errors.Is(err, ErrPermanent) || users == nil {
+			return err
+		}
+		var p struct {
+			UserID int64 `json:"user_id"`
+		}
+		if json.Unmarshal(raw, &p) != nil || p.UserID <= 0 {
+			return err
+		}
+		if ok, uerr := users.UserExists(context.WithoutCancel(ctx), p.UserID); uerr == nil && !ok {
+			return fmt.Errorf("%w: %w", err, errUserGone)
+		}
+		return err
+	}
 }

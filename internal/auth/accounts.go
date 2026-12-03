@@ -145,6 +145,10 @@ func (s *Store) DisableAccounts(ctx context.Context, current, to, keepToken stri
 	if !s.CheckUser(ctx, OwnerID, current) {
 		return ErrWrongPassword
 	}
+	// held until the mode is written, so no user is created between the
+	// count below and the mode write (CreateUser takes it too)
+	s.modeMu.Lock()
+	defer s.modeMu.Unlock()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -171,6 +175,7 @@ func (s *Store) DisableAccounts(ctx context.Context, current, to, keepToken stri
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	afterDisableCommit()
 	if to == ModeOpen {
 		return s.Reset(ctx)
 	}

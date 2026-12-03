@@ -54,6 +54,11 @@ func RefreshJobFor(userID int64, pluginID string, runID int64) func(itemID int64
 // job works on the payload's user's library, so another user's run or item
 // reads as gone; a payload without a user fails at once.
 func RefreshItem(deps SyncDeps, enqueueSync func(ctx context.Context, userID int64, pluginID string, itemID int64) error) Handler {
+	return endIfUserGone(deps.Library, refreshItem(deps, enqueueSync))
+}
+
+// refreshItem is RefreshItem without the end for a deleted user.
+func refreshItem(deps SyncDeps, enqueueSync func(ctx context.Context, userID int64, pluginID string, itemID int64) error) Handler {
 	return func(ctx context.Context, raw json.RawMessage) error {
 		var p RefreshPayload
 		if err := json.Unmarshal(raw, &p); err != nil {

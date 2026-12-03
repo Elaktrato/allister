@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -53,6 +54,9 @@ type Store struct {
 	set     SettingsStore
 	perUser func(userID int64) SettingsStore
 	now     func() time.Time
+	// modeMu serialises DisableAccounts (from its check that the admin is
+	// alone to its mode write) with creating users.
+	modeMu sync.Mutex
 }
 
 // SessionInfo describes a session for the Security page. Hash is the storage

@@ -5,7 +5,9 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
+	"fmt"
 	"regexp"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -172,4 +174,147 @@ func (s *Store) touchUser(ctx context.Context, ex execer, userID int64, now time
 
 type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// ErrAdminUser refuses deleting the admin.
+var ErrAdminUser = errors.New("auth: the admin cannot be deleted")
+
+// afterDisableCommit runs in DisableAccounts between its transaction and
+// its mode write; a seam for the test that a user created meanwhile waits.
+var afterDisableCommit = func() {}
+
+// CreateUser makes a user (never the admin) with username, stored as typed,
+// and password, and gives them a calendar token. It works only in Accounts
+// mode (ErrNotAccounts), read inside the insert's transaction and under the
+// lock DisableAccounts holds until its mode write, so no user can appear
+// while the mode is switched off. A name taken in any case is
+// ErrUsernameTaken.
+func (s *Store) CreateUser(ctx context.Context, username, password string) (int64, error) {
+	if err := ValidUsername(username); err != nil {
+		return 0, err
+	}
+	if err := CheckNewPassword(password); err != nil {
+		return 0, err
+	}
+	enc, err := HashPassword(password)
+	if err != nil {
+		return 0, err
+	}
+	id, err := s.createUser(ctx, username, enc)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := s.NewCalendarToken(ctx, id); err != nil {
+		return 0, err
+	}
+	return id, nil
+}
+
+// createUser inserts the user with the password hash enc in Accounts mode.
+func (s *Store) createUser(ctx context.Context, username, enc string) (int64, error) {
+	s.modeMu.Lock()
+	defer s.modeMu.Unlock()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var mode string
+	if err := tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, keyMode).Scan(&mode); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	if mode != ModeAccounts {
+		return 0, ErrNotAccounts
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO users(username, password_hash, created_at, is_admin) VALUES(?, ?, ?, 0)`,
+		username, enc, s.stamp(s.now()))
+	if err != nil {
+		if isUniqueViolation(err) {
+			return 0, ErrUsernameTaken
+		}
+		return 0, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	return id, tx.Commit()
+}
+
+// SetUserPassword is the admin's reset of userID's password: the new hash
+// is stored and every session of that user ends, in one transaction.
+// ErrNoUser for an unknown id.
+func (s *Store) SetUserPassword(ctx context.Context, userID int64, password string) error {
+	if err := CheckNewPassword(password); err != nil {
+		return err
+	}
+	enc, err := HashPassword(password)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, enc, userID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n != 1 {
+		return ErrNoUser
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, userID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// DeleteUser deletes userID and everything of theirs (PurgeUserTx) in one
+// transaction. The admin (ErrAdminUser) and unknown ids (ErrNoUser) are
+// refused.
+func (s *Store) DeleteUser(ctx context.Context, userID int64) error {
+	if userID == OwnerID {
+		return ErrAdminUser
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var admin bool
+	if err := tx.QueryRowContext(ctx, `SELECT is_admin FROM users WHERE id = ?`, userID).Scan(&admin); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNoUser
+		}
+		return err
+	}
+	if admin {
+		return ErrAdminUser
+	}
+	if err := PurgeUserTx(ctx, tx, userID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// PurgeUserTx deletes userID inside tx: their jobs in every state (the user
+// is in the payload), their settings (u.<id>.*), then the users row, whose
+// foreign keys cascade to their sessions, the invites they created and
+// every table of their library (TestEveryTableReachesUsers proves the
+// cascade map). It does not refuse the admin; DeleteUser does.
+func PurgeUserTx(ctx context.Context, tx *sql.Tx, userID int64) error {
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM jobs WHERE CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.user_id') END = ?`, userID); err != nil {
+		return fmt.Errorf("purge user %d: jobs: %w", userID, err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM settings WHERE key GLOB ?`, "u."+strconv.FormatInt(userID, 10)+".*"); err != nil {
+		return fmt.Errorf("purge user %d: settings: %w", userID, err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, userID); err != nil {
+		return fmt.Errorf("purge user %d: %w", userID, err)
+	}
+	return nil
 }
