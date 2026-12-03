@@ -1,4 +1,4 @@
-# Multi-user accounts (design, 2026-12-02)
+# Multi-user accounts (design, 2026-12-02, approved)
 
 Issue #33, project 2 of 2. Builds on project 1 (optional password lock:
 `internal/auth`, user 1, sessions, Settings > Security). Decisions so far
@@ -195,8 +195,10 @@ Usernames and passwords only, never emails (owner).
   the owner's; the owner's adult-content hiding always applies. "Currently
   on" = entries whose display run status is the kind's active status.
   The profile link token is shown on the Profile settings page while
-  valid (stored like the calendar token) — **visible fields: open
-  question for the owner (below)**.
+  valid (stored like the calendar token). **Visible fields (owner
+  approved):** title, cover, status, progress, score, start and finish
+  dates; hidden: notes, the owner's tags, custom lists and settings (tag
+  and list filters are not offered on profile views).
 - **Phasing:** shipped in phases that each leave working software:
   (0) scope guard and a seeded real-shaped database fixture; (1) schema
   and per-user library/settings/jobs, still single-user in behaviour;
