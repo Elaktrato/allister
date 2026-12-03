@@ -38,9 +38,7 @@ var scopedTables = []string{"items", "people", "item_aliases", "series", "lists"
 // pendingScope lists the packages that still have unscoped SQL because their
 // porting task has not run yet (value: the task). Each porting task shrinks
 // it; the last one removes it.
-var pendingScope = map[string]string{
-	"internal/importer": "Task 9",
-}
+var pendingScope = map[string]string{}
 
 // crossUserSQL lists the few statements that deliberately span users (cover
 // reference sweep, user deletion, admin counts). Key "<file>:<Func>" or
@@ -50,6 +48,8 @@ var crossUserSQL = map[string]string{
 	"internal/library/library.go:Store.ImageReferenced":         "cover reference sweep across users (content-hash files are shared)",
 	"internal/library/upgrades.go:Store.applyProgressUpgrade":   "instance progress upgrades over every user's items",
 	"internal/appearance/fontstore.go:FontStore.fileReferenced": "a shared font file is removed only when no user references it",
+	"internal/importer/runner.go:reconcile":                     "matches imports with their jobs across users",
+	"internal/importer/runner.go:Runner.importOwner":            "an import_run job learns its import's owner",
 }
 
 // offence is one SQL text that names a user table more often than it

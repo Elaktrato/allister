@@ -24,6 +24,7 @@ import (
 type genEnv struct {
 	t        *testing.T
 	lib      *library.Library
+	store    *library.Store
 	reg      *plugin.Registry
 	enabled  *plugintest.MemEnabled
 	q        *fakeQueue
@@ -133,9 +134,10 @@ func newGenEnvWith(t *testing.T, fallback, manual bool, tweaks ...func(*pluginte
 			t.Fatal(err)
 		}
 	}
-	e.lib = library.New(d, e.reg).For(1)
+	e.store = library.New(d, e.reg)
+	e.lib = e.store.For(1)
 	e.settings = settings.New(d).For(1)
-	e.im = New(Deps{DB: d, Library: e.lib, Registry: e.reg, Queue: e.q, Settings: e.settings,
+	e.im = New(Deps{DB: d, Library: e.store, Registry: e.reg, Queue: e.q, Settings: settings.New(d),
 		SyncJobs: map[string]func(int64, int64) (string, any){
 			"book": jobs.SyncJobFor("book"), "tv": jobs.SyncJobFor("tv"), "ebook": jobs.SyncJobFor("ebook")},
 		Now: e.clk.now, Sleep: e.clk.sleep})
@@ -146,7 +148,7 @@ func newGenEnvWith(t *testing.T, fallback, manual bool, tweaks ...func(*pluginte
 
 func (e *genEnv) submit(pluginID, importerID string) int64 {
 	e.t.Helper()
-	id, err := e.im.Submit(context.Background(), pluginID, importerID, "file.csv", strings.NewReader("ignored"))
+	id, err := e.im.Submit(context.Background(), 1, pluginID, importerID, "file.csv", strings.NewReader("ignored"))
 	if err != nil {
 		e.t.Fatalf("submit: %v", err)
 	}
@@ -160,7 +162,7 @@ func (e *genEnv) run(pluginID string, id int64) error {
 
 func (e *genEnv) report() *Report {
 	e.t.Helper()
-	r, err := e.im.Latest(context.Background())
+	r, err := e.im.Latest(context.Background(), 1)
 	if err != nil || r == nil {
 		e.t.Fatalf("latest: %v %v", r, err)
 	}
@@ -399,11 +401,11 @@ func TestSubmitWithOnlyUnusableRowsIsErrNoRows(t *testing.T) {
 		Entries: []plugin.ParsedEntry{{Kind: "show", Title: "Wrong Kind", ExternalIDs: map[string]string{"isbn": "2"}}},
 		Skipped: []plugin.SkippedRow{{Line: 2, Reason: "bad"}},
 	}
-	_, err := e.im.Submit(context.Background(), "book", "books-csv", "f.csv", strings.NewReader(""))
+	_, err := e.im.Submit(context.Background(), 1, "book", "books-csv", "f.csv", strings.NewReader(""))
 	if !errors.Is(err, ErrNoRows) || !strings.Contains(err.Error(), "no importable books rows") {
 		t.Fatalf("err = %v", err)
 	}
-	if r, _ := e.im.Latest(context.Background()); r != nil || len(e.q.jobs) != 0 {
+	if r, _ := e.im.Latest(context.Background(), 1); r != nil || len(e.q.jobs) != 0 {
 		t.Fatalf("stored %+v %+v", r, e.q.jobs)
 	}
 }
@@ -512,12 +514,12 @@ func TestSubmitRefusesUnknownOrDisabledImporter(t *testing.T) {
 	}
 	e.tvImp.Result = plugin.ParseResult{Entries: []plugin.ParsedEntry{{Kind: "show", Title: "S", ExternalIDs: map[string]string{"tvdata": "1"}}}}
 	for _, c := range [][2]string{{"nope", "books-csv"}, {"book", "nope"}, {"book", "tv-json"}, {"tv", "tv-json"}, {"", ""}} {
-		_, err := e.im.Submit(context.Background(), c[0], c[1], "f.csv", strings.NewReader(""))
+		_, err := e.im.Submit(context.Background(), 1, c[0], c[1], "f.csv", strings.NewReader(""))
 		if !errors.Is(err, ErrUnknownImporter) {
 			t.Errorf("%v: err = %v", c, err)
 		}
 	}
-	if r, _ := e.im.Latest(context.Background()); r != nil || len(e.q.jobs) != 0 {
+	if r, _ := e.im.Latest(context.Background(), 1); r != nil || len(e.q.jobs) != 0 {
 		t.Fatalf("stored %+v %+v", r, e.q.jobs)
 	}
 }
@@ -525,17 +527,17 @@ func TestSubmitRefusesUnknownOrDisabledImporter(t *testing.T) {
 func TestSubmitBadInputIsErrBadFile(t *testing.T) {
 	e := newGenEnv(t)
 	e.bookImp.Err = fmt.Errorf("%w: missing column isbn", plugin.ErrBadInput)
-	_, err := e.im.Submit(context.Background(), "book", "books-csv", "f.csv", strings.NewReader(""))
+	_, err := e.im.Submit(context.Background(), 1, "book", "books-csv", "f.csv", strings.NewReader(""))
 	var bad *BadFileError
 	if !errors.Is(err, ErrBadFile) || !errors.Is(err, plugin.ErrBadInput) || !errors.As(err, &bad) || bad.Reason != "missing column isbn" {
 		t.Fatalf("err = %v", err)
 	}
 	// any other importer error is not a bad file
 	e.bookImp.Err = errors.New("disk on fire")
-	if _, err := e.im.Submit(context.Background(), "book", "books-csv", "f.csv", strings.NewReader("")); err == nil || errors.Is(err, ErrBadFile) {
+	if _, err := e.im.Submit(context.Background(), 1, "book", "books-csv", "f.csv", strings.NewReader("")); err == nil || errors.Is(err, ErrBadFile) {
 		t.Fatalf("err = %v", err)
 	}
-	if r, _ := e.im.Latest(context.Background()); r != nil {
+	if r, _ := e.im.Latest(context.Background(), 1); r != nil {
 		t.Fatalf("stored %+v", r)
 	}
 }
@@ -543,7 +545,7 @@ func TestSubmitBadInputIsErrBadFile(t *testing.T) {
 func TestSubmitKeepsOnlyTheFileName(t *testing.T) {
 	e := newGenEnv(t)
 	e.bookImp.Result = plugin.ParseResult{Entries: []plugin.ParsedEntry{bookEntry("1", "One", plugin.Planned, 0)}}
-	if _, err := e.im.Submit(context.Background(), "book", "books-csv", `C:\Users\me\..\export `+strings.Repeat("x", 300)+".csv", strings.NewReader("")); err != nil {
+	if _, err := e.im.Submit(context.Background(), 1, "book", "books-csv", `C:\Users\me\..\export `+strings.Repeat("x", 300)+".csv", strings.NewReader("")); err != nil {
 		t.Fatal(err)
 	}
 	if r := e.report(); strings.ContainsAny(r.Filename, `\/`) || !strings.HasPrefix(r.Filename, "export ") || len([]rune(r.Filename)) != 200 {
@@ -564,7 +566,7 @@ func TestLegacyImportIsFailedAndNotResumable(t *testing.T) {
 	if r.State != "failed" || !strings.Contains(r.Note, "created by an older version") || r.CanResume {
 		t.Fatalf("report: %+v", r)
 	}
-	if _, err := e.im.Resume(context.Background()); !errors.Is(err, ErrNothingToResume) {
+	if _, err := e.im.Resume(context.Background(), 1); !errors.Is(err, ErrNothingToResume) {
 		t.Fatalf("resume: %v", err)
 	}
 	if len(e.bookSrc.Looked()) != 0 {
@@ -610,7 +612,7 @@ func TestHandlerIgnoresMissingImportAndRejectsBadPayload(t *testing.T) {
 
 func TestLatestWithoutImportIsNil(t *testing.T) {
 	e := newGenEnv(t)
-	if r, err := e.im.Latest(context.Background()); r != nil || err != nil {
+	if r, err := e.im.Latest(context.Background(), 1); r != nil || err != nil {
 		t.Fatalf("%v %v", r, err)
 	}
 }
@@ -619,11 +621,11 @@ func TestReportOfImport(t *testing.T) {
 	e := newGenEnv(t)
 	e.bookImp.Result = plugin.ParseResult{Entries: []plugin.ParsedEntry{bookEntry("1", "One", plugin.Planned, 0)}}
 	id := e.submit("book", "books-csv")
-	r, err := e.im.Report(context.Background(), id)
+	r, err := e.im.Report(context.Background(), 1, id)
 	if err != nil || r == nil || r.ID != id || r.Total != 1 || r.Percent() != 0 {
 		t.Fatalf("%+v %v", r, err)
 	}
-	if r, err := e.im.Report(context.Background(), id+1); r != nil || err != nil {
+	if r, err := e.im.Report(context.Background(), 1, id+1); r != nil || err != nil {
 		t.Fatalf("missing: %+v %v", r, err)
 	}
 }
@@ -636,11 +638,11 @@ func TestSubmitWithOnlyRowsWithoutExternalIDIsErrNoRows(t *testing.T) {
 	a.ExternalIDs = nil
 	b.ExternalIDs = map[string]string{"isbn": " \n "}
 	e.bookImp.Result = plugin.ParseResult{Entries: []plugin.ParsedEntry{a, b}}
-	_, err := e.im.Submit(context.Background(), "book", "books-csv", "f.csv", strings.NewReader(""))
+	_, err := e.im.Submit(context.Background(), 1, "book", "books-csv", "f.csv", strings.NewReader(""))
 	if !errors.Is(err, ErrNoRows) {
 		t.Fatalf("err = %v, want ErrNoRows", err)
 	}
-	if r, _ := e.im.Latest(context.Background()); r != nil || len(e.q.jobs) != 0 {
+	if r, _ := e.im.Latest(context.Background(), 1); r != nil || len(e.q.jobs) != 0 {
 		t.Fatalf("stored %+v %+v", r, e.q.jobs)
 	}
 }
@@ -652,11 +654,11 @@ func TestSubmitRefusesImporterWhoseSourceIsMissing(t *testing.T) {
 	e := newGenEnv(t)
 	e.bookImp.Result = plugin.ParseResult{Entries: []plugin.ParsedEntry{bookEntry("1", "One", plugin.Planned, 0)}}
 	e.bookPlugin.Sources = map[string]plugin.Source{} // Source("books") is nil
-	_, err := e.im.Submit(context.Background(), "book", "books-csv", "f.csv", strings.NewReader(""))
+	_, err := e.im.Submit(context.Background(), 1, "book", "books-csv", "f.csv", strings.NewReader(""))
 	if !errors.Is(err, ErrSourceMissing) || !errors.Is(err, ErrUnknownImporter) {
 		t.Fatalf("err = %v, want ErrSourceMissing (an ErrUnknownImporter)", err)
 	}
-	if r, _ := e.im.Latest(context.Background()); r != nil || len(e.q.jobs) != 0 {
+	if r, _ := e.im.Latest(context.Background(), 1); r != nil || len(e.q.jobs) != 0 {
 		t.Fatalf("stored %+v %+v", r, e.q.jobs)
 	}
 }
@@ -861,7 +863,7 @@ func TestMalformedJobPayloadDoesNotBlockImports(t *testing.T) {
 	}
 	id := e.submit("book", "books-csv")
 	var active *ActiveError
-	if _, err := e.im.Submit(context.Background(), "book", "books-csv", "again.csv", strings.NewReader("x")); !errors.As(err, &active) {
+	if _, err := e.im.Submit(context.Background(), 1, "book", "books-csv", "again.csv", strings.NewReader("x")); !errors.As(err, &active) {
 		t.Fatalf("second submit while one is pending: %v, want *ActiveError", err)
 	}
 	if err := e.run("book", id); err != nil {
@@ -1123,7 +1125,7 @@ func TestImportUpdateNotesInactiveProgress(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.pctImp.AccountRows = []plugin.ParsedEntry{bookEntry("781", "Percent Book", plugin.Completed, 50)}
-	id, err := e.im.SubmitAccount(context.Background(), "ebook", "books-csv", "someone", ModeAlways)
+	id, err := e.im.SubmitAccount(context.Background(), 1, "ebook", "books-csv", "someone", ModeAlways)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1216,8 +1218,9 @@ func newTitleEnvWith(t *testing.T, searchOnly bool) (*genEnv, *titleSource, *plu
 	if err := e.reg.Register(bk); err != nil {
 		t.Fatal(err)
 	}
-	e.lib = library.New(d, e.reg).For(1)
-	e.im = New(Deps{DB: d, Library: e.lib, Registry: e.reg, Queue: e.q,
+	e.store = library.New(d, e.reg)
+	e.lib = e.store.For(1)
+	e.im = New(Deps{DB: d, Library: e.store, Registry: e.reg, Queue: e.q,
 		SyncJobs: map[string]func(int64, int64) (string, any){"book": jobs.SyncJobFor("book")},
 		Now:      e.clk.now, Sleep: e.clk.sleep})
 	e.bookPlugin = bk
@@ -1411,7 +1414,7 @@ func TestTitleResolveExistingItemUpdated(t *testing.T) {
 			}
 			src.details["w1"] = titledData("w1", "Heat", 1995)
 			imp.Result = plugin.ParseResult{Entries: []plugin.ParsedEntry{shelfEntry("/film/heat/", "Heat", 1995)}}
-			id, err := e.im.SubmitMode(context.Background(), "book", "shelf-csv", "file.csv", c.mode, strings.NewReader("x"))
+			id, err := e.im.SubmitMode(context.Background(), 1, "book", "shelf-csv", "file.csv", c.mode, strings.NewReader("x"))
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -121,7 +121,7 @@ func newEnvWith(t *testing.T, mk func(es plugin.EnabledStore) *plugin.Registry) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	imports := importer.New(importer.Deps{DB: d, Library: e.lib, Registry: e.reg, Queue: e.jobs, SyncJobs: testSyncJobs()})
+	imports := importer.New(importer.Deps{DB: d, Library: library.New(d, e.reg), Registry: e.reg, Queue: e.jobs, SyncJobs: testSyncJobs()})
 	e.srv, e.h = newServer(Deps{
 		Imports:  imports,
 		Settings: e.set, Jobs: e.jobs, SyncJobs: testSyncJobs(), CoverJobs: testCoverJobs(), ScheduleJobs: testScheduleJobs(), RefreshJobs: jobs.RefreshJobFor, CoversDir: e.covers, DataDir: filepath.Dir(e.covers),

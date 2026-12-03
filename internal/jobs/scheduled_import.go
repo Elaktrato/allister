@@ -28,7 +28,7 @@ type ScheduledImportPayload struct {
 
 // ImportScheduler is the part of the import runner the job calls.
 type ImportScheduler interface {
-	SubmitAccount(ctx context.Context, pluginID, importerID, account, mode string) (int64, error)
+	SubmitAccount(ctx context.Context, userID int64, pluginID, importerID, account, mode string) (int64, error)
 }
 
 // ScheduledQueue schedules the job's next round.
@@ -45,9 +45,9 @@ type ScheduledImportDeps struct {
 	// Now replaces time.Now (tests); nil gets the real clock.
 	Now  func() time.Time
 	Logf func(format string, args ...any)
-	// Failed, when set, hears of a round that could not start (the import
-	// runner's SubmitFailed decides what is worth a notification).
-	Failed func(pluginID string, err error)
+	// Failed, when set, hears of a user's round that could not start (the
+	// import runner's SubmitFailed decides what is worth a notification).
+	Failed func(userID int64, pluginID string, err error)
 }
 
 // scheduleInterval is the time between two rounds; 0 means off.
@@ -65,8 +65,8 @@ func scheduleInterval(schedule string) time.Duration {
 // round (another import is active, the account is unknown, the source is
 // down) is logged and handed to Failed, and the next round is still
 // scheduled; the chain only ends when the schedule is turned off or no
-// account is stored. A round reads the settings of the payload's user; a
-// payload without a user fails at once.
+// account is stored. A round reads the settings of the payload's user and
+// imports into that user's library; a payload without a user fails at once.
 func ScheduledImport(deps ScheduledImportDeps) Handler {
 	now := deps.Now
 	if now == nil {
@@ -94,10 +94,10 @@ func ScheduledImport(deps ScheduledImportDeps) Handler {
 			return nil // nothing stored: saving the settings starts the chain again
 		}
 		mode := st.ImportMode(ctx, p.PluginID, p.ImporterID)
-		if _, err := deps.Imports.SubmitAccount(ctx, p.PluginID, p.ImporterID, account, mode); err != nil {
+		if _, err := deps.Imports.SubmitAccount(ctx, p.UserID, p.PluginID, p.ImporterID, account, mode); err != nil {
 			logf("scheduled import %s/%s: %v", p.PluginID, p.ImporterID, err)
 			if deps.Failed != nil {
-				deps.Failed(p.PluginID, err)
+				deps.Failed(p.UserID, p.PluginID, err)
 			}
 		}
 		return deps.Queue.EnqueueAt(ctx, KindScheduledImport, p, now().Add(every))

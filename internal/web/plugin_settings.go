@@ -571,7 +571,7 @@ func (s *server) postPluginImport(w http.ResponseWriter, r *http.Request) {
 				log.Printf("settings %s: schedule import: %v", m.ID, err)
 			}
 		}
-		_, err := s.deps.Imports.SubmitAccount(ctx, m.ID, impID, account, mode)
+		_, err := s.deps.Imports.SubmitAccount(ctx, auth.OwnerID, m.ID, impID, account, mode)
 		var active *importer.ActiveError
 		switch {
 		case errors.As(err, &active):
@@ -594,7 +594,7 @@ func (s *server) postPluginImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
-	_, err = s.deps.Imports.SubmitMode(ctx, m.ID, impID, fh.Filename, mode, f)
+	_, err = s.deps.Imports.SubmitMode(ctx, auth.OwnerID, m.ID, impID, fh.Filename, mode, f)
 	var bad *importer.BadFileError
 	var active *importer.ActiveError
 	switch {

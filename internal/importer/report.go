@@ -54,28 +54,29 @@ func (r *Report) Percent() int {
 	return r.Processed * 100 / r.Total
 }
 
-// Latest reconciles stalled imports and returns the report of the most
-// recent import, or nil, nil.
-func (r *Runner) Latest(ctx context.Context) (*Report, error) {
+// Latest reconciles stalled imports and returns the report of the user's
+// most recent import, or nil, nil.
+func (r *Runner) Latest(ctx context.Context, userID int64) (*Report, error) {
 	if err := r.Reconcile(ctx); err != nil {
 		return nil, err
 	}
 	var id int64
-	err := r.d.DB.QueryRowContext(ctx, `SELECT id FROM imports ORDER BY id DESC LIMIT 1`).Scan(&id)
+	err := r.d.DB.QueryRowContext(ctx, `SELECT id FROM imports WHERE user_id = ? ORDER BY id DESC LIMIT 1`, userID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("latest import: %w", err)
 	}
-	return r.Report(ctx, id)
+	return r.Report(ctx, userID, id)
 }
 
-// Report returns the report of import id, or nil, nil when there is none.
-func (r *Runner) Report(ctx context.Context, id int64) (*Report, error) {
+// Report returns the report of the user's import id, or nil, nil when the
+// user has no such import.
+func (r *Runner) Report(ctx context.Context, userID, id int64) (*Report, error) {
 	var rep Report
 	err := r.d.DB.QueryRowContext(ctx, `SELECT id, plugin_id, importer_id, filename, state, total, ignored, COALESCE(note, '')
-		FROM imports WHERE id = ?`, id).
+		FROM imports WHERE id = ? AND user_id = ?`, id, userID).
 		Scan(&rep.ID, &rep.PluginID, &rep.ImporterID, &rep.Filename, &rep.State, &rep.Total, &rep.Ignored, &rep.Note)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -121,13 +122,13 @@ func (r *Runner) Report(ctx context.Context, id int64) (*Report, error) {
 		return nil, err
 	}
 
-	if rep.UnmatchedRows, err = r.items(ctx, rep.ID, outcomeUnmatched); err != nil {
+	if rep.UnmatchedRows, err = r.items(ctx, userID, rep.ID, outcomeUnmatched); err != nil {
 		return nil, err
 	}
-	if rep.FailedRows, err = r.items(ctx, rep.ID, outcomeFailed); err != nil {
+	if rep.FailedRows, err = r.items(ctx, userID, rep.ID, outcomeFailed); err != nil {
 		return nil, err
 	}
-	if rep.SkippedRows, err = r.items(ctx, rep.ID, outcomeSkipped); err != nil {
+	if rep.SkippedRows, err = r.items(ctx, userID, rep.ID, outcomeSkipped); err != nil {
 		return nil, err
 	}
 	rep.MoreUnmatched = max(0, rep.Unmatched-len(rep.UnmatchedRows))
@@ -165,10 +166,12 @@ func (r *Runner) eta(ctx context.Context, rep *Report) (time.Duration, error) {
 	return time.Duration(n) * time.Minute / time.Duration(ref.srcInfo.RequestsPerMinute), nil
 }
 
-func (r *Runner) items(ctx context.Context, importID int64, outcome string) ([]Item, error) {
+// items lists the rows of the user's import with the outcome; a saved item
+// is only joined when it is the user's.
+func (r *Runner) items(ctx context.Context, userID, importID int64, outcome string) ([]Item, error) {
 	rows, err := r.d.DB.QueryContext(ctx, `SELECT r.title, r.message, COALESCE(r.item_id, 0), COALESCE(i.source_id, ''), COALESCE(i.kind, '')
-		FROM import_rows r LEFT JOIN items i ON i.id = r.item_id
-		WHERE r.import_id=? AND r.outcome=? ORDER BY r.seq LIMIT ?`, importID, outcome, listCap)
+		FROM import_rows r LEFT JOIN items i ON i.id = r.item_id AND i.user_id = ?
+		WHERE r.import_id=? AND r.outcome=? ORDER BY r.seq LIMIT ?`, userID, importID, outcome, listCap)
 	if err != nil {
 		return nil, fmt.Errorf("import report: %w", err)
 	}

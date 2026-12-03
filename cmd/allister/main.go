@@ -166,9 +166,16 @@ func run() error {
 	queue.Register(jobs.KindSequelCheck, jobs.SequelCheck(syncDeps))
 	queue.Register(jobs.KindSchedule, jobs.Schedule(jobs.ScheduleDeps{Library: libStore, Registry: registry}))
 	syncJobsByPlugin := syncJobs(registry)
+	// imports belong to a user and save into that user's library
 	imports := importer.New(importer.Deps{
-		DB: database, Library: lib, Registry: registry, Queue: queue, SyncJobs: syncJobsByPlugin, Settings: settingsStore,
-		Notify: notifyAs(notify.Import),
+		DB: database, Library: libStore, Registry: registry, Queue: queue, SyncJobs: syncJobsByPlugin, Settings: settingsRoot,
+		// the notifier delivers the owner's notifications only until it
+		// takes the user; another user's import says nothing
+		Notify: func(userID int64, title, message string) {
+			if userID == auth.OwnerID {
+				notifyAs(notify.Import)(title, message)
+			}
+		},
 	})
 	queue.Register(importer.KindRun, imports.Handler())
 	queue.Register(jobs.KindScheduledImport, jobs.ScheduledImport(jobs.ScheduledImportDeps{

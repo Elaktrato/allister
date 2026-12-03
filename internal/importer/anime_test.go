@@ -209,7 +209,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e.lib = library.New(d, e.reg).For(1)
-	e.im = New(Deps{DB: d, Library: e.lib, Registry: e.reg, Queue: e.q,
+	e.im = New(Deps{DB: d, Library: library.New(d, e.reg), Registry: e.reg, Queue: e.q,
 		SyncJobs: map[string]func(int64, int64) (string, any){animeID: jobs.SyncJobFor(animeID)},
 		Now:      e.clk.now, Sleep: e.clk.sleep})
 	return e
@@ -232,7 +232,7 @@ func csvOf(rows ...string) string {
 }
 
 func (e *env) submitAs(name, content string) (int64, error) {
-	return e.im.Submit(context.Background(), animeID, yamtrackID, name, strings.NewReader(content))
+	return e.im.Submit(context.Background(), 1, animeID, yamtrackID, name, strings.NewReader(content))
 }
 
 func (e *env) submit(content string) int64 {
@@ -255,7 +255,7 @@ func (e *env) runCtx(ctx context.Context, id int64) error {
 
 func (e *env) report() *Report {
 	e.t.Helper()
-	r, err := e.im.Latest(context.Background())
+	r, err := e.im.Latest(context.Background(), 1)
 	if err != nil || r == nil {
 		e.t.Fatalf("latest: %v %v", r, err)
 	}
@@ -663,7 +663,7 @@ func TestImportCancelStopsAtNextRow(t *testing.T) {
 	id := e.submit(csvOf("1|One|Planning||0", "2|Two|Planning||0", "3|Three|Planning||0"))
 	e.res.fn = func(mal string, n int) (anilist.Media, error) {
 		if mal == "1" {
-			if err := e.im.Cancel(context.Background()); err != nil {
+			if err := e.im.Cancel(context.Background(), 1); err != nil {
 				t.Error(err)
 			}
 		}
@@ -726,7 +726,7 @@ func TestSubmitAllowsOnlyOneActiveImport(t *testing.T) {
 		t.Errorf("second job enqueued")
 	}
 	// once finished (or cancelled) a new upload is fine
-	if err := e.im.Cancel(context.Background()); err != nil {
+	if err := e.im.Cancel(context.Background(), 1); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.submitAs("again.csv", csvOf("2|Two|Planning||0")); err != nil {
@@ -848,7 +848,7 @@ func TestSubmitAfterReconcileIsRaceSafe(t *testing.T) {
 	}
 	// readers reconciling at the same time must not fail a freshly submitted import
 	for i := 0; i < 20; i++ {
-		e.im.Latest(context.Background())
+		e.im.Latest(context.Background(), 1)
 	}
 	wg.Wait()
 	ok, active := 0, 0
@@ -896,7 +896,7 @@ func TestResumeEnqueuesNewJobAndProcessesOnlyPendingRows(t *testing.T) {
 	limited = false
 	mu.Unlock()
 	e.res.reset()
-	rid, err := e.im.Resume(context.Background())
+	rid, err := e.im.Resume(context.Background(), 1)
 	if err != nil || rid != id {
 		t.Fatalf("resume: %d %v", rid, err)
 	}
@@ -922,31 +922,31 @@ func TestResumeEnqueuesNewJobAndProcessesOnlyPendingRows(t *testing.T) {
 
 func TestResumeCancelledImportAndRefusals(t *testing.T) {
 	e := newEnv(t)
-	if _, err := e.im.Resume(context.Background()); !errors.Is(err, ErrNothingToResume) {
+	if _, err := e.im.Resume(context.Background(), 1); !errors.Is(err, ErrNothingToResume) {
 		t.Fatalf("no import: %v", err)
 	}
 	id := e.submit(csvOf("1|One|Planning||0"))
 	// active: refused with the active import's id
-	_, err := e.im.Resume(context.Background())
+	_, err := e.im.Resume(context.Background(), 1)
 	var active *ActiveError
 	if !errors.As(err, &active) || active.ID != id {
 		t.Fatalf("active: %v", err)
 	}
-	e.im.Cancel(context.Background())
+	e.im.Cancel(context.Background(), 1)
 	if !e.report().CanResume {
 		t.Fatal("cancelled import with pending rows must be resumable")
 	}
-	if _, err := e.im.Resume(context.Background()); err != nil {
+	if _, err := e.im.Resume(context.Background(), 1); err != nil {
 		t.Fatalf("resume cancelled: %v", err)
 	}
 	e.run(id)
 	// finished: nothing to resume
-	if _, err := e.im.Resume(context.Background()); !errors.Is(err, ErrNothingToResume) {
+	if _, err := e.im.Resume(context.Background(), 1); !errors.Is(err, ErrNothingToResume) {
 		t.Fatalf("done import: %v", err)
 	}
 	// only the latest import can be resumed, and not while a newer one is active
 	e.submit(csvOf("2|Two|Planning||0"))
-	if _, err := e.im.Resume(context.Background()); !errors.Is(err, ErrActive) {
+	if _, err := e.im.Resume(context.Background(), 1); !errors.Is(err, ErrActive) {
 		t.Fatalf("newer active: %v", err)
 	}
 }
@@ -961,7 +961,7 @@ func TestRetryNoteIsSetWhileWaitingAndClearedAfter(t *testing.T) {
 	}
 	var notes []string
 	e.clk.onSleep = func() {
-		if r, _ := e.im.Latest(context.Background()); r != nil && r.Note != "" {
+		if r, _ := e.im.Latest(context.Background(), 1); r != nil && r.Note != "" {
 			notes = append(notes, r.Note)
 		}
 	}
@@ -982,7 +982,7 @@ func TestCancelDuringRetryLoopStopsBeforeNextAttempt(t *testing.T) {
 	e.res.fn = func(string, int) (anilist.Media, error) {
 		return anilist.Media{}, fmt.Errorf("x: %w", anilist.ErrRateLimited)
 	}
-	e.clk.onSleep = func() { e.im.Cancel(context.Background()) }
+	e.clk.onSleep = func() { e.im.Cancel(context.Background(), 1) }
 	id := e.submit(csvOf("1|One|Planning||0", "2|Two|Planning||0"))
 	if err := e.run(id); err != nil {
 		t.Fatalf("err = %v", err)

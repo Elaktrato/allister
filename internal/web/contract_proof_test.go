@@ -100,7 +100,7 @@ func newProofEnv(t *testing.T, mod ...func(book, tv *plugintest.Plugin, bc, tc *
 		syncJobs[m.ID] = jobs.SyncJobFor(m.ID)
 	}
 	q := dbJobs{e.jobs, pe.queue}
-	pe.imports = importer.New(importer.Deps{DB: d, Library: e.lib, Registry: e.reg, Queue: q, SyncJobs: syncJobs,
+	pe.imports = importer.New(importer.Deps{DB: d, Library: store, Registry: e.reg, Queue: q, SyncJobs: syncJobs,
 		Sleep: func(ctx context.Context, _ time.Duration) error { return ctx.Err() }, Logf: t.Logf})
 	pe.queue.Register(importer.KindRun, pe.imports.Handler())
 	e.srv, e.h = newServer(Deps{
