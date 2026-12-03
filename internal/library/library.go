@@ -119,8 +119,9 @@ type Store struct {
 // New returns the library root that validates against the manifests in reg.
 func New(db *sql.DB, reg *plugin.Registry) *Store { return &Store{db: db, reg: reg} }
 
-// For returns the view of one user's library. It is never nil; a view for a
-// userID <= 0 is valid but owns nothing, so it fails closed.
+// For returns the view of one user's library. It is never nil. A view for a
+// userID <= 0 will own nothing once the library is ported to the user scope
+// (reads see no rows, writes fail); until then the methods do not look at it.
 func (s *Store) For(userID int64) *Library {
 	return &Library{db: s.db, reg: s.reg, userID: userID}
 }

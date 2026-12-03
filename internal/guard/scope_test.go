@@ -1,5 +1,21 @@
 package guard
 
+// The scope guard: SQL text in production code that names a table carrying
+// user_id must bind a user for every reference to such a table.
+//
+// Known limits (each pinned by a planted case in TestScopeScannerLimits):
+//   - A query that touches only child tables (entries, runs, ...) is invisible
+//     by design: children inherit the user through their parent, and the
+//     library's ownership checks protect them.
+//   - Table names that come from a variable, a constant of another package or
+//     a fmt.Sprintf argument are not seen (the text has no table name).
+//   - Fragments joined at run time (strings.Join, appends) are judged one
+//     string at a time, so a complete query split over strings fails safe: the
+//     fragment naming the table is reported.
+//   - Only conditions of the form <alias-or-table>.user_id = <bound value> (or
+//     user_id IN (bound values)) cover a reference. A Go-side operand (such as
+//     l.userID) is folded to a placeholder.
+
 import (
 	"go/ast"
 	"go/parser"
@@ -41,15 +57,126 @@ var crossUserSQL = map[string]string{
 type offence struct{ File, Func, Table, SQL string }
 
 var (
-	sqlWord    = regexp.MustCompile(`\b(SELECT|INSERT|UPDATE|DELETE|WHERE|JOIN|FROM)\b`)
-	tableRef   = regexp.MustCompile(`(?i)\b(?:FROM|JOIN|INTO|UPDATE)\s+(` + strings.Join(scopedTables, "|") + `)\b`)
-	scopeCond  = regexp.MustCompile(`(?i)\buser_id\s*(?:=|in\b|is\b)`)
-	scopeRight = regexp.MustCompile(`=\s*(?:\w+\.)?user_id\b`)
-	scopeIns   = regexp.MustCompile(`(?i)\bINSERT\s+INTO\s+(?:` + strings.Join(scopedTables, "|") + `)\s*\([^)]*\buser_id\b`)
+	tblAlt    = strings.Join(scopedTables, "|")
+	bound     = `(?:\?\d*|:\w+|\$\d+|@\w+)`
+	stmtRe    = regexp.MustCompile(`(?is)\bselect\b.*\bfrom\b|\binsert\s+(?:or\s+\w+\s+)?into\s+\w+\s*(?:\(|values\b|select\b|default\b)|\bupdate\s+(?:or\s+\w+\s+)?\w+(?:\s+(?:as\s+)?\w+)?\s+set\b|\bdelete\s+from\s+\w+|\b(?:where|join)\b`)
+	fromRef   = regexp.MustCompile(`(?i)\b(?:from|join)\s+(` + tblAlt + `)\b(?:\s+(?:as\s+)?(\w+))?`)
+	updRef    = regexp.MustCompile(`(?i)\bupdate\s+(?:or\s+\w+\s+)?(` + tblAlt + `)\b(?:\s+(?:as\s+)?(\w+))?`)
+	commaRef  = regexp.MustCompile(`(?i),\s*(` + tblAlt + `)\b(?:\s+(?:as\s+)?(\w+))?`)
+	insRef    = regexp.MustCompile(`(?is)\binsert\s+(?:or\s+\w+\s+)?into\s+(` + tblAlt + `)\b\s*(?:\(([^)]*)\))?`)
+	setClause = regexp.MustCompile(`(?is)\bset\b.*?(?:\bwhere\b|$)`)
+	condEq    = regexp.MustCompile(`(?i)(?:\b(\w+)\.)?\buser_id\s*=\s*` + bound)
+	condEqRev = regexp.MustCompile(`(?i)` + bound + `\s*=\s*(?:(\w+)\.)?\buser_id\b`)
+	condIn    = regexp.MustCompile(`(?i)(?:\b(\w+)\.)?\buser_id\s+in\s*\(\s*` + bound + `(?:\s*,\s*` + bound + `)*\s*\)`)
+	userIDCol = regexp.MustCompile(`(?i)\buser_id\b`)
+	nonAlias  = map[string]bool{"where": true, "join": true, "on": true, "left": true, "right": true, "inner": true, "outer": true, "cross": true, "natural": true, "set": true, "order": true, "group": true, "limit": true, "using": true, "union": true, "values": true, "select": true, "having": true, "returning": true, "default": true, "except": true, "intersect": true, "window": true}
 )
 
+// scopedRef is one reference to a scoped table in a SQL text; key is its
+// alias, or the table name when it has none.
+type scopedRef struct {
+	table, key string
+	covered    bool
+}
+
+func refKey(table, alias string) string {
+	if alias != "" && !nonAlias[strings.ToLower(alias)] {
+		return strings.ToLower(alias)
+	}
+	return strings.ToLower(table)
+}
+
+// sqlOffence reports whether text is SQL with a reference to a scoped table
+// that no bound user condition covers; it returns the uncovered table names.
+func sqlOffence(text string) (string, bool) {
+	if !stmtRe.MatchString(text) {
+		return "", false
+	}
+	var refs []*scopedRef
+	for _, m := range fromRef.FindAllStringSubmatch(text, -1) {
+		refs = append(refs, &scopedRef{table: strings.ToLower(m[1]), key: refKey(m[1], m[2])})
+	}
+	for _, m := range updRef.FindAllStringSubmatch(text, -1) {
+		refs = append(refs, &scopedRef{table: strings.ToLower(m[1]), key: refKey(m[1], m[2])})
+	}
+	// comma joins: only inside a FROM list (a FROM with no WHERE, SELECT, ON,
+	// SET or VALUES between it and the comma)
+	for _, ix := range commaRef.FindAllStringSubmatchIndex(text, -1) {
+		before := strings.ToLower(text[:ix[0]])
+		f := strings.LastIndex(before, "from")
+		if f < 0 || regexp.MustCompile(`\b(?:where|select|on|set|values)\b`).MatchString(before[f:]) {
+			continue
+		}
+		alias := ""
+		if ix[4] >= 0 {
+			alias = text[ix[4]:ix[5]]
+		}
+		refs = append(refs, &scopedRef{table: strings.ToLower(text[ix[2]:ix[3]]), key: refKey(text[ix[2]:ix[3]], alias)})
+	}
+	// an INSERT is covered by naming user_id in its column list
+	for _, m := range insRef.FindAllStringSubmatch(text, -1) {
+		if !userIDCol.MatchString(m[2]) {
+			refs = append(refs, &scopedRef{table: strings.ToLower(m[1]), key: strings.ToLower(m[1])})
+		}
+	}
+	if len(refs) == 0 {
+		return "", false
+	}
+	// conditions: the SET clause of an UPDATE is not one
+	cond := setClause.ReplaceAllStringFunc(text, func(m string) string {
+		if strings.HasSuffix(strings.ToLower(strings.TrimRight(m, " \t\r\n")), "where") {
+			return " WHERE "
+		}
+		return " "
+	})
+	var quals []string
+	for _, re := range []*regexp.Regexp{condEq, condEqRev, condIn} {
+		for _, m := range re.FindAllStringSubmatch(cond, -1) {
+			quals = append(quals, strings.ToLower(m[1]))
+		}
+	}
+	// each condition covers one reference: a qualified one the reference
+	// with that alias or table name, an unqualified one any
+	used := make([]bool, len(quals))
+	for i, q := range quals {
+		if q == "" {
+			continue
+		}
+		for _, r := range refs {
+			if !r.covered && r.key == q {
+				r.covered, used[i] = true, true
+				break
+			}
+		}
+	}
+	for i, q := range quals {
+		if q != "" || used[i] {
+			continue
+		}
+		for _, r := range refs {
+			if !r.covered {
+				r.covered = true
+				break
+			}
+		}
+	}
+	seen := map[string]bool{}
+	var names []string
+	for _, r := range refs {
+		if !r.covered && !seen[r.table] {
+			seen[r.table] = true
+			names = append(names, r.table)
+		}
+	}
+	if len(names) == 0 {
+		return "", false
+	}
+	sort.Strings(names)
+	return strings.Join(names, ","), true
+}
+
 // foldString folds e into one text: string literals, + chains and
-// identifiers naming string constants. Any other operand becomes one space.
+// identifiers naming string constants. Any other operand becomes a bound-value placeholder.
 // ok is false when e holds no string at all.
 func foldString(e ast.Expr, consts map[string]string) (string, bool) {
 	switch x := e.(type) {
@@ -75,10 +202,10 @@ func foldString(e ast.Expr, consts map[string]string) (string, bool) {
 			return "", false
 		}
 		if !lok {
-			l = " "
+			l = " ? "
 		}
 		if !rok {
-			r = " "
+			r = " ? "
 		}
 		return l + r, true
 	}
@@ -133,33 +260,6 @@ func funcName(fd *ast.FuncDecl) string {
 	}
 }
 
-// sqlOffence reports whether text is SQL that names more scoped tables than
-// it has user conditions; it returns the table names it names.
-func sqlOffence(text string) (string, bool) {
-	if !sqlWord.MatchString(text) {
-		return "", false
-	}
-	refs := tableRef.FindAllStringSubmatch(text, -1)
-	if len(refs) == 0 {
-		return "", false
-	}
-	mentions := len(scopeCond.FindAllString(text, -1)) + len(scopeRight.FindAllString(text, -1)) + len(scopeIns.FindAllString(text, -1))
-	if mentions >= len(refs) {
-		return "", false
-	}
-	seen := map[string]bool{}
-	var names []string
-	for _, r := range refs {
-		n := strings.ToLower(r[1])
-		if !seen[n] {
-			seen[n] = true
-			names = append(names, n)
-		}
-	}
-	sort.Strings(names)
-	return strings.Join(names, ","), true
-}
-
 // scopeOffences returns the SQL strings of files (one package, token file
 // set fset) that touch a user table without a user_id condition.
 func scopeOffences(fset *token.FileSet, files []*ast.File, consts map[string]string) []offence {
@@ -167,7 +267,8 @@ func scopeOffences(fset *token.FileSet, files []*ast.File, consts map[string]str
 	for _, f := range files {
 		file := fset.Position(f.Pos()).Filename
 		scan := func(unit string, n ast.Node) {
-			ast.Inspect(n, func(n ast.Node) bool {
+			var walk func(n ast.Node) bool
+			walk = func(n ast.Node) bool {
 				e, ok := n.(ast.Expr)
 				if !ok {
 					return true
@@ -184,8 +285,31 @@ func scopeOffences(fset *token.FileSet, files []*ast.File, consts map[string]str
 				if tbl, bad := sqlOffence(text); bad {
 					out = append(out, offence{File: file, Func: unit, Table: tbl, SQL: text})
 				}
+				// the string parts are folded; calls and other operands inside the
+				// chain are still inspected
+				if be, ok := e.(*ast.BinaryExpr); ok {
+					var leaves func(x ast.Expr)
+					leaves = func(x ast.Expr) {
+						switch y := x.(type) {
+						case *ast.BinaryExpr:
+							if y.Op == token.ADD {
+								leaves(y.X)
+								leaves(y.Y)
+								return
+							}
+						case *ast.ParenExpr:
+							leaves(y.X)
+							return
+						case *ast.BasicLit, *ast.Ident:
+							return
+						}
+						ast.Inspect(x, walk)
+					}
+					leaves(be)
+				}
 				return false
-			})
+			}
+			ast.Inspect(n, walk)
 		}
 		for _, d := range f.Decls {
 			switch x := d.(type) {
@@ -376,6 +500,69 @@ func TestScopedTablesCarryUserID(t *testing.T) {
 	for _, s := range scopedTables {
 		if !carries[s] {
 			t.Errorf("scopedTables lists %s, which has no user_id column", s)
+		}
+	}
+}
+
+func TestScopeCountsPerTableConditions(t *testing.T) {
+	cases := []struct {
+		name, sql string
+		want      int
+	}{
+		{"lower-case keywords", "select id from items where id = ?", 1},
+		{"lower-case scoped", "select id from items where user_id = ? and id = ?", 0},
+		{"comma join, second table uncovered", "SELECT 1 FROM goals g, items i WHERE g.user_id = ?", 1},
+		{"comma join, both covered", "SELECT 1 FROM goals g, items i WHERE g.user_id = ?1 AND i.user_id = ?1", 0},
+		{"join equality does not count", "SELECT 1 FROM series s JOIN items i ON i.user_id = s.user_id WHERE s.user_id = ?", 1},
+		{"same condition twice for one table", "SELECT 1 FROM series s JOIN items i ON i.id = s.linked_item_id WHERE s.user_id = ? AND s.user_id = ?", 1},
+		{"condition on a non-scoped table", "SELECT 1 FROM items i JOIN entries e ON e.item_id = i.id WHERE e.user_id = ?", 1},
+		{"is not null", "SELECT 1 FROM items WHERE user_id IS NOT NULL", 1},
+		{"literal number", "SELECT 1 FROM items WHERE user_id = 0", 1},
+		{"set user_id", "UPDATE items SET user_id = ? WHERE id = ?", 1},
+		{"update scoped", "UPDATE items SET title = ? WHERE user_id = ? AND id = ?", 0},
+		{"in list", "SELECT 1 FROM items WHERE user_id IN (?, ?)", 0},
+		{"in subselect is not bound", "SELECT 1 FROM items WHERE user_id IN (SELECT id FROM users)", 1},
+		{"named and numbered binds", "SELECT 1 FROM items WHERE user_id = :uid UNION ALL SELECT 1 FROM goals WHERE user_id = $1", 0},
+		{"reversed", "SELECT 1 FROM items WHERE ? = user_id", 0},
+		{"go-side value", "package p\nfunc F(l L) { _ = \"SELECT id FROM items WHERE user_id = \" + strconv.FormatInt(l.userID, 10) }", 0},
+		{"insert without user column", "INSERT INTO lists(name) VALUES (?)", 1},
+		{"insert with user column", "INSERT INTO lists(user_id, name) VALUES (?, ?)", 0},
+		{"alias covers by alias", "SELECT 1 FROM items AS i WHERE i.user_id = ?", 0},
+		{"table name does not cover an alias", "SELECT 1 FROM items i JOIN series s ON s.id = i.id WHERE items.user_id = ? AND s.user_id = ?", 1},
+	}
+	for _, c := range cases {
+		src := c.sql
+		if !strings.HasPrefix(src, "package") {
+			src = "package p\nfunc F() { _ = `" + src + "` }"
+		}
+		if got := scanSource(t, src); len(got) != c.want {
+			t.Errorf("%s: %d offences %+v, want %d", c.name, len(got), got, c.want)
+		}
+	}
+}
+
+func TestScopeScannerChecksCallsInsideChains(t *testing.T) {
+	got := scanSource(t, "package p\nfunc F() { _ = \"SELECT id FROM items WHERE \" + helper(\"DELETE FROM goals WHERE id = ?\") }")
+	if len(got) != 2 {
+		t.Fatalf("want 2 offences (outer and the call argument), got %+v", got)
+	}
+}
+
+// TestScopeScannerLimits pins the documented limits of the scanner.
+func TestScopeScannerLimits(t *testing.T) {
+	cases := []struct {
+		name, src string
+		want      int
+	}{
+		{"child-table-only query is invisible", "package p\nfunc F() { _ = `SELECT * FROM entries WHERE item_id = ?` }", 0},
+		{"table from a variable", "package p\nfunc F(tbl string) { _ = \"SELECT id FROM \" + tbl + \" WHERE id = ?\" }", 0},
+		{"table from another package's const", "package p\nfunc F() { _ = \"DELETE FROM \" + other.Table + \" WHERE id = ?\" }", 0},
+		{"table as a Sprintf argument", "package p\nfunc F() { _ = fmt.Sprintf(\"SELECT id FROM %s WHERE id = ?\", \"items\") }", 0},
+		{"strings.Join fragments are judged separately (fails safe)", "package p\nfunc F() { _ = strings.Join([]string{\"SELECT id FROM items\", \"WHERE user_id = ?\"}, \" \") }", 1},
+	}
+	for _, c := range cases {
+		if got := scanSource(t, c.src); len(got) != c.want {
+			t.Errorf("%s: %d offences %+v, want %d", c.name, len(got), got, c.want)
 		}
 	}
 }
