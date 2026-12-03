@@ -60,3 +60,7 @@ func setupGoose() error {
 	goose.SetLogger(goose.NopLogger())
 	return goose.SetDialect("sqlite3")
 }
+
+// GoMigrationNames are the Go migrations registered with goose, named like
+// the SQL files.
+func GoMigrationNames() []string { return []string{"00029_user_scope.go"} }

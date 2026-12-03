@@ -57,7 +57,7 @@ func (l *Library) ConvertToSource(ctx context.Context, itemID int64, d plugin.It
 	if p.source == manualSource {
 		return invalid("the match target needs a source other than manual")
 	}
-	if existing, err := identityOwner(ctx, tx, pluginID, kindKey, p.source, p.sourceID); err != nil {
+	if existing, err := identityOwner(ctx, tx, l.userID, pluginID, kindKey, p.source, p.sourceID); err != nil {
 		return fmt.Errorf("convert item: %w", err)
 	} else if existing != 0 {
 		return &AlreadySavedError{ExistingID: existing}

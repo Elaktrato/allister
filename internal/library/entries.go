@@ -275,7 +275,7 @@ func (l *Library) AddToList(ctx context.Context, pluginID, kind string, d plugin
 		return 0, fmt.Errorf("add to list: %w", err)
 	}
 	defer tx.Rollback()
-	id, err := insertItem(ctx, tx, pluginID, kind, d, o.syncState, p)
+	id, err := insertItem(ctx, tx, l.userID, pluginID, kind, d, o.syncState, p)
 	if err != nil {
 		return 0, err
 	}

@@ -32,7 +32,9 @@ var pendingScope = map[string]string{
 // crossUserSQL lists the few statements that deliberately span users (cover
 // reference sweep, user deletion, admin counts). Key "<file>:<Func>" or
 // "<file>"; the value is the reason.
-var crossUserSQL = map[string]string{}
+var crossUserSQL = map[string]string{
+	"internal/db/migrate_00029_user_scope.go": "migration copies whole tables",
+}
 
 // offence is one SQL text that names a user table more often than it
 // constrains its user.
@@ -357,16 +359,23 @@ func TestScopedTablesCarryUserID(t *testing.T) {
 	for _, s := range scopedTables {
 		listed[s] = true
 	}
+	carries := map[string]bool{}
 	for rows.Next() {
 		var name string
 		if err := rows.Scan(&name); err != nil {
 			t.Fatal(err)
 		}
+		carries[name] = true
 		if !listed[name] {
 			t.Errorf("table %s has a user_id column but is not in scopedTables", name)
 		}
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
+	}
+	for _, s := range scopedTables {
+		if !carries[s] {
+			t.Errorf("scopedTables lists %s, which has no user_id column", s)
+		}
 	}
 }

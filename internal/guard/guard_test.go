@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/allister/allister/internal/db"
 )
 
 // root is the repository root, seen from internal/guard.
@@ -245,8 +247,8 @@ func TestNoLegacyPackagesRemain(t *testing.T) {
 	}
 }
 
-// migrationName is NNNNN_name.sql.
-var migrationName = regexp.MustCompile(`^(\d{5})_[a-z0-9_]+\.sql$`)
+// migrationName is NNNNN_name.sql, or NNNNN_name.go for a Go migration.
+var migrationName = regexp.MustCompile(`^(\d{5})_[a-z0-9_]+\.(?:sql|go)$`)
 
 // TestMigrationsAreStrictlyIncreasing: goose applies migrations by number and
 // cannot apply a lower number to a database already at a higher version, so
@@ -265,6 +267,7 @@ func TestMigrationsAreStrictlyIncreasing(t *testing.T) {
 			names = append(names, e.Name())
 		}
 	}
+	names = append(names, db.GoMigrationNames()...)
 	sort.Strings(names)
 	if len(names) == 0 {
 		t.Fatal("no migrations")
@@ -274,7 +277,7 @@ func TestMigrationsAreStrictlyIncreasing(t *testing.T) {
 	for _, n := range names {
 		m := migrationName.FindStringSubmatch(n)
 		if m == nil {
-			t.Errorf("%s: not named NNNNN_name.sql", n)
+			t.Errorf("%s: not named NNNNN_name.sql (or .go)", n)
 			continue
 		}
 		v, _ := strconv.Atoi(m[1])

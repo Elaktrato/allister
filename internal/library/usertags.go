@@ -89,8 +89,8 @@ func (l *Library) SetEntryTags(ctx context.Context, itemID int64, names []string
 		return fmt.Errorf("set tags: %w", err)
 	}
 	for _, t := range want {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO user_tags(name, name_key, created_at) VALUES (?, ?, `+nowSQL+`)
-			ON CONFLICT(name_key) DO NOTHING`, t.name, t.key); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO user_tags(user_id, name, name_key, created_at) VALUES (?, ?, ?, `+nowSQL+`)
+			ON CONFLICT(user_id, name_key) DO NOTHING`, l.userID, t.name, t.key); err != nil {
 			return fmt.Errorf("set tags: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO entry_user_tags(item_id, tag_id)

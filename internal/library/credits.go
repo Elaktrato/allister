@@ -42,7 +42,7 @@ func (l *Library) SaveCredits(ctx context.Context, itemID int64, credits []plugi
 	if _, err := tx.ExecContext(ctx, `DELETE FROM credits WHERE item_id = ?`, itemID); err != nil {
 		return fmt.Errorf("save credits: %w", err)
 	}
-	if err := insertCredits(ctx, tx, itemID, pluginID, source, credits); err != nil {
+	if err := insertCredits(ctx, tx, l.userID, itemID, pluginID, source, credits); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -83,24 +83,25 @@ func checkCredits(credits []plugin.Credit) error {
 
 // insertCredits writes checked credits of the item inside tx, upserting their
 // people (see SaveCredits).
-func insertCredits(ctx context.Context, tx *sql.Tx, itemID int64, pluginID, source string, credits []plugin.Credit) error {
-	return insertCreditsFrom(ctx, tx, itemID, pluginID, source, credits, 0, upsertPerson)
+func insertCredits(ctx context.Context, tx *sql.Tx, userID, itemID int64, pluginID, source string, credits []plugin.Credit) error {
+	return insertCreditsFrom(ctx, tx, userID, itemID, pluginID, source, credits, 0, upsertPerson)
 }
 
-// personFunc resolves a credit's person to its stored id inside tx.
-type personFunc func(ctx context.Context, tx *sql.Tx, pluginID, source string, p plugin.PersonRef) (int64, error)
+// personFunc resolves a credit's person (of user userID) to its stored id
+// inside tx.
+type personFunc func(ctx context.Context, tx *sql.Tx, userID int64, pluginID, source string, p plugin.PersonRef) (int64, error)
 
 // insertCreditsFrom is insertCredits numbering the credits from seq first
 // (an append after the stored credits) and resolving people with person.
-func insertCreditsFrom(ctx context.Context, tx *sql.Tx, itemID int64, pluginID, source string, credits []plugin.Credit, first int, person personFunc) error {
+func insertCreditsFrom(ctx context.Context, tx *sql.Tx, userID, itemID int64, pluginID, source string, credits []plugin.Credit, first int, person personFunc) error {
 	for i, c := range credits {
-		pid, err := person(ctx, tx, pluginID, source, c.Person)
+		pid, err := person(ctx, tx, userID, pluginID, source, c.Person)
 		if err != nil {
 			return err
 		}
 		var with any
 		if c.With != nil {
-			id, err := person(ctx, tx, pluginID, source, *c.With)
+			id, err := person(ctx, tx, userID, pluginID, source, *c.With)
 			if err != nil {
 				return err
 			}
@@ -132,20 +133,20 @@ func checkPerson(path string, p plugin.PersonRef) error {
 
 // ensurePerson is the id of the stored person, left as stored, or of the
 // person inserted when none is stored yet (see upsertPerson).
-func ensurePerson(ctx context.Context, tx *sql.Tx, pluginID, source string, p plugin.PersonRef) (int64, error) {
+func ensurePerson(ctx context.Context, tx *sql.Tx, userID int64, pluginID, source string, p plugin.PersonRef) (int64, error) {
 	var id int64
 	err := tx.QueryRowContext(ctx, `SELECT id FROM `+tablePeople+` WHERE plugin_id = ? AND source = ? AND source_id = ?`,
 		pluginID, source, strings.TrimSpace(p.ID)).Scan(&id)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return upsertPerson(ctx, tx, pluginID, source, p)
+		return upsertPerson(ctx, tx, userID, pluginID, source, p)
 	case err != nil:
 		return 0, fmt.Errorf("save person: %w", err)
 	}
 	return id, nil
 }
 
-func upsertPerson(ctx context.Context, tx *sql.Tx, pluginID, source string, p plugin.PersonRef) (int64, error) {
+func upsertPerson(ctx context.Context, tx *sql.Tx, userID int64, pluginID, source string, p plugin.PersonRef) (int64, error) {
 	name := strings.TrimSpace(p.Name)
 	if name == "" {
 		// a new person needs a name; a known one keeps the stored name
@@ -160,14 +161,14 @@ func upsertPerson(ctx context.Context, tx *sql.Tx, pluginID, source string, p pl
 		}
 	}
 	var id int64
-	err := tx.QueryRowContext(ctx, `INSERT INTO `+tablePeople+`(plugin_id, source, source_id, name, image_path, external_url)
-		VALUES (?,?,?,?,?,?)
-		ON CONFLICT(plugin_id, source, source_id) DO UPDATE SET name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE `+tablePeople+`.name END, external_url = excluded.external_url,
+	err := tx.QueryRowContext(ctx, `INSERT INTO `+tablePeople+`(user_id, plugin_id, source, source_id, name, image_path, external_url)
+		VALUES (?,?,?,?,?,?,?)
+		ON CONFLICT(user_id, plugin_id, source, source_id) DO UPDATE SET name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE `+tablePeople+`.name END, external_url = excluded.external_url,
 		  image_path = CASE
 		    WHEN `+tablePeople+`.image_path <> '' AND `+tablePeople+`.image_path NOT LIKE 'http%' THEN `+tablePeople+`.image_path
 		    WHEN excluded.image_path <> '' THEN excluded.image_path
 		    ELSE `+tablePeople+`.image_path END
-		RETURNING id`, pluginID, source, strings.TrimSpace(p.ID), name, p.ImageURL, p.URL).Scan(&id)
+		RETURNING id`, userID, pluginID, source, strings.TrimSpace(p.ID), name, p.ImageURL, p.URL).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("save person: %w", err)
 	}

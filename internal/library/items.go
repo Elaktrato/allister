@@ -369,7 +369,7 @@ func (l *Library) SaveItem(ctx context.Context, pluginID, kind string, d plugin.
 		return 0, fmt.Errorf("save item: %w", err)
 	}
 	defer tx.Rollback()
-	id, err := insertItem(ctx, tx, pluginID, kind, d, o.syncState, p)
+	id, err := insertItem(ctx, tx, l.userID, pluginID, kind, d, o.syncState, p)
 	if err != nil {
 		return 0, err
 	}
@@ -379,23 +379,23 @@ func (l *Library) SaveItem(ctx context.Context, pluginID, kind string, d plugin.
 	return id, nil
 }
 
-// insertItem stores the prepared item inside tx. It returns an
-// *AlreadySavedError when the identity exists.
-func insertItem(ctx context.Context, tx *sql.Tx, pluginID, kind string, d plugin.ItemData, syncState string, p *prepared) (int64, error) {
+// insertItem stores the prepared item of user userID inside tx. It returns
+// an *AlreadySavedError when that user already owns the identity.
+func insertItem(ctx context.Context, tx *sql.Tx, userID int64, pluginID, kind string, d plugin.ItemData, syncState string, p *prepared) (int64, error) {
 	pk, err := json.Marshal(p.progress)
 	if err != nil {
 		return 0, fmt.Errorf("save item: %w", err)
 	}
-	if existing, err := identityOwner(ctx, tx, pluginID, kind, p.source, p.sourceID); err != nil {
+	if existing, err := identityOwner(ctx, tx, userID, pluginID, kind, p.source, p.sourceID); err != nil {
 		return 0, fmt.Errorf("save item: %w", err)
 	} else if existing != 0 {
 		return 0, &AlreadySavedError{ExistingID: existing}
 	}
 	trailerURL, trailerThumb := trailerColumns(p.trailer)
 	res, err := tx.ExecContext(ctx, `INSERT INTO items
-		(plugin_id, kind, source, source_id, cover_path, external_url, sync_state, progress_keys, banner_path, trailer_url, trailer_thumb)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-		pluginID, kind, p.source, p.sourceID, d.CoverURL, d.ExternalURL, syncState, string(pk), p.banner, trailerURL, trailerThumb)
+		(user_id, plugin_id, kind, source, source_id, cover_path, external_url, sync_state, progress_keys, banner_path, trailer_url, trailer_thumb)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+		userID, pluginID, kind, p.source, p.sourceID, d.CoverURL, d.ExternalURL, syncState, string(pk), p.banner, trailerURL, trailerThumb)
 	if err != nil {
 		return 0, fmt.Errorf("save item: %w", err)
 	}
@@ -490,15 +490,15 @@ const identityWhere = `id = COALESCE(
 	(SELECT id FROM items WHERE plugin_id = ? AND kind = ? AND source = ? AND source_id = ?),
 	(SELECT item_id FROM item_aliases WHERE plugin_id = ? AND kind = ? AND source = ? AND source_id = ?))`
 
-// identityOwner returns the id of the item that owns the identity, or 0.
-func identityOwner(ctx context.Context, q queryer, pluginID, kind, source, sourceID string) (int64, error) {
-	var id int64
-	err := q.QueryRowContext(ctx, `SELECT id FROM items WHERE `+identityWhere,
-		pluginID, kind, source, sourceID, pluginID, kind, source, sourceID).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
-	}
-	return id, err
+// identityOwner returns the id of user userID's item that owns the identity
+// (directly or as an alias), or 0.
+func identityOwner(ctx context.Context, q queryer, userID int64, pluginID, kind, source, sourceID string) (int64, error) {
+	var id sql.NullInt64 // NULL: neither an item nor an alias
+	err := q.QueryRowContext(ctx, `SELECT COALESCE(
+		(SELECT id FROM items WHERE user_id = ?1 AND plugin_id = ?2 AND kind = ?3 AND source = ?4 AND source_id = ?5),
+		(SELECT item_id FROM item_aliases WHERE user_id = ?1 AND plugin_id = ?2 AND kind = ?3 AND source = ?4 AND source_id = ?5))`,
+		userID, pluginID, kind, source, sourceID).Scan(&id)
+	return id.Int64, err
 }
 
 // ItemBySource returns the item with the given identity, or the item it is

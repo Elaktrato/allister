@@ -1271,7 +1271,7 @@ func (l *Library) writeRestore(ctx context.Context, bi BackupItem, plan *restore
 		return 0, fmt.Errorf("restore item: %w", err)
 	}
 	defer tx.Rollback()
-	id, err := insertItem(ctx, tx, bi.PluginID, bi.Kind, plan.data, syncState, plan.p)
+	id, err := insertItem(ctx, tx, l.userID, bi.PluginID, bi.Kind, plan.data, syncState, plan.p)
 	if err != nil {
 		return 0, err
 	}
@@ -1290,11 +1290,11 @@ func (l *Library) writeRestore(ctx context.Context, bi BackupItem, plan *restore
 			return 0, fmt.Errorf("restore item: %w", err)
 		}
 	}
-	if err := restoreCredits(ctx, tx, id, bi.PluginID, plan.p.source, plan.credits); err != nil {
+	if err := restoreCredits(ctx, tx, l.userID, id, bi.PluginID, plan.p.source, plan.credits); err != nil {
 		return 0, err
 	}
 	if plan.entry != nil {
-		if err := writeRestoredEntry(ctx, tx, id, plan.entry); err != nil {
+		if err := writeRestoredEntry(ctx, tx, l.userID, id, plan.entry); err != nil {
 			return 0, err
 		}
 	}
@@ -1316,7 +1316,7 @@ func orNow(stamp string) any {
 // writeRestoredEntry writes a planned entry of item itemID: the entry row,
 // its runs with their numbers, progress values and unit notes, the change
 // log oldest first, the own tags, then the display run.
-func writeRestoredEntry(ctx context.Context, tx *sql.Tx, itemID int64, e *entryPlan) error {
+func writeRestoredEntry(ctx context.Context, tx *sql.Tx, userID, itemID int64, e *entryPlan) error {
 	if _, err := tx.ExecContext(ctx, `INSERT INTO `+tableEntries+`(item_id, notes, added_at, updated_at)
 		VALUES (?, ?, COALESCE(?, `+nowSQL+`), COALESCE(?, `+nowSQL+`))`, itemID, e.notes, orNow(e.addedAt), orNow(e.updatedAt)); err != nil {
 		return fmt.Errorf("restore entry: %w", err)
@@ -1371,8 +1371,8 @@ func writeRestoredEntry(ctx context.Context, tx *sql.Tx, itemID int64, e *entryP
 		}
 	}
 	for _, t := range e.tags {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO user_tags(name, name_key, created_at) VALUES (?, ?, `+nowSQL+`)
-			ON CONFLICT(name_key) DO NOTHING`, t.name, t.key); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO user_tags(user_id, name, name_key, created_at) VALUES (?, ?, ?, `+nowSQL+`)
+			ON CONFLICT(user_id, name_key) DO NOTHING`, userID, t.name, t.key); err != nil {
 			return fmt.Errorf("restore tags: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO entry_user_tags(item_id, tag_id)
@@ -1407,15 +1407,15 @@ func restoreEvent(ctx context.Context, tx *sql.Tx, itemID int64, runID any, ev B
 // source, source id) is linked as it is (name, URL and image stay; the
 // normal sync refreshes sourced people), a missing one is created from the
 // backup's data.
-func restoreCredits(ctx context.Context, tx *sql.Tx, itemID int64, pluginID, source string, credits []plugin.Credit) error {
+func restoreCredits(ctx context.Context, tx *sql.Tx, userID, itemID int64, pluginID, source string, credits []plugin.Credit) error {
 	for i, c := range credits {
-		pid, err := restorePerson(ctx, tx, pluginID, source, c.Person)
+		pid, err := restorePerson(ctx, tx, userID, pluginID, source, c.Person)
 		if err != nil {
 			return err
 		}
 		var with any
 		if c.With != nil {
-			id, err := restorePerson(ctx, tx, pluginID, source, *c.With)
+			id, err := restorePerson(ctx, tx, userID, pluginID, source, *c.With)
 			if err != nil {
 				return err
 			}
@@ -1429,11 +1429,11 @@ func restoreCredits(ctx context.Context, tx *sql.Tx, itemID int64, pluginID, sou
 	return nil
 }
 
-func restorePerson(ctx context.Context, tx *sql.Tx, pluginID, source string, p plugin.PersonRef) (int64, error) {
+func restorePerson(ctx context.Context, tx *sql.Tx, userID int64, pluginID, source string, p plugin.PersonRef) (int64, error) {
 	sid := strings.TrimSpace(p.ID)
-	if _, err := tx.ExecContext(ctx, `INSERT INTO `+tablePeople+`(plugin_id, source, source_id, name, image_path, external_url)
-		VALUES (?,?,?,?,?,?) ON CONFLICT(plugin_id, source, source_id) DO NOTHING`,
-		pluginID, source, sid, strings.TrimSpace(p.Name), p.ImageURL, p.URL); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO `+tablePeople+`(user_id, plugin_id, source, source_id, name, image_path, external_url)
+		VALUES (?,?,?,?,?,?,?) ON CONFLICT(user_id, plugin_id, source, source_id) DO NOTHING`,
+		userID, pluginID, source, sid, strings.TrimSpace(p.Name), p.ImageURL, p.URL); err != nil {
 		return 0, fmt.Errorf("restore person: %w", err)
 	}
 	var id int64
@@ -2213,14 +2213,14 @@ func (l *Library) RestoreAlias(ctx context.Context, ba BackupAlias) (RestoreMerg
 	}
 	defer tx.Rollback()
 	a := ba.Alias
-	taken, err := identityOwner(ctx, tx, a.PluginID, a.Kind, a.Source, a.SourceID)
+	taken, err := identityOwner(ctx, tx, l.userID, a.PluginID, a.Kind, a.Source, a.SourceID)
 	if err != nil {
 		return 0, fmt.Errorf("restore alias: %w", err)
 	}
 	if taken != 0 {
 		return MergeSkipped, nil
 	}
-	owner, err := identityOwner(ctx, tx, ba.Item.PluginID, ba.Item.Kind, ba.Item.Source, ba.Item.SourceID)
+	owner, err := identityOwner(ctx, tx, l.userID, ba.Item.PluginID, ba.Item.Kind, ba.Item.Source, ba.Item.SourceID)
 	if err != nil {
 		return 0, fmt.Errorf("restore alias: %w", err)
 	}
@@ -2260,7 +2260,7 @@ func (l *Library) RestoreDismissedPair(ctx context.Context, bp BackupDismissedPa
 	defer tx.Rollback()
 	var ids [2]int64
 	for i, r := range []BackupPartRef{bp.A, bp.B} {
-		if ids[i], err = identityOwner(ctx, tx, r.PluginID, r.Kind, r.Source, r.SourceID); err != nil {
+		if ids[i], err = identityOwner(ctx, tx, l.userID, r.PluginID, r.Kind, r.Source, r.SourceID); err != nil {
 			return 0, fmt.Errorf("restore dismissed pair: %w", err)
 		}
 	}
@@ -2340,7 +2340,7 @@ func (l *Library) RestoreAttentionDismissal(ctx context.Context, bd BackupAttent
 	}
 	defer tx.Rollback()
 	r := bd.Item
-	id, err := identityOwner(ctx, tx, r.PluginID, r.Kind, r.Source, r.SourceID)
+	id, err := identityOwner(ctx, tx, l.userID, r.PluginID, r.Kind, r.Source, r.SourceID)
 	if err != nil {
 		return 0, fmt.Errorf("restore dismissed problem: %w", err)
 	}

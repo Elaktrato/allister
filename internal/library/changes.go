@@ -206,7 +206,7 @@ func (l *Library) changeParts(ctx context.Context, q queryer, itemID int64, in p
 		if err != nil {
 			return plugin.KindDef{}, nil, err
 		}
-		parts = append(parts, creditsPart(it, stored, credits))
+		parts = append(parts, creditsPart(l.userID, it, stored, credits))
 	}
 	return def, parts, nil
 }
@@ -674,7 +674,7 @@ func creditLabel(role, name, withName string) string {
 	return s
 }
 
-func creditsPart(it *Item, stored []SavedCredit, in []plugin.Credit) changePart {
+func creditsPart(userID int64, it *Item, stored []SavedCredit, in []plugin.Credit) changePart {
 	if err := checkCredits(in); err != nil {
 		return changePart{change: Change{Key: "credits", Label: "Credits"}, err: err}
 	}
@@ -717,7 +717,7 @@ func creditsPart(it *Item, stored []SavedCredit, in []plugin.Credit) changePart 
 		if _, err := tx.ExecContext(ctx, `DELETE FROM credits WHERE item_id = ?`, id); err != nil {
 			return fmt.Errorf("apply changes: %w", err)
 		}
-		return insertCredits(ctx, tx, id, pluginID, source, in)
+		return insertCredits(ctx, tx, userID, id, pluginID, source, in)
 	}
 	return p
 }
