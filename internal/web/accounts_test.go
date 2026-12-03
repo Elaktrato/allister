@@ -356,3 +356,56 @@ func TestUsersTabOnlyForAdminInAccounts(t *testing.T) {
 		t.Errorf("section %q", got)
 	}
 }
+
+// TestAccountsLoginDoesNotResetTheLimit: in Accounts mode a successful login
+// proves only that one account's password, so it does not clear the
+// address's count: a user cannot guess at the admin four times, log in as
+// themselves and start over.
+func TestAccountsLoginDoesNotResetTheLimit(t *testing.T) {
+	e := newEnv(t)
+	e.accounts(t)
+	e.anna(t)
+	const addr = "192.0.2.50:1"
+	for i := 0; i < loginMaxFailures-1; i++ {
+		if rec := e.loginFrom(addr, url.Values{"username": {"admin"}, "password": {"guess guess"}}); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("guess %d: %d", i, rec.Code)
+		}
+	}
+	if rec := e.loginFrom(addr, url.Values{"username": {"Anna"}, "password": {annaPassword}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("Anna's login: %d", rec.Code)
+	}
+	if rec := e.loginFrom(addr, url.Values{"username": {"admin"}, "password": {testPassword}}); rec.Code != http.StatusTooManyRequests {
+		t.Errorf("sixth attempt after a login of another account: %d, want 429", rec.Code)
+	}
+}
+
+// TestSettingsLimitIsPerUser: the current-password count on Settings >
+// Security is kept per address and user, so another user behind the same
+// address cannot lock the admin out of their own switches.
+func TestSettingsLimitIsPerUser(t *testing.T) {
+	e := newEnv(t)
+	a := e.accounts(t)
+	_, c2 := e.anna(t)
+	const addr = "192.0.2.60:1"
+	post := func(c *http.Cookie, form url.Values) *httptest.ResponseRecorder {
+		r := formReq("POST", "/settings/security/password", form)
+		r.RemoteAddr = addr
+		return e.serve(withCookie(r, c))
+	}
+	wrong := url.Values{"current": {"wrong wrong"}, "new": {"a brand new password"}, "confirm": {"a brand new password"}}
+	for i := 0; i < loginMaxFailures; i++ {
+		if rec := post(c2, wrong); rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("Anna's attempt %d: %d", i, rec.Code)
+		}
+	}
+	if rec := post(c2, wrong); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("Anna's sixth attempt: %d", rec.Code)
+	}
+	next := "the admin's new password"
+	if rec := post(a, url.Values{"current": {testPassword}, "new": {next}, "confirm": {next}}); rec.Code != http.StatusSeeOther {
+		t.Errorf("admin from the same address: %d", rec.Code)
+	}
+	if !e.acc.CheckUser(context.Background(), auth.OwnerID, next) {
+		t.Error("admin's password not changed")
+	}
+}

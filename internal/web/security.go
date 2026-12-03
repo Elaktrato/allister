@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 
@@ -70,11 +72,17 @@ func (s *server) mountSecurity(mux *routeMux) {
 // calendarURL is the feed link with the calendar token, for the host the
 // request came to.
 func (s *server) calendarURL(r *http.Request, token string) string {
+	return s.siteURL(r) + "/calendar.ics?token=" + token
+}
+
+// siteURL is the scheme and host the request came to, for links shown to
+// be copied (the calendar link, an invite link).
+func (s *server) siteURL(r *http.Request) string {
 	scheme := "http"
 	if s.overTLS(r) {
 		scheme = "https"
 	}
-	return scheme + "://" + r.Host + "/calendar.ics?token=" + token
+	return scheme + "://" + r.Host
 }
 
 // securityPageFor fills p from the store and the request.
@@ -201,15 +209,18 @@ func (s *server) securityForm(w http.ResponseWriter, r *http.Request) bool {
 var weakPasswordMsg = fmt.Sprintf("Use a password of %d to %d characters.", auth.MinPasswordLen, auth.MaxPasswordLen)
 
 // checkCurrent counts an attempt at the current password against the
-// settings throttle (its own count per client address, the same limits and
-// /64 grouping as the login page's); it answers the request and returns
-// false when the address has to wait. The attempt is checked and counted in
-// one step (Throttle.Attempt) before the (slow) check; the caller reports the
-// outcome with currentChecked. A throttled address is logged once per wait.
+// settings throttle (its own count per client address and user, apart from
+// the login page's, with the same limits and /64 grouping): it answers the
+// request and returns false when that count has to wait. Keyed by user too,
+// so another user behind the same address cannot lock the admin out of
+// their own switches. The attempt is checked and counted in one step
+// (Throttle.Attempt) before the (slow) check; the caller reports the outcome
+// with currentChecked. A throttled count is logged once per wait.
 func (s *server) checkCurrent(w http.ResponseWriter, r *http.Request) bool {
 	addr := auth.ClientAddr(r, s.deps.TrustedProxies)
-	if wait := s.settingsThrottle.Attempt(addr); wait > 0 {
-		if s.refusals.first("settings "+addr, s.now(), wait) {
+	k := settingsKey(addr, requestUser(r.Context()))
+	if wait := s.settingsThrottle.Attempt(k); wait > 0 {
+		if s.refusals.first("settings "+k, s.now(), wait) {
 			log.Printf("security: refused from %s: too many failed attempts", logSafe(addr))
 		}
 		w.Header().Set("Retry-After", retryAfter(wait))
@@ -220,15 +231,32 @@ func (s *server) checkCurrent(w http.ResponseWriter, r *http.Request) bool {
 }
 
 // currentChecked finishes a checkCurrent attempt: a wrong password is logged
-// with the address (never the password), a right one clears the count.
+// with the address (never the password), a right one clears the user's
+// count.
 func (s *server) currentChecked(r *http.Request, err error) {
 	addr := auth.ClientAddr(r, s.deps.TrustedProxies)
 	switch {
 	case errors.Is(err, auth.ErrWrongPassword):
 		log.Printf("security: wrong current password from %s", logSafe(addr))
 	case err == nil:
-		s.settingsThrottle.Reset(addr)
+		s.settingsThrottle.Reset(settingsKey(addr, requestUser(r.Context())))
 	}
+}
+
+// settingsKey is the settings throttle's key for a client address and user:
+// the address grouped as the throttle groups it (an IPv6 client per /64,
+// which the throttle cannot do for a key that is not an address), then the
+// user id.
+func settingsKey(addr string, userID int64) string {
+	if a, err := netip.ParseAddr(addr); err == nil {
+		a = a.WithZone("").Unmap()
+		if a.Is6() {
+			addr = netip.PrefixFrom(a, 64).Masked().String()
+		} else {
+			addr = a.String()
+		}
+	}
+	return addr + " user " + strconv.FormatInt(userID, 10)
 }
 
 func (s *server) postSecurityEnable(w http.ResponseWriter, r *http.Request) {

@@ -343,7 +343,8 @@ func (s *server) getLogin(w http.ResponseWriter, r *http.Request) {
 // clears the count and replaces the session the browser presented. A failed
 // attempt is logged with the address, never with the password; a throttled
 // address once per wait. The throttle counts by address only, so trying
-// many usernames from one address is limited too.
+// many usernames from one address is limited too; in Accounts mode a
+// success does not clear the count.
 func (s *server) postLogin(w http.ResponseWriter, r *http.Request) {
 	if locked, ok := s.publicLocked(w, r); !ok {
 		return
@@ -399,7 +400,14 @@ func (s *server) postLogin(w http.ResponseWriter, r *http.Request) {
 		s.renderLogin(w, r, http.StatusUnauthorized, loginView{Next: next, Error: "Wrong password."})
 		return
 	}
-	s.throttle.Reset(addr)
+	if !accounts {
+		// the one password is the owner's: knowing it ends the wait. In
+		// Accounts mode a login proves one account's password only, so
+		// the address's count stays (the attempt included): a user could
+		// otherwise guess at another account, log in as themselves and
+		// start over.
+		s.throttle.Reset(addr)
+	}
 	// the session this browser presented (if any) ends: one login, one session
 	if c, err := r.Cookie(sessionCookieName); err == nil && c.Value != "" && len(c.Value) <= maxCookieLen {
 		if err := s.deps.Access.DeleteSession(r.Context(), c.Value); err != nil {
