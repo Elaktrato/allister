@@ -397,7 +397,11 @@ func TestUserScopeMigrationRerunIsNoop(t *testing.T) {
 	if v, err := goose.GetDBVersion(d2); err != nil || v != latestVersion {
 		t.Fatalf("version = %d, %v", v, err)
 	}
-	compareDumps(t, beforeValues, dumpTables(t, d2, keys))
+	// 00032 adds users columns and the invites table; nothing else changes
+	got := dumpTables(t, d2, keys)
+	delete(got, "invites")
+	got["users"] = dumpTables(t, d2, map[string][]string{"users": {"is_admin", "last_active_at"}})["users"]
+	compareDumps(t, beforeValues, got)
 }
 
 // plantDanglingCredit inserts a credit of a missing item with foreign keys
