@@ -374,8 +374,29 @@ func TestAccountsLoginDoesNotResetTheLimit(t *testing.T) {
 	if rec := e.loginFrom(addr, url.Values{"username": {"Anna"}, "password": {annaPassword}}); rec.Code != http.StatusSeeOther {
 		t.Fatalf("Anna's login: %d", rec.Code)
 	}
+	// Anna's success is forgiven, her guesses are not: one guess is left
+	if rec := e.loginFrom(addr, url.Values{"username": {"admin"}, "password": {"guess guess"}}); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("fifth guess: %d", rec.Code)
+	}
 	if rec := e.loginFrom(addr, url.Values{"username": {"admin"}, "password": {testPassword}}); rec.Code != http.StatusTooManyRequests {
-		t.Errorf("sixth attempt after a login of another account: %d, want 429", rec.Code)
+		t.Errorf("after five guesses and a login of another account: %d, want 429", rec.Code)
+	}
+}
+
+// TestAccountsLoginsDoNotUseUpTheLimit: successful logins from one address
+// (a household behind one router) never make it wait.
+func TestAccountsLoginsDoNotUseUpTheLimit(t *testing.T) {
+	e := newEnv(t)
+	e.accounts(t)
+	e.anna(t)
+	for i := 0; i < 2*loginMaxFailures; i++ {
+		form := url.Values{"username": {"Anna"}, "password": {annaPassword}}
+		if i%2 == 1 {
+			form = url.Values{"username": {"admin"}, "password": {testPassword}}
+		}
+		if rec := e.loginFrom("192.0.2.70:1", form); rec.Code != http.StatusSeeOther {
+			t.Fatalf("login %d: %d", i, rec.Code)
+		}
 	}
 }
 

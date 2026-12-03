@@ -344,7 +344,7 @@ func (s *server) getLogin(w http.ResponseWriter, r *http.Request) {
 // attempt is logged with the address, never with the password; a throttled
 // address once per wait. The throttle counts by address only, so trying
 // many usernames from one address is limited too; in Accounts mode a
-// success does not clear the count.
+// success takes back only its own attempt (Throttle.Forgive).
 func (s *server) postLogin(w http.ResponseWriter, r *http.Request) {
 	if locked, ok := s.publicLocked(w, r); !ok {
 		return
@@ -400,12 +400,14 @@ func (s *server) postLogin(w http.ResponseWriter, r *http.Request) {
 		s.renderLogin(w, r, http.StatusUnauthorized, loginView{Next: next, Error: "Wrong password."})
 		return
 	}
-	if !accounts {
-		// the one password is the owner's: knowing it ends the wait. In
-		// Accounts mode a login proves one account's password only, so
-		// the address's count stays (the attempt included): a user could
+	if accounts {
+		// a login proves one account's password only: it takes back its
+		// own attempt, while earlier failures stay counted (a user could
 		// otherwise guess at another account, log in as themselves and
-		// start over.
+		// start over)
+		s.throttle.Forgive(addr)
+	} else {
+		// the one password is the owner's: knowing it ends the wait
 		s.throttle.Reset(addr)
 	}
 	// the session this browser presented (if any) ends: one login, one session

@@ -141,6 +141,24 @@ func (t *Throttle) record(addr string, list []time.Time) {
 	t.fails[addr] = list
 }
 
+// Forgive removes the most recent recorded attempt of addr (normalised as
+// Attempt does): a caller whose attempt succeeded but proves too little to
+// Reset (one account's password among several) takes back only its own
+// attempt. No-op when addr has none.
+func (t *Throttle) Forgive(addr string) {
+	addr = key(addr)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	list := t.fails[addr]
+	switch len(list) {
+	case 0:
+	case 1:
+		delete(t.fails, addr)
+	default:
+		t.fails[addr] = list[:len(list)-1]
+	}
+}
+
 // Reset forgets the failures of addr (after a successful login).
 func (t *Throttle) Reset(addr string) {
 	addr = key(addr)
