@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -396,7 +397,11 @@ func TestUserScopeMigrationRerunIsNoop(t *testing.T) {
 
 // plantDanglingCredit inserts a credit of a missing item with foreign keys
 // off on one connection.
-func plantDanglingCredit(t *testing.T, d *sql.DB) {
+func plantDanglingCredit(t *testing.T, d *sql.DB) { plantDanglingCredits(t, d, 1) }
+
+// plantDanglingCredits inserts n credits of missing items (9001, 9002, ...)
+// with foreign keys off on one connection.
+func plantDanglingCredits(t *testing.T, d *sql.DB, n int) {
 	t.Helper()
 	ctx := context.Background()
 	conn, err := d.Conn(ctx)
@@ -404,14 +409,88 @@ func plantDanglingCredit(t *testing.T, d *sql.DB) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	for _, q := range []string{
-		`PRAGMA foreign_keys=OFF`,
-		`INSERT INTO credits(item_id, seq, person_id) VALUES (9999, 0, (SELECT min(id) FROM people))`,
-		`PRAGMA foreign_keys=ON`,
-	} {
+	qs := []string{`PRAGMA foreign_keys=OFF`}
+	for i := 1; i <= n; i++ {
+		qs = append(qs, fmt.Sprintf(`INSERT INTO credits(item_id, seq, person_id) VALUES (%d, 0, (SELECT min(id) FROM people))`, 9000+i))
+	}
+	qs = append(qs, `PRAGMA foreign_keys=ON`)
+	for _, q := range qs {
 		if _, err := conn.ExecContext(ctx, q); err != nil {
 			t.Fatalf("%s: %v", q, err)
 		}
+	}
+}
+
+// danglingRowids are the rowids of the credits of missing items, in order.
+func danglingRowids(t *testing.T, d *sql.DB) []string {
+	t.Helper()
+	rows, err := d.Query(`SELECT rowid FROM credits WHERE item_id > 9000 ORDER BY rowid`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, fmt.Sprint(id))
+	}
+	return out
+}
+
+func TestUserScopeMigrationReportsPreexistingBrokenRefs(t *testing.T) {
+	p := tempPath(t)
+	d := openAt(t, p, 28)
+	defer d.Close()
+	seedV28(t, d)
+	plantDanglingCredits(t, d, 12)
+	ids := danglingRowids(t, d)
+	before := dumpTables(t, d, nil)
+	err := goose.Up(d, "migrations")
+	if err == nil {
+		t.Fatal("Up succeeded over broken references")
+	}
+	msg := err.Error()
+	for _, want := range []string{
+		"pre-existing broken references (not caused by this upgrade; nothing was changed)",
+		"credits -> items: 12 rows (rowids " + strings.Join(ids[:10], ", ") + ", ...)",
+		"find them with: sqlite3 " + p + " 'PRAGMA foreign_key_check;'",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("error lacks %q:\n%s", want, msg)
+		}
+	}
+	if strings.Contains(msg, ids[10]+",") || strings.Contains(msg, ids[11]+")") {
+		t.Errorf("more than 10 rowids listed: %s", msg)
+	}
+	if hasColumn(t, d, "items", "user_id") {
+		t.Error("items has user_id")
+	}
+	compareDumps(t, before, dumpTables(t, d, nil))
+}
+
+func TestForeignKeyCheckListsCountsAndRowids(t *testing.T) {
+	p := tempPath(t)
+	d := openAt(t, p, 28)
+	defer d.Close()
+	seedV28(t, d)
+	plantDanglingCredits(t, d, 2)
+	ids := danglingRowids(t, d)
+	tx, err := d.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	err = foreignKeyCheck(context.Background(), tx)
+	want := "user scope: dangling references in credits -> items: 2 rows (rowids " + strings.Join(ids, ", ") +
+		"); find them with: sqlite3 " + p + " 'PRAGMA foreign_key_check;'; nothing was changed"
+	if err == nil || err.Error() != want {
+		t.Fatalf("foreignKeyCheck = %v\nwant %s", err, want)
+	}
+	if err := preexistingRefs(context.Background(), tx); err == nil || !strings.Contains(err.Error(), "pre-existing broken references") {
+		t.Fatalf("preexistingRefs = %v", err)
 	}
 }
 
@@ -551,5 +630,35 @@ func TestUserScopeMigrationDownRefusesOtherUsersRows(t *testing.T) {
 	}
 	if v, err := goose.GetDBVersion(d); err != nil || v != 29 {
 		t.Fatalf("version = %d, %v", v, err)
+	}
+}
+
+// TestGoMigrationFilesAreListed: every Go migration file (migrate_NNNNN_name.go)
+// is listed in GoMigrationNames as NNNNN_name.go, and every listed name has
+// its file, so the guard's migration order check sees all of them.
+func TestGoMigrationFilesAreListed(t *testing.T) {
+	files, err := filepath.Glob("migrate_*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := GoMigrationNames()
+	var found []string
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		name := strings.TrimPrefix(f, "migrate_")
+		found = append(found, name)
+		if !slices.Contains(listed, name) {
+			t.Errorf("%s is not listed in GoMigrationNames as %s", f, name)
+		}
+	}
+	for _, n := range listed {
+		if !slices.Contains(found, n) {
+			t.Errorf("GoMigrationNames lists %s but migrate_%s does not exist", n, n)
+		}
+	}
+	if len(found) == 0 {
+		t.Fatal("no Go migration files found")
 	}
 }

@@ -419,6 +419,9 @@ func upUserScope(ctx context.Context, db *sql.DB) error {
 		if err != nil || done {
 			return err // a rerun after a committed run is a no-op
 		}
+		if err := preexistingRefs(ctx, tx); err != nil {
+			return err
+		}
 		for _, r := range userRebuilds {
 			from := r.userFrom
 			if from == "" {
@@ -454,6 +457,9 @@ func downUserScope(ctx context.Context, db *sql.DB) error {
 	return withForeignKeysOff(ctx, db, func(tx *sql.Tx) error {
 		done, err := hasUserColumn(ctx, tx)
 		if err != nil || !done {
+			return err
+		}
+		if err := preexistingRefs(ctx, tx); err != nil {
 			return err
 		}
 		var owned []string
@@ -534,29 +540,91 @@ func foreignKeysOn(ctx context.Context, conn *sql.Conn) error {
 	return nil
 }
 
-// foreignKeyCheck fails naming every table with a dangling reference.
-func foreignKeyCheck(ctx context.Context, tx *sql.Tx) error {
+// brokenRefs summarises PRAGMA foreign_key_check: per table -> parent the
+// number of rows and their first 10 rowids, plus a hint where to look. It
+// is "" when the check finds nothing.
+func brokenRefs(ctx context.Context, tx *sql.Tx) (string, error) {
 	rows, err := tx.QueryContext(ctx, `PRAGMA foreign_key_check`)
 	if err != nil {
-		return fmt.Errorf("user scope: foreign key check: %w", err)
+		return "", fmt.Errorf("foreign key check: %w", err)
 	}
 	defer rows.Close()
-	var bad []string
+	type group struct {
+		n      int
+		rowids []string
+	}
+	var order []string
+	groups := map[string]*group{}
 	for rows.Next() {
 		var tbl, parent string
-		var rowid, fk any
+		var rowid sql.NullInt64
+		var fk any
 		if err := rows.Scan(&tbl, &rowid, &parent, &fk); err != nil {
-			return fmt.Errorf("user scope: foreign key check: %w", err)
+			return "", fmt.Errorf("foreign key check: %w", err)
 		}
-		if s := tbl + " -> " + parent; !slices.Contains(bad, s) {
-			bad = append(bad, s)
+		k := tbl + " -> " + parent
+		g, ok := groups[k]
+		if !ok {
+			g = &group{}
+			groups[k] = g
+			order = append(order, k)
+		}
+		g.n++
+		if len(g.rowids) < 10 {
+			id := "?"
+			if rowid.Valid {
+				id = fmt.Sprint(rowid.Int64)
+			}
+			g.rowids = append(g.rowids, id)
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("user scope: foreign key check: %w", err)
+		return "", fmt.Errorf("foreign key check: %w", err)
 	}
-	if len(bad) > 0 {
-		return fmt.Errorf("user scope: dangling references in %s; nothing was changed", strings.Join(bad, ", "))
+	if len(order) == 0 {
+		return "", nil
+	}
+	parts := make([]string, len(order))
+	for i, k := range order {
+		g := groups[k]
+		more := ""
+		if g.n > len(g.rowids) {
+			more = ", ..."
+		}
+		parts[i] = fmt.Sprintf("%s: %d rows (rowids %s%s)", k, g.n, strings.Join(g.rowids, ", "), more)
+	}
+	path := "<db>"
+	var seq int
+	var name, file string
+	if err := tx.QueryRowContext(ctx, `SELECT seq, name, file FROM pragma_database_list WHERE name = 'main'`).Scan(&seq, &name, &file); err == nil && file != "" {
+		path = file
+	}
+	return fmt.Sprintf("%s; find them with: sqlite3 %s 'PRAGMA foreign_key_check;'", strings.Join(parts, "; "), path), nil
+}
+
+// preexistingRefs fails when the database already has dangling references
+// before anything is rebuilt, so the owner knows the upgrade did not cause
+// them.
+func preexistingRefs(ctx context.Context, tx *sql.Tx) error {
+	report, err := brokenRefs(ctx, tx)
+	if err != nil {
+		return fmt.Errorf("user scope: %w", err)
+	}
+	if report != "" {
+		return fmt.Errorf("user scope: pre-existing broken references (not caused by this upgrade; nothing was changed): %s", report)
+	}
+	return nil
+}
+
+// foreignKeyCheck fails naming every table with a dangling reference after
+// the rebuild.
+func foreignKeyCheck(ctx context.Context, tx *sql.Tx) error {
+	report, err := brokenRefs(ctx, tx)
+	if err != nil {
+		return fmt.Errorf("user scope: %w", err)
+	}
+	if report != "" {
+		return fmt.Errorf("user scope: dangling references in %s; nothing was changed", report)
 	}
 	return nil
 }
