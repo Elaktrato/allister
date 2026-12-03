@@ -120,14 +120,69 @@ type Store struct {
 func New(db *sql.DB, reg *plugin.Registry) *Store { return &Store{db: db, reg: reg} }
 
 // For returns the view of one user's library. It is never nil. A view for a
-// userID <= 0 will own nothing once the library is ported to the user scope
-// (reads see no rows, writes fail); until then the methods do not look at it.
+// userID that owns no rows (such as one <= 0) reads nothing and cannot
+// change another user's rows; inserting for a userID that is not a user
+// fails on the users foreign key.
 func (s *Store) For(userID int64) *Library {
 	return &Library{db: s.db, reg: s.reg, userID: userID}
 }
 
 // UserID returns the user whose library l is.
 func (l *Library) UserID() int64 { return l.userID }
+
+// errUnknownItem answers an id the view does not own where the operation
+// reports invalid input. It reads like the "unknown item" ErrInvalid it
+// replaces and also matches ErrNoEntry.
+var errUnknownItem error = unknownItemError{}
+
+type unknownItemError struct{}
+
+func (unknownItemError) Error() string { return invalid("unknown item").Error() }
+
+func (unknownItemError) Is(target error) bool { return target == ErrInvalid || target == ErrNoEntry }
+
+// ownedItem returns ErrNoEntry unless item itemID belongs to user userID.
+// Statements on an item's child tables run only for an id that passed it
+// (or a join to the item's user) in the same transaction.
+func ownedItem(ctx context.Context, q queryer, userID, itemID int64) error {
+	var one int
+	err := q.QueryRowContext(ctx, `SELECT 1 FROM items WHERE id = ? AND user_id = ?`, itemID, userID).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNoEntry
+	}
+	if err != nil {
+		return fmt.Errorf("owned item: %w", err)
+	}
+	return nil
+}
+
+// ownedRun returns the item of run runID when that item belongs to user
+// userID, else ErrNoRun (a stale or foreign run id).
+func ownedRun(ctx context.Context, q queryer, userID, runID int64) (itemID int64, err error) {
+	err = q.QueryRowContext(ctx, `SELECT r.item_id FROM `+tableRuns+` r JOIN items i ON i.id = r.item_id
+		WHERE r.id = ? AND i.user_id = ?`, runID, userID).Scan(&itemID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNoRun
+	}
+	if err != nil {
+		return 0, fmt.Errorf("owned run: %w", err)
+	}
+	return itemID, nil
+}
+
+// ownedPerson returns ErrNoEntry unless person personID belongs to user
+// userID.
+func ownedPerson(ctx context.Context, q queryer, userID, personID int64) error {
+	var one int
+	err := q.QueryRowContext(ctx, `SELECT 1 FROM `+tablePeople+` WHERE id = ? AND user_id = ?`, personID, userID).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNoEntry
+	}
+	if err != nil {
+		return fmt.Errorf("owned person: %w", err)
+	}
+	return nil
+}
 
 // kindDef returns the validated KindDef of an installed plugin's kind.
 func (l *Library) kindDef(pluginID, kind string) (plugin.KindDef, error) {
@@ -164,7 +219,7 @@ func (l *Library) SetCoverPath(ctx context.Context, itemID int64, path string) e
 	if err := checkImageRef("cover", path); err != nil {
 		return err
 	}
-	return l.setOne(ctx, "set cover path", `UPDATE items SET cover_path = ?, cover_source = '', updated_at = `+nowSQL+` WHERE id = ?`, path, itemID)
+	return l.setOne(ctx, "set cover path", `UPDATE items SET cover_path = ?, cover_source = '', updated_at = `+nowSQL+` WHERE id = ? AND user_id = ?`, path, itemID, l.userID)
 }
 
 // SetSyncState sets the item's sync state.
@@ -172,7 +227,7 @@ func (l *Library) SetSyncState(ctx context.Context, itemID int64, state string) 
 	if err := checkSyncState(state); err != nil {
 		return err
 	}
-	return l.setOne(ctx, "set sync state", `UPDATE items SET sync_state = ?, updated_at = `+nowSQL+` WHERE id = ?`, state, itemID)
+	return l.setOne(ctx, "set sync state", `UPDATE items SET sync_state = ?, updated_at = `+nowSQL+` WHERE id = ? AND user_id = ?`, state, itemID, l.userID)
 }
 
 // SetPersonImagePath replaces the person's image (remote URL or local path).
@@ -180,7 +235,10 @@ func (l *Library) SetPersonImagePath(ctx context.Context, personID int64, path s
 	if err := checkImageRef("person image", path); err != nil {
 		return err
 	}
-	return l.setOne(ctx, "set person image", `UPDATE `+tablePeople+` SET image_path = ? WHERE id = ?`, path, personID)
+	if err := ownedPerson(ctx, l.db, l.userID, personID); err != nil {
+		return err
+	}
+	return l.setOne(ctx, "set person image", `UPDATE `+tablePeople+` SET image_path = ? WHERE id = ? AND user_id = ?`, path, personID, l.userID)
 }
 
 // ImageReferenced reports whether any item cover, banner or trailer thumbnail, series cover or person image holds the
@@ -201,10 +259,10 @@ func (l *Library) ImageReferenced(ctx context.Context, name string) (bool, error
 	return ok, nil
 }
 
-// ItemsToSync returns the ids of the plugin's items whose sync state is
+// ItemsToSync returns the ids of the view user's items of the plugin whose sync state is
 // pending or partial, in ascending id order.
 func (l *Library) ItemsToSync(ctx context.Context, pluginID string) ([]int64, error) {
-	rows, err := l.db.QueryContext(ctx, `SELECT id FROM items WHERE plugin_id = ? AND sync_state IN ('pending','partial') ORDER BY id`, pluginID)
+	rows, err := l.db.QueryContext(ctx, `SELECT id FROM items WHERE user_id = ? AND plugin_id = ? AND sync_state IN ('pending','partial') ORDER BY id`, l.userID, pluginID)
 	if err != nil {
 		return nil, fmt.Errorf("items to sync: %w", err)
 	}
@@ -230,18 +288,18 @@ type NeedsSyncItem struct {
 	PluginID string
 }
 
-// NeedsSync returns the items of every plugin whose sync state is pending or
+// NeedsSync returns the view user's items of every plugin whose sync state is pending or
 // partial and that have no live (pending or running) job of jobKind, in
 // ascending id order. Jobs match by the integer "item_id" of their JSON
 // payload; failed and done jobs are not live, rows whose payload is not
 // JSON never match. The jobs table belongs to package jobs and is only read.
 func (l *Library) NeedsSync(ctx context.Context, jobKind string) ([]NeedsSyncItem, error) {
 	rows, err := l.db.QueryContext(ctx, `SELECT i.id, i.plugin_id FROM items i
-		WHERE i.sync_state IN ('pending','partial')
+		WHERE i.user_id = ? AND i.sync_state IN ('pending','partial')
 		AND NOT EXISTS (SELECT 1 FROM jobs j
 			WHERE j.kind = ? AND j.state IN ('pending','running')
 			AND CASE WHEN json_valid(j.payload_json) THEN json_extract(j.payload_json, '$.item_id') END = i.id)
-		ORDER BY i.id`, jobKind)
+		ORDER BY i.id`, l.userID, jobKind)
 	if err != nil {
 		return nil, fmt.Errorf("needs sync: %w", err)
 	}
@@ -263,22 +321,25 @@ func (l *Library) NeedsSync(ctx context.Context, jobKind string) ([]NeedsSyncIte
 // DeleteItem removes the item and, by cascade, everything attached to it.
 // People rows (and image files) stay. A series the item belonged to is
 // renumbered, or deleted when the item was its last part and it holds no own data, in the same
-// transaction. It returns ErrNoEntry for an unknown id.
+// transaction. It returns ErrNoEntry for an unknown id (or another user's).
 func (l *Library) DeleteItem(ctx context.Context, id int64) error {
 	tx, err := l.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("delete item: %w", err)
 	}
 	defer tx.Rollback()
-	if err := deleteItemTx(ctx, tx, id); err != nil {
+	if err := ownedItem(ctx, tx, l.userID, id); err != nil {
+		return err
+	}
+	if err := deleteItemTx(ctx, tx, l.userID, id); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-// deleteItemTx is DeleteItem inside a transaction.
-func deleteItemTx(ctx context.Context, tx *sql.Tx, id int64) error {
-	seriesID, err := deleteItemRow(ctx, tx, id)
+// deleteItemTx is DeleteItem of user userID's item inside a transaction.
+func deleteItemTx(ctx context.Context, tx *sql.Tx, userID, id int64) error {
+	seriesID, err := deleteItemRow(ctx, tx, userID, id)
 	if err != nil {
 		return err
 	}
@@ -292,14 +353,14 @@ func deleteItemTx(ctx context.Context, tx *sql.Tx, id int64) error {
 
 // deleteItemRow deletes the item and returns the series it belonged to (not
 // valid when none) without renumbering that series, for callers that delete
-// the whole series anyway.
-func deleteItemRow(ctx context.Context, tx *sql.Tx, id int64) (sql.NullInt64, error) {
+// the whole series anyway. Another user's item is ErrNoEntry.
+func deleteItemRow(ctx context.Context, tx *sql.Tx, userID, id int64) (sql.NullInt64, error) {
 	var seriesID sql.NullInt64
 	err := tx.QueryRowContext(ctx, `SELECT series_id FROM series_parts WHERE item_id = ?`, id).Scan(&seriesID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return seriesID, fmt.Errorf("delete item: %w", err)
 	}
-	res, err := tx.ExecContext(ctx, `DELETE FROM items WHERE id = ?`, id)
+	res, err := tx.ExecContext(ctx, `DELETE FROM items WHERE id = ? AND user_id = ?`, id, userID)
 	if err != nil {
 		return seriesID, fmt.Errorf("delete item: %w", err)
 	}

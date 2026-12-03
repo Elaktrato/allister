@@ -477,18 +477,19 @@ func insertRelations(ctx context.Context, tx *sql.Tx, id int64, rels []relRow) e
 	return nil
 }
 
-// Item returns the item with all its parts, or nil, nil when absent.
+// Item returns the item with all its parts, or nil, nil when absent (or
+// another user's).
 func (l *Library) Item(ctx context.Context, id int64) (*Item, error) {
 	return l.loadItem(ctx, l.db, `id = ?`, id)
 }
 
-// identityWhere selects the id of the item that owns an identity (plugin,
-// kind, source, source id): the item with it, else the item it is an alias
-// of (a merge keeps the identity of the item merged away). Its arguments are
-// the identity twice.
+// identityWhere selects the id of the user's item that owns an identity
+// (plugin, kind, source, source id): the item with it, else the item it is
+// an alias of (a merge keeps the identity of the item merged away). Its
+// arguments are the user and the identity, twice.
 const identityWhere = `id = COALESCE(
-	(SELECT id FROM items WHERE plugin_id = ? AND kind = ? AND source = ? AND source_id = ?),
-	(SELECT item_id FROM item_aliases WHERE plugin_id = ? AND kind = ? AND source = ? AND source_id = ?))`
+	(SELECT id FROM items WHERE user_id = ? AND plugin_id = ? AND kind = ? AND source = ? AND source_id = ?),
+	(SELECT item_id FROM item_aliases WHERE user_id = ? AND plugin_id = ? AND kind = ? AND source = ? AND source_id = ?))`
 
 // identityOwner returns the id of user userID's item that owns the identity
 // (directly or as an alias), or 0.
@@ -504,16 +505,16 @@ func identityOwner(ctx context.Context, q queryer, userID int64, pluginID, kind,
 // ItemBySource returns the item with the given identity, or the item it is
 // an alias of, or nil, nil.
 func (l *Library) ItemBySource(ctx context.Context, pluginID, kind, source, sourceID string) (*Item, error) {
-	return l.loadItem(ctx, l.db, identityWhere, pluginID, kind, source, sourceID, pluginID, kind, source, sourceID)
+	return l.loadItem(ctx, l.db, identityWhere, l.userID, pluginID, kind, source, sourceID, l.userID, pluginID, kind, source, sourceID)
 }
 
 // ItemByPluginSource returns the plugin's items of every kind with the given
 // source identity, or that it is an alias of, ordered by id (several only
 // for a plugin with several kinds); none is an empty result, not an error.
 func (l *Library) ItemByPluginSource(ctx context.Context, pluginID, source, sourceID string) ([]Item, error) {
-	rows, err := l.db.QueryContext(ctx, `SELECT id FROM items WHERE plugin_id = ? AND source = ? AND source_id = ?
-		UNION SELECT item_id FROM item_aliases WHERE plugin_id = ? AND source = ? AND source_id = ? ORDER BY 1`,
-		pluginID, source, sourceID, pluginID, source, sourceID)
+	rows, err := l.db.QueryContext(ctx, `SELECT id FROM items WHERE user_id = ?1 AND plugin_id = ?2 AND source = ?3 AND source_id = ?4
+		UNION SELECT item_id FROM item_aliases WHERE user_id = ?1 AND plugin_id = ?2 AND source = ?3 AND source_id = ?4 ORDER BY 1`,
+		l.userID, pluginID, source, sourceID)
 	if err != nil {
 		return nil, fmt.Errorf("items by source: %w", err)
 	}
@@ -546,11 +547,12 @@ func (l *Library) ItemByPluginSource(ctx context.Context, pluginID, source, sour
 // the external id, or nil, nil.
 func (l *Library) ItemByExternalID(ctx context.Context, pluginID, kind, idType, value string) (*Item, error) {
 	return l.loadItem(ctx, l.db, `id = (SELECT i.id FROM items i JOIN external_ids e ON e.item_id = i.id
-		WHERE i.plugin_id = ? AND i.kind = ? AND e.type = ? AND e.value = ? ORDER BY i.id LIMIT 1)`,
-		pluginID, kind, idType, value)
+		WHERE i.user_id = ? AND i.plugin_id = ? AND i.kind = ? AND e.type = ? AND e.value = ? ORDER BY i.id LIMIT 1)`,
+		l.userID, pluginID, kind, idType, value)
 }
 
-// loadItem reads the item through q. Stored field values are read as the
+// loadItem reads the view user's item matching where through q (nil, nil
+// when there is none). Stored field values are read as the
 // kind's current field type where the two differ compatibly (listCompat).
 func (l *Library) loadItem(ctx context.Context, q queryer, where string, args ...any) (*Item, error) {
 	var it Item
@@ -558,7 +560,7 @@ func (l *Library) loadItem(ctx context.Context, q queryer, where string, args ..
 	var tr plugin.Trailer
 	err := q.QueryRowContext(ctx, `SELECT id, plugin_id, kind, source, source_id, cover_path, external_url, sync_state, progress_keys,
 		banner_path, trailer_url, trailer_thumb
-		FROM items WHERE `+where+` LIMIT 1`, args...).Scan(
+		FROM items WHERE user_id = ? AND (`+where+`) LIMIT 1`, append([]any{l.userID}, args...)...).Scan(
 		&it.ID, &it.PluginID, &it.Kind, &it.Source, &it.SourceID, &it.CoverPath, &it.ExternalURL, &it.SyncState, &pk,
 		&it.BannerPath, &tr.URL, &tr.ThumbnailURL)
 	if errors.Is(err, sql.ErrNoRows) {

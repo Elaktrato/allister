@@ -2,8 +2,18 @@ package library
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"sort"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/allister/allister/internal/plugin"
 )
 
 func TestForKeepsTheUser(t *testing.T) {
@@ -23,14 +33,512 @@ func TestForKeepsTheUser(t *testing.T) {
 	}
 }
 
+// TestForZeroSeesNothing: a view without a real user (<= 0) and a view of a
+// user without data read nothing of user 1 and cannot write into it.
 func TestForZeroSeesNothing(t *testing.T) {
 	e := newEnv(t)
+	f := newScopeFixture(t, e)
+	if _, err := e.db.Exec(`INSERT INTO users(id, created_at) VALUES (3, 't')`); err != nil {
+		t.Fatal(err)
+	}
 	root := New(e.db, e.reg)
-	for _, id := range []int64{0, -1} {
-		if root.For(id) == nil {
+	before := dumpTables(t, e.db)
+	for _, id := range []int64{0, -1, 3} {
+		v := root.For(id)
+		if v == nil {
 			t.Fatalf("For(%d) is nil", id)
 		}
+		if it, err := v.Item(bg, f.book); err != nil || it != nil {
+			t.Errorf("For(%d).Item = %v, %v; want nil, nil", id, it, err)
+		}
+		if _, err := v.ItemPluginID(bg, f.book); !errors.Is(err, ErrNoEntry) {
+			t.Errorf("For(%d).ItemPluginID = %v, want ErrNoEntry", id, err)
+		}
+		if en, err := v.Entry(bg, f.book); err != nil || en != nil {
+			t.Errorf("For(%d).Entry = %v, %v; want nil, nil", id, en, err)
+		}
+		if err := v.SetSyncState(bg, f.book, "done"); !errors.Is(err, ErrNoEntry) {
+			t.Errorf("For(%d).SetSyncState = %v, want ErrNoEntry", id, err)
+		}
+		if err := v.UpsertEntry(bg, Entry{ItemID: f.book, Status: Dropped}); !errors.Is(err, ErrNoEntry) {
+			t.Errorf("For(%d).UpsertEntry = %v, want ErrNoEntry", id, err)
+		}
+		if it, err := v.ItemBySource(bg, "book", "book", "books", "s1"); err != nil || it != nil {
+			t.Errorf("For(%d).ItemBySource = %v, %v; want nil, nil", id, it, err)
+		}
 	}
+	if got := dumpTables(t, e.db); got != before {
+		t.Fatalf("views without user 1 changed the database:\n%s", diffDump(before, got))
+	}
+	for _, id := range []int64{0, -1} {
+		if _, err := root.For(id).SaveItem(bg, "book", "book", bookData("zero")); err == nil || !strings.Contains(err.Error(), "FOREIGN KEY") {
+			t.Errorf("For(%d).SaveItem = %v, want a FOREIGN KEY failure", id, err)
+		}
+	}
+	if n := count(t, e.db, `SELECT COUNT(*) FROM items WHERE user_id <= 0`); n != 0 {
+		t.Fatalf("%d items without a real user", n)
+	}
+}
+
+// twoUsers returns an env with a second user and the views of users 1 and 2.
+func twoUsers(t *testing.T) (e *env, u1, u2 *Library) {
+	t.Helper()
+	e = newEnv(t)
+	if _, err := e.db.Exec(`INSERT INTO users(id, created_at) VALUES (2, 't')`); err != nil {
+		t.Fatal(err)
+	}
+	root := New(e.db, e.reg)
+	return e, root.For(1), root.For(2)
+}
+
+// scopeFixture is user 1's data the scope tests point user 2 at.
+type scopeFixture struct {
+	book, other, show, manual int64 // items: book (entry, 2 runs, credits, ...), other (entry), show (aired releases), manual
+	pastRun, run              int64 // the book's runs 1 and 2
+	person                    int64 // a credited person
+	dupA, dupB                int64 // a dismissed duplicate pair
+	now                       time.Time
+}
+
+// newScopeFixture fills user 1's library (e.lib) with an item that has an
+// entry, two runs, progress, a unit note, credits of two people, terms, an
+// alias (from a merge), a dismissed problem, a dismissed duplicate pair, a
+// manual item, an entry with a problem and a show with aired and upcoming
+// releases and a dismissed problem.
+func newScopeFixture(t *testing.T, e *env) *scopeFixture {
+	t.Helper()
+	l := e.lib
+	f := &scopeFixture{}
+	f.book = addBook(t, l, "s1", fp(300), Entry{Status: Completed, Rating: ip(8), Progress: map[string]float64{"pages": 300}})
+	merged := mustSave(t, l, "book", "book", bookWith("s1-dup", fp(300)))
+	if err := l.MergeItems(bg, f.book, merged, nil); err != nil {
+		t.Fatal(err)
+	}
+	r, err := l.StartRun(bg, f.book, day(2026, 11, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.run = r.ID
+	runs, err := l.Runs(bg, f.book)
+	if err != nil || len(runs) != 2 {
+		t.Fatalf("runs = %v, %v", runs, err)
+	}
+	f.pastRun = runs[1].ID
+	if err := l.SetUnitNote(bg, f.run, "pages", 5, "a good page"); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SaveCredits(bg, f.book, []plugin.Credit{
+		{Role: "author", Person: plugin.PersonRef{ID: "p1", Name: "Frank", ImageURL: "https://img.example/p1.jpg"}},
+		{Role: "editor", Person: plugin.PersonRef{ID: "p2", Name: "Brian"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	people, err := l.ItemPeople(bg, f.book)
+	if err != nil || len(people) != 2 {
+		t.Fatalf("people = %v, %v", people, err)
+	}
+	f.person = people[0].ID
+	if err := l.SetTerms(bg, f.book, []string{"Science Fiction"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.DismissAttention(bg, f.book, ProblemCover); err != nil {
+		t.Fatal(err)
+	}
+	f.other = addBook(t, l, "s2", fp(100), Entry{Status: Active, Progress: map[string]float64{"pages": 10}})
+	addBook(t, l, "s4", fp(10), Entry{Status: Completed, Progress: map[string]float64{"pages": 10}}) // completed without a rating
+	f.dupA = mustSave(t, l, "book", "book", bookData("d1"))
+	f.dupB = mustSave(t, l, "book", "book", bookData("d2"))
+	if err := l.DismissDuplicate(bg, f.dupA, f.dupB); err != nil {
+		t.Fatal(err)
+	}
+	md := bookData("m1")
+	md.Source, md.ID = manualSource, "m1"
+	f.manual = mustSave(t, l, "book", "book", md, WithSyncState("done"))
+	f.show, f.now = releaseShow(t, l, "s3", Entry{Status: Active, Progress: map[string]float64{"episode": 1}})
+	if _, err := e.db.Exec(`INSERT INTO airings(item_id, season, number, airs_at) VALUES (?, 0, 9, '2100-01-01T00:00:00Z')`, f.show); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.DismissAttention(bg, f.show, ProblemCover); err != nil { // the show has no cover
+		t.Fatal(err)
+	}
+	return f
+}
+
+// errLeak: a reader handed user 2 something of user 1.
+var errLeak = errors.New("user 1's data leaked")
+
+// leakIf is errLeak when cond holds, else err.
+func leakIf(cond bool, err error) error {
+	if cond {
+		return errLeak
+	}
+	return err
+}
+
+// scopeCases calls each id-taking method of the item-keyed files on view u
+// with user 1's ids from f. A reader reports errLeak when it returns
+// anything; a writer returns its error.
+var scopeCases = map[string]func(f *scopeFixture, u *Library) error{
+	"Item":  func(f *scopeFixture, u *Library) error { it, err := u.Item(bg, f.book); return leakIf(it != nil, err) },
+	"Entry": func(f *scopeFixture, u *Library) error { en, err := u.Entry(bg, f.book); return leakIf(en != nil, err) },
+	"UpsertEntry": func(f *scopeFixture, u *Library) error {
+		return u.UpsertEntry(bg, Entry{ItemID: f.book, Status: Dropped})
+	},
+	"CreateEntry": func(f *scopeFixture, u *Library) error {
+		return u.CreateEntry(bg, Entry{ItemID: f.manual, Status: Planned})
+	},
+	"RemoveEntry": func(f *scopeFixture, u *Library) error { return u.RemoveEntry(bg, f.book) },
+	"DeleteItem":  func(f *scopeFixture, u *Library) error { return u.DeleteItem(bg, f.book) },
+	"SetCoverPath": func(f *scopeFixture, u *Library) error {
+		return u.SetCoverPath(bg, f.book, "https://img.example/x.jpg")
+	},
+	"SetSyncState": func(f *scopeFixture, u *Library) error { return u.SetSyncState(bg, f.book, "done") },
+	"SetPersonImagePath": func(f *scopeFixture, u *Library) error {
+		return u.SetPersonImagePath(bg, f.person, "https://img.example/y.jpg")
+	},
+	"UpdateDetails": func(f *scopeFixture, u *Library) error {
+		return u.UpdateDetails(bg, f.book, DetailsUpdate{Titles: []plugin.Title{{Lang: "en", Text: "Taken"}}, Fields: map[string]plugin.FieldValue{"author": {Text: "X"}}})
+	},
+	"ValidateDetails": func(f *scopeFixture, u *Library) error {
+		return u.ValidateDetails(bg, f.book, DetailsUpdate{Titles: []plugin.Title{{Lang: "en", Text: "Taken"}}, Fields: map[string]plugin.FieldValue{"author": {Text: "X"}}})
+	},
+	"SetCoverPathIf": func(f *scopeFixture, u *Library) error {
+		ok, err := u.SetCoverPathIf(bg, f.book, "https://img.example/s1.jpg", "local.jpg")
+		return leakIf(ok, err)
+	},
+	"SetBannerPath": func(f *scopeFixture, u *Library) error {
+		ok, err := u.SetBannerPath(bg, f.book, "", "https://img.example/b.jpg")
+		return leakIf(ok, err)
+	},
+	"SetTrailerThumb": func(f *scopeFixture, u *Library) error {
+		ok, err := u.SetTrailerThumb(bg, f.book, "", "https://img.example/t.jpg")
+		return leakIf(ok, err)
+	},
+	"SetPersonImagePathIf": func(f *scopeFixture, u *Library) error {
+		ok, err := u.SetPersonImagePathIf(bg, f.person, "https://img.example/p1.jpg", "p1.jpg")
+		return leakIf(ok, err)
+	},
+	"SaveCredits": func(f *scopeFixture, u *Library) error {
+		return u.SaveCredits(bg, f.book, []plugin.Credit{{Role: "author", Person: plugin.PersonRef{ID: "p9", Name: "Mallory"}}})
+	},
+	"Credits": func(f *scopeFixture, u *Library) error {
+		cs, err := u.Credits(bg, f.book)
+		return leakIf(len(cs) > 0, err)
+	},
+	"Person": func(f *scopeFixture, u *Library) error {
+		p, err := u.Person(bg, f.person)
+		return leakIf(p != nil, err)
+	},
+	"ItemPeople": func(f *scopeFixture, u *Library) error {
+		ps, err := u.ItemPeople(bg, f.book)
+		return leakIf(len(ps) > 0, err)
+	},
+	"SetTerms":  func(f *scopeFixture, u *Library) error { return u.SetTerms(bg, f.book, []string{"Horror"}, nil) },
+	"Increment": func(f *scopeFixture, u *Library) error { return u.Increment(bg, f.other) },
+	"SetActiveProgress": func(f *scopeFixture, u *Library) error {
+		return u.SetActiveProgress(bg, f.book, []string{"percent"})
+	},
+	"ClearProgress": func(f *scopeFixture, u *Library) error { return u.ClearProgress(bg, f.other, "pages") },
+	"UpdateEntry": func(f *scopeFixture, u *Library) error {
+		return u.UpdateEntry(bg, Entry{ItemID: f.other, Status: Dropped}, []string{"percent"})
+	},
+	"ItemPluginID": func(f *scopeFixture, u *Library) error {
+		p, err := u.ItemPluginID(bg, f.book)
+		return leakIf(p != "", err)
+	},
+	"StoredProgress": func(f *scopeFixture, u *Library) error {
+		m, err := u.StoredProgress(bg, f.other)
+		return leakIf(len(m) > 0, err)
+	},
+	"MarkReleaseWatched": func(f *scopeFixture, u *Library) error {
+		ok, err := u.MarkReleaseWatched(bg, f.show, 0, 3, f.now)
+		return leakIf(ok, err)
+	},
+	"StillAiring": func(f *scopeFixture, u *Library) error { ok, err := u.StillAiring(bg, f.show); return leakIf(ok, err) },
+	"Runs": func(f *scopeFixture, u *Library) error {
+		rs, err := u.Runs(bg, f.book)
+		return leakIf(len(rs) > 0, err)
+	},
+	"StartRun": func(f *scopeFixture, u *Library) error {
+		_, err := u.StartRun(bg, f.book, day(2026, 11, 2))
+		return err
+	},
+	"UpdateRun": func(f *scopeFixture, u *Library) error {
+		return u.UpdateRun(bg, f.pastRun, RunUpdate{Status: Dropped})
+	},
+	"DeleteRun":   func(f *scopeFixture, u *Library) error { return u.DeleteRun(bg, f.pastRun) },
+	"SetUnitNote": func(f *scopeFixture, u *Library) error { return u.SetUnitNote(bg, f.run, "pages", 5, "") },
+	"UnitNotes": func(f *scopeFixture, u *Library) error {
+		ns, err := u.UnitNotes(bg, f.run)
+		return leakIf(len(ns) > 0, err)
+	},
+	"ItemChanges": func(f *scopeFixture, u *Library) error {
+		cs, err := u.ItemChanges(bg, f.book, bookData("other"), nil, false)
+		return leakIf(len(cs) > 0, err)
+	},
+	"ApplyChanges": func(f *scopeFixture, u *Library) error {
+		_, err := u.ApplyChanges(bg, f.book, bookData("other"), nil, false, []string{"titles", "cover"})
+		return err
+	},
+	"ConvertToSource": func(f *scopeFixture, u *Library) error { return u.ConvertToSource(bg, f.manual, bookData("conv")) },
+	"FillFromSource": func(f *scopeFixture, u *Library) error {
+		d := bookData("other")
+		d.Genres = []string{"Horror"}
+		_, err := u.FillFromSource(bg, f.book, d, nil, false)
+		return err
+	},
+	"MergeItems": func(f *scopeFixture, u *Library) error { return u.MergeItems(bg, f.book, f.other, nil) },
+	"MergeChanges": func(f *scopeFixture, u *Library) error {
+		cs, err := u.MergeChanges(bg, f.book, f.other)
+		return leakIf(len(cs) > 0, err)
+	},
+	"DismissDuplicate":   func(f *scopeFixture, u *Library) error { return u.DismissDuplicate(bg, f.book, f.other) },
+	"DismissAttention":   func(f *scopeFixture, u *Library) error { return u.DismissAttention(bg, f.other, ProblemCover) },
+	"UndismissAttention": func(f *scopeFixture, u *Library) error { return u.UndismissAttention(bg, f.book, ProblemCover) },
+	"AttentionOf": func(f *scopeFixture, u *Library) error {
+		ps, row, err := u.AttentionOf(bg, f.book, "")
+		return leakIf(len(ps) > 0 || row != nil, err)
+	},
+	"SetItemFields": func(f *scopeFixture, u *Library) error {
+		return u.SetItemFields(bg, f.book, map[string]plugin.FieldValue{"isbn": {Text: "123"}})
+	},
+	"ApplyImport": func(f *scopeFixture, u *Library) error {
+		ok, err := u.ApplyImport(bg, f.other, Entry{Status: Completed}, nil)
+		return leakIf(ok, err)
+	},
+	"AddToList": func(f *scopeFixture, u *Library) error {
+		// user 1's identity is free for user 2: a new item of its own
+		id, err := u.AddToList(bg, "book", "book", bookData("s1"), Entry{Status: Planned})
+		if err != nil {
+			return err
+		}
+		if id == f.book {
+			return errLeak
+		}
+		return u.DeleteItem(bg, id)
+	},
+}
+
+// silentCases may answer a foreign id with nil (a documented no-op or an
+// empty read); every other case must answer not-found.
+var silentCases = map[string]bool{
+	"Item": true, "Entry": true, "RemoveEntry": true, "SetCoverPathIf": true, "SetBannerPath": true, "SetTrailerThumb": true,
+	"SetPersonImagePathIf": true, "Credits": true, "Person": true, "ItemPeople": true, "StoredProgress": true, "StillAiring": true,
+	"Runs": true, "UnitNotes": true, "UndismissAttention": true, "AttentionOf": true, "ApplyImport": true, "AddToList": true,
+}
+
+func TestUserTwoCannotTouchUserOnesRows(t *testing.T) {
+	names := make([]string, 0, len(scopeCases))
+	for name := range scopeCases {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var (
+		e  *env
+		u2 *Library
+		f  *scopeFixture
+	)
+	fresh := func() {
+		var u1 *Library
+		e, u1, u2 = twoUsers(t)
+		f = newScopeFixture(t, e)
+		if u1.UserID() != 1 {
+			t.Fatal("fixture is not user 1's")
+		}
+	}
+	fresh()
+	for _, name := range names {
+		before := dumpTables(t, e.db)
+		err := scopeCases[name](f, u2)
+		notFound := errors.Is(err, ErrNoEntry) || errors.Is(err, ErrNoRun)
+		switch {
+		case errors.Is(err, errLeak):
+			t.Errorf("%s: user 2 read user 1's data", name)
+		case silentCases[name] && err != nil && !notFound:
+			t.Errorf("%s: err = %v, want nil or not-found", name, err)
+		case !silentCases[name] && !notFound:
+			t.Errorf("%s: err = %v, want ErrNoEntry (or ErrNoRun)", name, err)
+		}
+		if got := dumpTables(t, e.db); got != before {
+			t.Errorf("%s: user 2 changed user 1's rows:\n%s", name, diffDump(before, got))
+			fresh() // the next case starts from intact data
+		}
+	}
+}
+
+func TestUserTwoSeesNoneOfUserOnesItems(t *testing.T) {
+	e, u1, u2 := twoUsers(t)
+	newScopeFixture(t, e)
+	// user 2's own copy of a title user 1 has twice: no pair across users
+	if _, err := u2.AddToList(bg, "book", "book", bookData("u2"), Entry{Status: Planned}); err != nil {
+		t.Fatal(err)
+	}
+	if it, err := u2.ItemBySource(bg, "book", "book", "books", "s1"); err != nil || it != nil {
+		t.Errorf("ItemBySource = %v, %v", it, err)
+	}
+	if it, err := u2.ItemBySource(bg, "book", "book", "books", "s1-dup"); err != nil || it != nil {
+		t.Errorf("ItemBySource of user 1's alias = %v, %v", it, err)
+	}
+	if its, err := u2.ItemByPluginSource(bg, "book", "books", "s1"); err != nil || len(its) != 0 {
+		t.Errorf("ItemByPluginSource = %v, %v", its, err)
+	}
+	if its, err := u2.ItemByPluginSource(bg, "book", "books", "s1-dup"); err != nil || len(its) != 0 {
+		t.Errorf("ItemByPluginSource of user 1's alias = %v, %v", its, err)
+	}
+	if _, err := e.db.Exec(`INSERT INTO external_ids(item_id, type, value) SELECT id, 'isbn', '42' FROM items WHERE user_id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if it, err := u2.ItemByExternalID(bg, "book", "book", "isbn", "42"); err != nil || it != nil {
+		t.Errorf("ItemByExternalID = %v, %v", it, err)
+	}
+	ids, err := u2.ItemsToSync(bg, "book")
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := count(t, e.db, `SELECT COUNT(*) FROM items WHERE user_id = 2 AND plugin_id = 'book' AND sync_state IN ('pending','partial')`)
+	if len(ids) != own {
+		t.Errorf("ItemsToSync = %v, want user 2's %d", ids, own)
+	}
+	need, err := u2.NeedsSync(bg, "sync")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(need) != own {
+		t.Errorf("NeedsSync = %v, want user 2's %d", need, own)
+	}
+	for _, check := range []struct {
+		name string
+		run  func(u *Library) (int, error)
+	}{
+		{"Duplicates", func(u *Library) (int, error) { ps, err := u.Duplicates(bg, "book"); return len(ps), err }},
+		{"Attention", func(u *Library) (int, error) { ps, err := u.Attention(bg, "book"); return len(ps), err }},
+		{"AttentionRows", func(u *Library) (int, error) { rs, err := u.AttentionRows(bg, "book", ""); return len(rs), err }},
+		{"AttentionHidden", func(u *Library) (int, error) { rs, err := u.AttentionHidden(bg, "tv", ""); return len(rs), err }},
+	} {
+		if n, err := check.run(u1); err != nil || n == 0 {
+			t.Fatalf("%s for user 1 = %d rows, %v; the fixture should give some", check.name, n, err)
+		}
+		if n, err := check.run(u2); err != nil || n != 0 {
+			t.Errorf("%s = %d rows, %v; want none", check.name, n, err)
+		}
+	}
+}
+
+// scopeFiles are the files whose id-taking methods TestUserTwoCannotTouchUserOnesRows covers.
+var scopeFiles = []string{"library.go", "items.go", "details.go", "credits.go", "terms.go", "entries.go", "progress.go", "runs.go",
+	"notes.go", "changes.go", "convert.go", "fill.go", "merge.go", "duplicates.go", "attention.go"}
+
+func TestScopeTableCoversEveryIDMethod(t *testing.T) {
+	idParams := map[string]bool{"id": true, "itemID": true, "runID": true, "personID": true, "a": true, "b": true,
+		"keepID": true, "dropID": true, "otherID": true}
+	fset := token.NewFileSet()
+	for _, file := range scopeFiles {
+		f, err := parser.ParseFile(fset, file, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			fn, ok := d.(*ast.FuncDecl)
+			if !ok || fn.Recv == nil || !fn.Name.IsExported() || len(fn.Recv.List) != 1 {
+				continue
+			}
+			if star, ok := fn.Recv.List[0].Type.(*ast.StarExpr); !ok || fmt.Sprint(star.X) != "Library" {
+				continue
+			}
+			for _, p := range fn.Type.Params.List {
+				for _, n := range p.Names {
+					if idParams[n.Name] {
+						if _, ok := scopeCases[fn.Name.Name]; !ok {
+							t.Errorf("%s: (*Library).%s takes %s but has no scope case", file, fn.Name.Name, n.Name)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// dumpTables renders every table's rows (sorted), for before/after checks.
+func dumpTables(t *testing.T, d *sql.DB) string {
+	t.Helper()
+	rows, err := d.Query(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'goose_db_version' ORDER BY name`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tables []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		tables = append(tables, n)
+	}
+	if err := closeRows(rows); err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	for _, tbl := range tables {
+		rs, err := d.Query(`SELECT * FROM "` + tbl + `"`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cols, err := rs.Columns()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var lines []string
+		for rs.Next() {
+			vals := make([]any, len(cols))
+			ptrs := make([]any, len(cols))
+			for i := range vals {
+				ptrs[i] = &vals[i]
+			}
+			if err := rs.Scan(ptrs...); err != nil {
+				t.Fatal(err)
+			}
+			parts := make([]string, len(vals))
+			for i, v := range vals {
+				if bs, ok := v.([]byte); ok {
+					v = string(bs)
+				}
+				parts[i] = fmt.Sprintf("%s=%v", cols[i], v)
+			}
+			lines = append(lines, tbl+": "+strings.Join(parts, " "))
+		}
+		if err := closeRows(rs); err != nil {
+			t.Fatal(err)
+		}
+		sort.Strings(lines)
+		for _, ln := range lines {
+			b.WriteString(ln + "\n")
+		}
+	}
+	return b.String()
+}
+
+// diffDump lists the lines only one of two dumps has.
+func diffDump(before, after string) string {
+	in := func(s string) map[string]bool {
+		m := map[string]bool{}
+		for _, ln := range strings.Split(s, "\n") {
+			m[ln] = true
+		}
+		return m
+	}
+	b, a := in(before), in(after)
+	var out []string
+	for ln := range b {
+		if !a[ln] {
+			out = append(out, "- "+ln)
+		}
+	}
+	for ln := range a {
+		if !b[ln] {
+			out = append(out, "+ "+ln)
+		}
+	}
+	sort.Strings(out)
+	return strings.Join(out, "\n")
 }
 
 func TestSaveItemTwoUsers(t *testing.T) {

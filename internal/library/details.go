@@ -54,10 +54,10 @@ type queryer interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
-// detailsMeta reads the item's plugin and kind and the keys of its stored
-// fields. ErrNoEntry for an unknown item.
-func detailsMeta(ctx context.Context, q queryer, itemID int64) (pluginID, kind string, stored []string, err error) {
-	switch err := q.QueryRowContext(ctx, `SELECT plugin_id, kind FROM items WHERE id = ?`, itemID).Scan(&pluginID, &kind); {
+// detailsMeta reads the plugin and kind of user userID's item and the keys
+// of its stored fields. ErrNoEntry for an unknown item (or another user's).
+func detailsMeta(ctx context.Context, q queryer, userID, itemID int64) (pluginID, kind string, stored []string, err error) {
+	switch err := q.QueryRowContext(ctx, `SELECT plugin_id, kind FROM items WHERE id = ? AND user_id = ?`, itemID, userID).Scan(&pluginID, &kind); {
 	case errors.Is(err, sql.ErrNoRows):
 		return "", "", nil, ErrNoEntry
 	case err != nil:
@@ -151,7 +151,7 @@ func prepareDetails(def plugin.KindDef, u DetailsUpdate, stored []string) (*prep
 // caller can validate before side effects (storing an uploaded cover file).
 // ErrNoEntry for an unknown item, ErrInvalid for invalid data.
 func (l *Library) ValidateDetails(ctx context.Context, itemID int64, u DetailsUpdate) error {
-	pluginID, kind, stored, err := detailsMeta(ctx, l.db, itemID)
+	pluginID, kind, stored, err := detailsMeta(ctx, l.db, l.userID, itemID)
 	if err != nil {
 		return err
 	}
@@ -175,7 +175,7 @@ func (l *Library) UpdateDetails(ctx context.Context, itemID int64, u DetailsUpda
 		return fmt.Errorf("update details: %w", err)
 	}
 	defer tx.Rollback()
-	pluginID, kind, stored, err := detailsMeta(ctx, tx, itemID)
+	pluginID, kind, stored, err := detailsMeta(ctx, tx, l.userID, itemID)
 	if err != nil {
 		return err
 	}
@@ -217,11 +217,11 @@ func (l *Library) UpdateDetails(ctx context.Context, itemID int64, u DetailsUpda
 		return err
 	}
 	if u.CoverPath != nil {
-		if _, err := tx.ExecContext(ctx, `UPDATE items SET cover_path = ?, cover_source = '' WHERE id = ?`, *u.CoverPath, itemID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE items SET cover_path = ?, cover_source = '' WHERE id = ? AND user_id = ?`, *u.CoverPath, itemID, l.userID); err != nil {
 			return fmt.Errorf("update details: %w", err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE items SET updated_at = `+nowSQL+` WHERE id = ?`, itemID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE items SET updated_at = `+nowSQL+` WHERE id = ? AND user_id = ?`, itemID, l.userID); err != nil {
 		return fmt.Errorf("update details: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -259,7 +259,7 @@ func (l *Library) SetCoverPathIf(ctx context.Context, itemID int64, expected, na
 		origin = expected
 	}
 	return l.compareAndSet(ctx, "set cover path", `UPDATE items SET cover_path = ?, cover_source = ?, updated_at = `+nowSQL+`
-		WHERE id = ? AND cover_path = ?`, name, origin, itemID, expected)
+		WHERE id = ? AND user_id = ? AND cover_path = ?`, name, origin, itemID, l.userID, expected)
 }
 
 // SetBannerPath replaces the item's banner with name only while it still
@@ -271,7 +271,7 @@ func (l *Library) SetBannerPath(ctx context.Context, itemID int64, from, to stri
 		return false, err
 	}
 	return l.compareAndSet(ctx, "set banner path", `UPDATE items SET banner_path = ?, updated_at = `+nowSQL+`
-		WHERE id = ? AND banner_path = ?`, to, itemID, from)
+		WHERE id = ? AND user_id = ? AND banner_path = ?`, to, itemID, l.userID, from)
 }
 
 // SetTrailerThumb replaces the item's trailer thumbnail with to only while
@@ -281,7 +281,7 @@ func (l *Library) SetTrailerThumb(ctx context.Context, itemID int64, from, to st
 		return false, err
 	}
 	return l.compareAndSet(ctx, "set trailer thumbnail", `UPDATE items SET trailer_thumb = ?, updated_at = `+nowSQL+`
-		WHERE id = ? AND trailer_thumb = ?`, to, itemID, from)
+		WHERE id = ? AND user_id = ? AND trailer_thumb = ?`, to, itemID, l.userID, from)
 }
 
 // SetPersonImagePathIf is SetCoverPathIf for a person's image.
@@ -289,6 +289,6 @@ func (l *Library) SetPersonImagePathIf(ctx context.Context, personID int64, expe
 	if err := checkImageRef("person image", name); err != nil {
 		return false, err
 	}
-	return l.compareAndSet(ctx, "set person image", `UPDATE `+tablePeople+` SET image_path = ? WHERE id = ? AND image_path = ?`,
-		name, personID, expected)
+	return l.compareAndSet(ctx, "set person image", `UPDATE `+tablePeople+` SET image_path = ? WHERE id = ? AND user_id = ? AND image_path = ?`,
+		name, personID, l.userID, expected)
 }

@@ -15,8 +15,9 @@ import (
 const notesDivider = "\n\n---\n\n"
 
 // MergeItems merges the item otherID into keepID and deletes otherID, in ONE
-// transaction; any error rolls everything back. Both items must exist, be
-// different and be of the same plugin and kind (ErrInvalid otherwise).
+// transaction; any error rolls everything back. Both items must exist (as
+// the view user's), be different and be of the same plugin and kind
+// (ErrInvalid otherwise; an unknown item also matches ErrNoEntry).
 //
 //   - keys name the parts of the other item's data (Change keys, see
 //     ApplyChanges) that replace the survivor's. Credits are compared only
@@ -72,12 +73,12 @@ func (l *Library) MergeItems(ctx context.Context, keepID, otherID int64, keys []
 		return fmt.Errorf("merge items: external ids: %w", err)
 	}
 	takeOver := keep.Source == manualSource && other.Source != manualSource
-	if _, err := tx.ExecContext(ctx, `UPDATE item_aliases SET item_id = ? WHERE item_id = ?`, keepID, otherID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE item_aliases SET item_id = ? WHERE item_id = ? AND user_id = ?`, keepID, otherID, l.userID); err != nil {
 		return fmt.Errorf("merge items: aliases: %w", err)
 	}
 	if other.Source != manualSource && !takeOver {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO item_aliases(item_id, plugin_id, kind, source, source_id) VALUES (?,?,?,?,?)`,
-			keepID, other.PluginID, other.Kind, other.Source, other.SourceID); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO item_aliases(user_id, item_id, plugin_id, kind, source, source_id) VALUES (?,?,?,?,?,?)`,
+			l.userID, keepID, other.PluginID, other.Kind, other.Source, other.SourceID); err != nil {
 			return fmt.Errorf("merge items: alias: %w", err)
 		}
 	}
@@ -97,14 +98,14 @@ func (l *Library) MergeItems(ctx context.Context, keepID, otherID int64, keys []
 	}
 	// a series linked to the other item is linked to the survivor (the
 	// deletion would clear the link)
-	if _, err := tx.ExecContext(ctx, `UPDATE series SET linked_item_id = ?, updated_at = `+nowSQL+` WHERE linked_item_id = ?`, keepID, otherID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE series SET linked_item_id = ?, updated_at = `+nowSQL+` WHERE linked_item_id = ? AND user_id = ?`, keepID, otherID, l.userID); err != nil {
 		return fmt.Errorf("merge items: linked series: %w", err)
 	}
 	lists, err := mergeIDsTx(ctx, tx, `SELECT list_id FROM list_items WHERE item_id = ?`, otherID)
 	if err != nil {
 		return err
 	}
-	if err := deleteItemTx(ctx, tx, otherID); err != nil {
+	if err := deleteItemTx(ctx, tx, l.userID, otherID); err != nil {
 		return err
 	}
 	for _, id := range lists {
@@ -115,8 +116,8 @@ func (l *Library) MergeItems(ctx context.Context, keepID, otherID int64, keys []
 	if takeOver {
 		// the other item is gone: its identity is free for the survivor
 		if _, err := tx.ExecContext(ctx, `UPDATE items SET source = ?, source_id = ?,
-			external_url = CASE WHEN external_url = '' THEN ? ELSE external_url END, updated_at = `+nowSQL+` WHERE id = ?`,
-			other.Source, other.SourceID, other.ExternalURL, keepID); err != nil {
+			external_url = CASE WHEN external_url = '' THEN ? ELSE external_url END, updated_at = `+nowSQL+` WHERE id = ? AND user_id = ?`,
+			other.Source, other.SourceID, other.ExternalURL, keepID, l.userID); err != nil {
 			return fmt.Errorf("merge items: source link: %w", err)
 		}
 	}
@@ -157,9 +158,10 @@ func (p mergePair) withCredits() bool {
 	return p.keep.Source == p.other.Source || (p.keep.Source == manualSource && p.other.Source != manualSource)
 }
 
-// loadMergePair reads both items through q and refuses what cannot be
-// merged: the same item, an unknown one, or items of another plugin or kind
-// (ErrInvalid).
+// loadMergePair reads both of the view user's items through q and refuses
+// what cannot be merged: the same item, an unknown one (or another user's:
+// errUnknownItem, which also matches ErrNoEntry), or items of another plugin
+// or kind (ErrInvalid).
 func (l *Library) loadMergePair(ctx context.Context, q queryer, keepID, otherID int64) (mergePair, error) {
 	if keepID == otherID {
 		return mergePair{}, invalid("an item cannot be merged with itself")
@@ -174,12 +176,12 @@ func (l *Library) loadMergePair(ctx context.Context, q queryer, keepID, otherID 
 	}
 	switch {
 	case keep == nil || other == nil:
-		return mergePair{}, invalid("unknown item")
+		return mergePair{}, errUnknownItem
 	case keep.PluginID != other.PluginID || keep.Kind != other.Kind:
 		return mergePair{}, invalid("only items of the same kind can be merged")
 	}
 	var coverSource string
-	if err := q.QueryRowContext(ctx, `SELECT cover_source FROM items WHERE id = ?`, otherID).Scan(&coverSource); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT cover_source FROM items WHERE id = ? AND user_id = ?`, otherID, l.userID).Scan(&coverSource); err != nil {
 		return mergePair{}, fmt.Errorf("merge items: %w", err)
 	}
 	return mergePair{keep: keep, other: other, in: in, credits: credits, coverSource: coverSource}, nil
@@ -198,7 +200,7 @@ func (l *Library) itemDataTx(ctx context.Context, q queryer, id int64) (*Item, p
 		ExternalURL: it.ExternalURL, ExternalIDs: it.ExternalIDs, Relations: it.Relations, Genres: it.Genres, Tags: it.Tags,
 		BannerURL: it.BannerPath, Trailer: it.Trailer, Links: it.Links,
 	}
-	saved, err := loadCredits(ctx, q, id)
+	saved, err := loadCredits(ctx, q, l.userID, id)
 	if err != nil {
 		return nil, plugin.ItemData{}, nil, err
 	}

@@ -27,16 +27,19 @@ var ErrNoRun = errors.New("library: no such run")
 // (it wraps ErrInvalid). Stored airings therefore belong to the first run.
 var ErrStillAiring = fmt.Errorf("%w: still airing: it has upcoming releases", ErrInvalid)
 
-// StillAiring reports whether the item has a stored airing after now.
+// StillAiring reports whether the item has a stored airing after now
+// (false for another user's item).
 func (l *Library) StillAiring(ctx context.Context, itemID int64) (bool, error) {
-	return stillAiring(ctx, l.db, itemID)
+	return stillAiring(ctx, l.db, l.userID, itemID)
 }
 
-// stillAiring reads StillAiring through q (a database or a transaction). The
-// stored times use scheduleLayout, which sorts like nowSQL.
-func stillAiring(ctx context.Context, q queryer, itemID int64) (bool, error) {
+// stillAiring reads StillAiring of user userID's item through q (a database
+// or a transaction). The stored times use scheduleLayout, which sorts like
+// nowSQL.
+func stillAiring(ctx context.Context, q queryer, userID, itemID int64) (bool, error) {
 	var found bool
-	if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM airings WHERE item_id = ? AND airs_at > `+nowSQL+`)`, itemID).Scan(&found); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM airings a JOIN items i ON i.id = a.item_id
+		WHERE a.item_id = ? AND i.user_id = ? AND a.airs_at > `+nowSQL+`)`, itemID, userID).Scan(&found); err != nil {
 		return false, fmt.Errorf("still airing: %w", err)
 	}
 	return found, nil
@@ -71,15 +74,17 @@ type RunUpdate struct {
 const runCols = `r.id, r.number, r.status, r.rating, r.review, r.started_on, r.finished_on, r.created_at, r.updated_at`
 
 // Runs returns the item's runs, newest (highest number) first; an item
-// without an entry has none.
+// without an entry (or another user's) has none.
 func (l *Library) Runs(ctx context.Context, itemID int64) ([]Run, error) {
-	return loadRuns(ctx, l.db, itemID)
+	return loadRuns(ctx, l.db, l.userID, itemID)
 }
 
-// loadRuns reads the item's runs through q (a database or a transaction),
-// newest first, with the values of the item's active progress keys.
-func loadRuns(ctx context.Context, q queryer, itemID int64) ([]Run, error) {
-	rows, err := q.QueryContext(ctx, `SELECT `+runCols+` FROM `+tableRuns+` r WHERE r.item_id = ? ORDER BY r.number DESC`, itemID)
+// loadRuns reads the runs of user userID's item through q (a database or a
+// transaction), newest first, with the values of the item's active progress
+// keys.
+func loadRuns(ctx context.Context, q queryer, userID, itemID int64) ([]Run, error) {
+	rows, err := q.QueryContext(ctx, `SELECT `+runCols+` FROM `+tableRuns+` r JOIN items i ON i.id = r.item_id
+		WHERE r.item_id = ? AND i.user_id = ? ORDER BY r.number DESC`, itemID, userID)
 	if err != nil {
 		return nil, fmt.Errorf("load runs: %w", err)
 	}
@@ -114,7 +119,7 @@ func loadRuns(ctx context.Context, q queryer, itemID int64) ([]Run, error) {
 		return nil, nil
 	}
 	var pk string
-	if err := q.QueryRowContext(ctx, `SELECT progress_keys FROM items WHERE id = ?`, itemID).Scan(&pk); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT progress_keys FROM items WHERE id = ? AND user_id = ?`, itemID, userID).Scan(&pk); err != nil {
 		return nil, fmt.Errorf("load runs: %w", err)
 	}
 	var active []string
@@ -235,7 +240,7 @@ func (l *Library) loadPastRuns(ctx context.Context, rows []Row) error {
 // configured time zone's now), with the display run's rating, no progress
 // and no review. It is refused (ErrInvalid) unless the display run is
 // completed or while the item has an upcoming release (ErrStillAiring), and
-// ErrNoEntry for an item without an entry. The start is
+// ErrNoEntry for an item without an entry (or another user's item). The start is
 // logged as a manual status event completed -> active on the new run, which
 // becomes the display run. It returns the new run.
 func (l *Library) StartRun(ctx context.Context, itemID int64, today time.Time) (Run, error) {
@@ -248,6 +253,9 @@ func (l *Library) StartRun(ctx context.Context, itemID int64, today time.Time) (
 		return Run{}, fmt.Errorf("start run: %w", err)
 	}
 	defer tx.Rollback()
+	if err := ownedItem(ctx, tx, l.userID, itemID); err != nil {
+		return Run{}, err
+	}
 	displayID, err := displayRunTx(ctx, tx, itemID)
 	if err != nil {
 		return Run{}, err
@@ -262,7 +270,7 @@ func (l *Library) StartRun(ctx context.Context, itemID int64, today time.Time) (
 	if Status(status) != Completed {
 		return Run{}, invalid("only a completed entry can be started again (it is %s)", status)
 	}
-	if airing, err := stillAiring(ctx, tx, itemID); err != nil {
+	if airing, err := stillAiring(ctx, tx, l.userID, itemID); err != nil {
 		return Run{}, err
 	} else if airing {
 		return Run{}, ErrStillAiring
@@ -282,7 +290,7 @@ func (l *Library) StartRun(ctx context.Context, itemID int64, today time.Time) (
 	if err := refreshDisplayRun(ctx, tx, itemID); err != nil {
 		return Run{}, err
 	}
-	runs, err := loadRuns(ctx, tx, itemID)
+	runs, err := loadRuns(ctx, tx, l.userID, itemID)
 	if err != nil {
 		return Run{}, err
 	}
@@ -333,7 +341,7 @@ func nullDay(t *time.Time) any {
 // latest is a dropped repeat) can only be completed or dropped; the latest
 // run takes any status. Status and rating
 // changes are logged as manual events on that run, and the display run is
-// recomputed. A stale id is ErrNoRun.
+// recomputed. A stale id (or another user's run) is ErrNoRun.
 func (l *Library) UpdateRun(ctx context.Context, runID int64, u RunUpdate) error {
 	if err := validateRunUpdate(u); err != nil {
 		return err
@@ -343,6 +351,9 @@ func (l *Library) UpdateRun(ctx context.Context, runID int64, u RunUpdate) error
 		return fmt.Errorf("update run: %w", err)
 	}
 	defer tx.Rollback()
+	if _, err := ownedRun(ctx, tx, l.userID, runID); err != nil {
+		return err
+	}
 	var itemID int64
 	var number, latest int
 	var status string
@@ -394,13 +405,17 @@ func (l *Library) UpdateRun(ctx context.Context, runID int64, u RunUpdate) error
 // DeleteRun deletes a run with its progress and unit notes; the later runs
 // renumber densely and the display run is recomputed. Its events stay (past
 // activity never changes) without a run. Deleting the entry's only run is
-// refused (ErrInvalid: that is removing the entry); a stale id is ErrNoRun.
+// refused (ErrInvalid: that is removing the entry); a stale id (or another
+// user's run) is ErrNoRun.
 func (l *Library) DeleteRun(ctx context.Context, runID int64) error {
 	tx, err := l.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("delete run: %w", err)
 	}
 	defer tx.Rollback()
+	if _, err := ownedRun(ctx, tx, l.userID, runID); err != nil {
+		return err
+	}
 	var itemID int64
 	var number, total int
 	err = tx.QueryRowContext(ctx, `SELECT item_id, number, (SELECT COUNT(*) FROM `+tableRuns+` c WHERE c.item_id = r.item_id)

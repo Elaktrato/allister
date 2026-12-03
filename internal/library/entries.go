@@ -316,7 +316,7 @@ func (l *Library) UpsertEntry(ctx context.Context, e Entry, opts ...EntryOption)
 	if err != nil {
 		return err
 	}
-	old, err := entryTx(ctx, tx, e.ItemID)
+	old, err := entryTx(ctx, tx, l.userID, e.ItemID)
 	if err != nil {
 		return err
 	}
@@ -367,19 +367,19 @@ func (l *Library) CreateEntry(ctx context.Context, e Entry) error {
 }
 
 // Entry returns the item's entry with the values of its active progress keys,
-// or nil, nil when the item has no entry.
+// or nil, nil when the item has no entry (or is another user's).
 func (l *Library) Entry(ctx context.Context, itemID int64) (*Entry, error) {
-	return loadEntry(ctx, l.db, itemID)
+	return loadEntry(ctx, l.db, l.userID, itemID)
 }
 
-// loadEntry reads the item's entry through q (a database or a transaction) and
-// returns nil, nil when the item has no entry.
-func loadEntry(ctx context.Context, q queryer, itemID int64) (*Entry, error) {
+// loadEntry reads user userID's entry of the item through q (a database or a
+// transaction) and returns nil, nil when the item has no entry.
+func loadEntry(ctx context.Context, q queryer, userID, itemID int64) (*Entry, error) {
 	e := Entry{ItemID: itemID, Progress: map[string]float64{}}
 	var pk string
 	var st stateScan
 	err := q.QueryRowContext(ctx, `SELECT `+stateCols+`, i.progress_keys
-		FROM `+viewEntryState+` e JOIN items i ON i.id = e.item_id WHERE e.item_id = ?`, itemID).
+		FROM `+viewEntryState+` e JOIN items i ON i.id = e.item_id WHERE e.item_id = ? AND i.user_id = ?`, itemID, userID).
 		Scan(append(st.dest(&e), &pk)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -449,13 +449,19 @@ func (e *Entry) fill(status string, rating sql.NullInt64, started, finished sql.
 // progress values (active and retained), so a later entry starts from zero;
 // its events stay with the item, without a run. The item stays,
 // but leaves its series (a part always has an entry); the series is
-// renumbered, and removed with its last part unless it holds own data (see renumberSeries). The item's dismissed needs-attention problems are cleared. It is a no-op (nil) when the item has no entry or does not exist.
+// renumbered, and removed with its last part unless it holds own data (see renumberSeries). The item's dismissed needs-attention problems are cleared. It is a no-op (nil) when the item has no entry or does not exist (or is another user's).
 func (l *Library) RemoveEntry(ctx context.Context, itemID int64) error {
 	tx, err := l.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("remove entry: %w", err)
 	}
 	defer tx.Rollback()
+	switch err := ownedItem(ctx, tx, l.userID, itemID); {
+	case errors.Is(err, ErrNoEntry):
+		return nil
+	case err != nil:
+		return err
+	}
 	if err := removeEntryTx(ctx, tx, itemID); err != nil {
 		return err
 	}

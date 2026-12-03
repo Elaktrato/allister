@@ -159,7 +159,7 @@ func (l *Library) BulkSetStatus(ctx context.Context, ids []int64, st Status, tod
 		return BulkResult{}, invalid("dates must be in the years 1 to 9999")
 	}
 	return l.bulk(ctx, "set status", ids, nil, func(tx *sql.Tx, id int64) (string, error) {
-		old, err := entryTx(ctx, tx, id)
+		old, err := entryTx(ctx, tx, l.userID, id)
 		if err != nil {
 			return "", err
 		}

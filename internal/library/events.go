@@ -105,11 +105,11 @@ func (l *Library) FirstActivityDay(ctx context.Context) (string, bool, error) {
 	return first.String, first.Valid, nil
 }
 
-// entryTx returns the item's entry as read inside tx, or nil, nil when the
-// item has no entry. It is the baseline for the change log: it is read before
-// the write.
-func entryTx(ctx context.Context, tx *sql.Tx, itemID int64) (*Entry, error) {
-	return loadEntry(ctx, tx, itemID)
+// entryTx returns user userID's entry of the item as read inside tx, or nil,
+// nil when the item has no entry. It is the baseline for the change log: it
+// is read before the write.
+func entryTx(ctx context.Context, tx *sql.Tx, userID, itemID int64) (*Entry, error) {
+	return loadEntry(ctx, tx, userID, itemID)
 }
 
 // insertEvent appends one event of run runID to the log, stamped with the

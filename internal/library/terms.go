@@ -110,7 +110,7 @@ func (l *Library) SetTerms(ctx context.Context, itemID int64, genres []string, t
 	}
 	defer tx.Rollback()
 	var pluginID, kind string
-	switch err := tx.QueryRowContext(ctx, `SELECT plugin_id, kind FROM items WHERE id = ?`, itemID).Scan(&pluginID, &kind); {
+	switch err := tx.QueryRowContext(ctx, `SELECT plugin_id, kind FROM items WHERE id = ? AND user_id = ?`, itemID, l.userID).Scan(&pluginID, &kind); {
 	case errors.Is(err, sql.ErrNoRows):
 		return ErrNoEntry
 	case err != nil:
@@ -130,7 +130,7 @@ func (l *Library) SetTerms(ctx context.Context, itemID int64, genres []string, t
 	if err := insertTerms(ctx, tx, itemID, rows); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE items SET updated_at = `+nowSQL+` WHERE id = ?`, itemID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE items SET updated_at = `+nowSQL+` WHERE id = ? AND user_id = ?`, itemID, l.userID); err != nil {
 		return fmt.Errorf("set terms: %w", err)
 	}
 	if err := tx.Commit(); err != nil {

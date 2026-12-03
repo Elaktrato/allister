@@ -950,7 +950,7 @@ func (l *Library) statsRows(ctx context.Context, q Query, lang string, limit int
 // item does not exist or has no entry.
 func (l *Library) Row(ctx context.Context, itemID int64, lang string) (*Row, error) {
 	var pluginID string
-	err := l.db.QueryRowContext(ctx, `SELECT i.plugin_id FROM items i JOIN `+tableEntries+` e ON e.item_id = i.id WHERE i.id = ?`, itemID).Scan(&pluginID)
+	err := l.db.QueryRowContext(ctx, `SELECT i.plugin_id FROM items i JOIN `+tableEntries+` e ON e.item_id = i.id WHERE i.id = ? AND i.user_id = ?`, itemID, l.userID).Scan(&pluginID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -965,16 +965,18 @@ func (l *Library) Row(ctx context.Context, itemID int64, lang string) (*Row, err
 	return &rows[0], nil
 }
 
-// loadRows runs the row query with the given conditions and order and loads
-// the rows' parts with a fixed number of queries.
+// loadRows runs the row query over the view user's items with the given
+// conditions and order and loads the rows' parts with a fixed number of
+// queries.
 func (l *Library) loadRows(ctx context.Context, unmatched clause, whereSQL string, whereArgs []any, order string, orderArgs []any, limit, offset int, lang string) ([]Row, error) {
-	args := append(slices.Clone(unmatched.args), whereArgs...)
+	args := append(slices.Clone(unmatched.args), l.userID)
+	args = append(args, whereArgs...)
 	args = append(args, orderArgs...)
 	args = append(args, limit, offset)
 	//nolint:gosec // G202: the query builder joins constant SQL and placeholders; values are bound
 	rows, err := l.db.QueryContext(ctx, `SELECT items.id, items.plugin_id, items.kind, items.source, items.source_id, items.cover_path,
 		items.external_url, items.sync_state, items.progress_keys, `+stateCols+`,
-		(`+unmatched.sql+`), (items.sync_state <> 'done')`+fromSQL+whereSQL+order+` LIMIT ? OFFSET ?`, args...)
+		(`+unmatched.sql+`), (items.sync_state <> 'done')`+fromSQL+` AND items.user_id = ?`+whereSQL+order+` LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list: %w", err)
 	}

@@ -935,7 +935,7 @@ func (l *Library) DeleteSeries(ctx context.Context, seriesID int64, removeEntrie
 		rows.Close()
 		// The series goes too, so the parts are not renumbered one by one.
 		for _, id := range items {
-			if _, err := deleteItemRow(ctx, tx, id); err != nil {
+			if _, err := deleteItemRow(ctx, tx, l.userID, id); err != nil {
 				return err
 			}
 		}
