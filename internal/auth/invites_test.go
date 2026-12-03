@@ -430,3 +430,33 @@ func TestInviteGoesWithItsCreator(t *testing.T) {
 		t.Errorf("invites = %d, %v", n, err)
 	}
 }
+
+// TestAcceptInviteWithoutCalendarToken: when the calendar token cannot be
+// made after the account was committed, AcceptInvite still returns the new
+// id (the account exists and the invite is used), with ErrNoCalendarToken,
+// so the caller can log the new user in; the token is made later.
+func TestAcceptInviteWithoutCalendarToken(t *testing.T) {
+	s, _, d := newStore(t)
+	toAccounts(t, s)
+	plain, _ := newInvite(t, s)
+	if _, err := d.Exec(`CREATE TRIGGER no_cal BEFORE INSERT ON settings WHEN NEW.key = 'u.2.access.calendar_token'
+		BEGIN SELECT RAISE(ABORT, 'no calendar token'); END`); err != nil {
+		t.Fatal(err)
+	}
+	id, err := s.AcceptInvite(bg, plain, "Bob", "bob password")
+	if id != 2 || !errors.Is(err, ErrNoCalendarToken) {
+		t.Fatalf("AcceptInvite = %d, %v, want 2 and ErrNoCalendarToken", id, err)
+	}
+	if errors.Is(err, ErrInviteInvalid) {
+		t.Error("a missing calendar token reads as a refused invite")
+	}
+	if st := stateOf(t, s, plain); st != InviteUsed {
+		t.Errorf("state %v", st)
+	}
+	if got, err := s.Login(bg, "bob", "bob password"); err != nil || got != id {
+		t.Errorf("Login = %d, %v", got, err)
+	}
+	if tok, err := s.CalendarToken(bg, id); err != nil || tok != "" {
+		t.Errorf("CalendarToken = %q, %v", tok, err)
+	}
+}

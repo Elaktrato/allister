@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -47,6 +48,12 @@ func (e *InviteError) Error() string { return "auth: invite not usable: " + e.St
 
 // Is makes errors.Is(err, ErrInviteInvalid) true.
 func (e *InviteError) Is(target error) bool { return target == ErrInviteInvalid }
+
+// ErrNoCalendarToken is returned by AcceptInvite, together with the new
+// user's id, when the account was made but its calendar token could not be:
+// the account exists and the invite is used, so the caller treats it as a
+// success; the token is made when the user's Security page is shown.
+var ErrNoCalendarToken = errors.New("auth: no calendar token yet")
 
 // Invite is a pending invite as the admin sees it (never its token).
 type Invite struct {
@@ -195,7 +202,9 @@ func (s *Store) InviteState(ctx context.Context, plain string) (InviteStatus, er
 // is valid), inserts the user (ErrUsernameTaken rolls everything back, so
 // the invite stays usable) and marks the invite used by them with one
 // conditional update, which must change exactly one row. Afterwards the new
-// user gets a calendar token. Every refused invite is ErrInviteInvalid.
+// user gets a calendar token; when that fails the new id is returned with
+// ErrNoCalendarToken (the account stands). Every refused invite is
+// ErrInviteInvalid.
 func (s *Store) AcceptInvite(ctx context.Context, plain, username, password string) (int64, error) {
 	if err := ValidUsername(username); err != nil {
 		return 0, err
@@ -215,7 +224,7 @@ func (s *Store) AcceptInvite(ctx context.Context, plain, username, password stri
 		return 0, err
 	}
 	if _, err := s.NewCalendarToken(ctx, id); err != nil {
-		return 0, err
+		return id, fmt.Errorf("%w: %w", ErrNoCalendarToken, err)
 	}
 	return id, nil
 }

@@ -42,7 +42,7 @@ var reservedIDs = map[string]bool{
 	"list": true, "people": true, "settings": true, "covers": true,
 	"static": true, "healthz": true, "api": true, "version": true, "lists": true,
 	"goals": true, "review": true, "stats": true, "calendar": true, "fonts": true,
-	"login": true, "logout": true,
+	"login": true, "logout": true, "invite": true,
 }
 
 // reservedSourceIDs are the core's segments right after a plugin's prefix

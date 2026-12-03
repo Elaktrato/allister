@@ -126,6 +126,13 @@ func (s *server) securityPageFor(r *http.Request, p securityPage) (securityPage,
 	if err != nil {
 		return p, err
 	}
+	if tok == "" {
+		// a locked instance gives every user a calendar token; one that
+		// could not be stored when the account was made is made now
+		if tok, err = s.deps.Access.NewCalendarToken(ctx, requestUser(ctx)); err != nil {
+			return p, err
+		}
+	}
 	if tok != "" {
 		p.CalendarURL = s.calendarURL(r, tok)
 	}

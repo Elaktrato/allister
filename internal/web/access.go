@@ -40,13 +40,15 @@ const (
 // the health check, the icons and manifest (publicPaths), the static files
 // (CSS, JS, fonts: no user data), the theme stylesheet the login page needs
 // (colours and font names only; the icons already carry the colours) and the
-// login page itself. POST /logout is public too: it only ends the session
+// login page itself, and the invite page (its own token decides, see
+// invite.go). POST /logout is public too: it only ends the session
 // the request carries, so an expired one still lands on the login page.
 // Everything else needs a session.
 var publicPatterns = func() map[string]bool {
 	m := map[string]bool{
 		"GET /healthz": true, "GET /static/": true, "GET /appearance.css": true,
 		"GET /login": true, "POST /login": true, "POST /logout": true,
+		"GET /invite/{token}": true, "POST /invite/{token}": true,
 	}
 	for _, p := range publicPaths {
 		m["GET "+p] = true
@@ -65,6 +67,7 @@ func (s *server) mountAccess(mux *routeMux) {
 	mux.HandleFunc("POST /login", s.postLogin)
 	mux.HandleFunc("POST /logout", s.postLogout)
 	mux.HandleFunc("POST /logout/all", s.postLogoutAll)
+	s.mountInvite(mux)
 }
 
 // accessMode reports whether the instance is locked (Password or Accounts
