@@ -117,7 +117,7 @@ func newSeqEnv(t *testing.T) *seqEnv {
 // checker is a fresh checker (a restart builds a new one; its start is now).
 func (e *seqEnv) checker() *SequelChecker {
 	return NewSequelChecker(SequelDeps{
-		Library: e.lib, Settings: e.st, Plugins: e.reg, Out: e.out,
+		Library: e.lib, Settings: e.st, Plugins: e.reg, Out: e.out, UserID: 1,
 		EnqueueAt: func(_ context.Context, kind string, payload any, at time.Time) error {
 			if kind != jobs.KindSequelCheck {
 				e.t.Errorf("job kind %q", kind)
@@ -168,7 +168,7 @@ func TestSequelCheckerFirstRunDigest(t *testing.T) {
 	if got := e.tick(); len(got) != 0 {
 		t.Fatalf("sent while jobs pending: %v", got)
 	}
-	if len(e.enq) != 2 || e.enq[0] != (jobs.SequelCheckPayload{ItemID: 1, PluginID: "tv"}) {
+	if len(e.enq) != 2 || e.enq[0] != (jobs.SequelCheckPayload{UserID: 1, ItemID: 1, PluginID: "tv"}) {
 		t.Fatalf("enqueued %+v", e.enq)
 	}
 	if st := e.c.Status(context.Background()); !st.Running || !st.LastRun.IsZero() {
@@ -462,7 +462,7 @@ func TestSequelLeftoverJobsAreNotQueuedAgain(t *testing.T) {
 	e.queue = []jobs.SequelCheckPayload{{ItemID: 1, PluginID: "tv"}} // left over, still queued
 	e.advance(time.Hour)
 	e.tick()
-	if len(e.enq) != 1 || e.enq[0] != (jobs.SequelCheckPayload{ItemID: 2, PluginID: "tv"}) {
+	if len(e.enq) != 1 || e.enq[0] != (jobs.SequelCheckPayload{UserID: 1, ItemID: 2, PluginID: "tv"}) {
 		t.Fatalf("enqueued %+v, want only item 2", e.enq)
 	}
 	if !e.at[0].Equal(e.now) {

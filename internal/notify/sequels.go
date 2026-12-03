@@ -71,6 +71,9 @@ type SequelSettings interface {
 
 // SequelDeps wires a SequelChecker. Now, Wait and Logf may be nil.
 type SequelDeps struct {
+	// UserID owns the queued sequel_check jobs (the user the Library and
+	// Settings belong to); a job without a user is refused by its handler.
+	UserID   int64
 	Library  SequelLibrary
 	Settings SequelSettings
 	Plugins  ReleasePlugins
@@ -262,7 +265,7 @@ func (c *SequelChecker) start(ctx context.Context) error {
 		}
 		wanted++
 		at := now.Add(time.Duration(done) * sequelSpacing)
-		if enqErr = c.d.EnqueueAt(ctx, jobs.KindSequelCheck, jobs.SequelCheckPayload{ItemID: e.ItemID, PluginID: e.PluginID}, at); enqErr != nil {
+		if enqErr = c.d.EnqueueAt(ctx, jobs.KindSequelCheck, jobs.SequelCheckPayload{UserID: c.d.UserID, ItemID: e.ItemID, PluginID: e.PluginID}, at); enqErr != nil {
 			c.d.Logf("sequel check: enqueue item %d: %v", e.ItemID, enqErr)
 			continue
 		}

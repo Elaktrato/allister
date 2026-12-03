@@ -238,6 +238,7 @@ func run() error {
 	// Finished entries' sequels are checked every 7 days (the first run ten
 	// minutes after start) through the job queue's pace.
 	sequels := notify.NewSequelChecker(notify.SequelDeps{
+		UserID:  lib.UserID(),
 		Library: lib, Settings: settingsStore, Plugins: registry, Out: notifier, Logf: log.Printf,
 		EnqueueAt: queue.EnqueueAt,
 		Queued: func(ctx context.Context) ([]jobs.SequelCheckPayload, error) {
