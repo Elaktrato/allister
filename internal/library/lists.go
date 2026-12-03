@@ -82,16 +82,18 @@ func (l *Library) visiblePlugins(col string) (string, []any) {
 	return col + ` IN (` + placeholders(len(args)) + `)`, args
 }
 
-// lists loads the lists matching where (with args), ordered by name key.
+// lists loads the view user's lists matching where (constant SQL starting
+// with " AND", with args), ordered by name key.
 func (l *Library) lists(ctx context.Context, where string, args ...any) ([]List, error) {
 	vis, visArgs := l.visiblePlugins("i.plugin_id")
-	all := append(append(slices.Clone(visArgs), visArgs...), args...)
+	all := append(l.userArgs(visArgs...), l.userArgs(visArgs...)...)
+	all = append(append(all, l.userID), args...)
 	//nolint:gosec // G202: constant SQL and placeholders; values are bound
 	rows, err := l.db.QueryContext(ctx, `SELECT l.id, l.name, l.manual_order,
-		(SELECT count(*) FROM list_items li JOIN items i ON i.id = li.item_id WHERE li.list_id = l.id AND `+vis+`),
+		(SELECT count(*) FROM list_items li JOIN items i ON i.id = li.item_id WHERE li.list_id = l.id AND i.user_id = ? AND `+vis+`),
 		(SELECT count(*) FROM list_items li JOIN items i ON i.id = li.item_id JOIN `+viewEntryState+` e ON e.item_id = li.item_id
-			WHERE li.list_id = l.id AND e.status = 'completed' AND `+vis+`)
-		FROM lists l`+where+` ORDER BY l.name_key, l.id`, all...)
+			WHERE li.list_id = l.id AND i.user_id = ? AND e.status = 'completed' AND `+vis+`)
+		FROM lists l WHERE l.user_id = ?`+where+` ORDER BY l.name_key, l.id`, all...)
 	if err != nil {
 		return nil, fmt.Errorf("lists: %w", err)
 	}
@@ -115,7 +117,7 @@ func (l *Library) Lists(ctx context.Context) ([]List, error) { return l.lists(ct
 
 // CustomList returns one list with its counts, ErrNoList for an unknown id.
 func (l *Library) CustomList(ctx context.Context, id int64) (List, error) {
-	out, err := l.lists(ctx, ` WHERE l.id = ?`, id)
+	out, err := l.lists(ctx, ` AND l.id = ?`, id)
 	if err != nil {
 		return List{}, err
 	}
@@ -127,13 +129,14 @@ func (l *Library) CustomList(ctx context.Context, id int64) (List, error) {
 
 // ListsOfItem returns the lists the item is in, ordered by name key.
 func (l *Library) ListsOfItem(ctx context.Context, itemID int64) ([]List, error) {
-	return l.lists(ctx, ` WHERE EXISTS (SELECT 1 FROM list_items x WHERE x.list_id = l.id AND x.item_id = ?)`, itemID)
+	return l.lists(ctx, ` AND EXISTS (SELECT 1 FROM list_items x WHERE x.list_id = l.id AND x.item_id = ?)`, itemID)
 }
 
-// nameTaken reports whether a list other than id has the name key.
-func nameTaken(ctx context.Context, tx *sql.Tx, key string, id int64) (bool, error) {
+// nameTaken reports whether a list of user userID other than id has the
+// name key.
+func nameTaken(ctx context.Context, tx *sql.Tx, userID int64, key string, id int64) (bool, error) {
 	var taken bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM lists WHERE name_key = ? AND id <> ?)`, key, id).Scan(&taken)
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM lists WHERE user_id = ? AND name_key = ? AND id <> ?)`, userID, key, id).Scan(&taken)
 	return taken, err
 }
 
@@ -149,12 +152,12 @@ func (l *Library) CreateList(ctx context.Context, name string) (List, error) {
 		return List{}, fmt.Errorf("create list: %w", err)
 	}
 	defer tx.Rollback()
-	if taken, err := nameTaken(ctx, tx, key, 0); err != nil {
+	if taken, err := nameTaken(ctx, tx, l.userID, key, 0); err != nil {
 		return List{}, fmt.Errorf("create list: %w", err)
 	} else if taken {
 		return List{}, ErrListExists
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO lists(name, name_key, manual_order, created_at, updated_at) VALUES (?, ?, 0, `+nowSQL+`, `+nowSQL+`)`, name, key)
+	res, err := tx.ExecContext(ctx, `INSERT INTO lists(user_id, name, name_key, manual_order, created_at, updated_at) VALUES (?, ?, ?, 0, `+nowSQL+`, `+nowSQL+`)`, l.userID, name, key)
 	if err != nil {
 		return List{}, fmt.Errorf("create list: %w", err)
 	}
@@ -181,22 +184,23 @@ func (l *Library) RenameList(ctx context.Context, id int64, name string) error {
 		return fmt.Errorf("rename list: %w", err)
 	}
 	defer tx.Rollback()
-	if taken, err := nameTaken(ctx, tx, key, id); err != nil {
+	if taken, err := nameTaken(ctx, tx, l.userID, key, id); err != nil {
 		return fmt.Errorf("rename list: %w", err)
 	} else if taken {
 		return ErrListExists
 	}
-	if err := touchList(ctx, tx, id, `name = ?, name_key = ?, `, name, key); err != nil {
+	if err := touchList(ctx, tx, l.userID, id, `name = ?, name_key = ?, `, name, key); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
 // touchList sets the list's updated_at, together with the assignments in set
-// (each ending in ", ") and their args. An unknown id is ErrNoList.
-func touchList(ctx context.Context, tx *sql.Tx, id int64, set string, args ...any) error {
+// (each ending in ", ") and their args. An unknown id (or one of another
+// user than userID) is ErrNoList.
+func touchList(ctx context.Context, tx *sql.Tx, userID, id int64, set string, args ...any) error {
 	//nolint:gosec // G202: set is constant SQL of this package; values are bound
-	res, err := tx.ExecContext(ctx, `UPDATE lists SET `+set+`updated_at = `+nowSQL+` WHERE id = ?`, append(args, id)...)
+	res, err := tx.ExecContext(ctx, `UPDATE lists SET `+set+`updated_at = `+nowSQL+` WHERE id = ? AND user_id = ?`, append(args, id, userID)...)
 	if err != nil {
 		return fmt.Errorf("list: %w", err)
 	}
@@ -218,7 +222,7 @@ func (l *Library) SetListOrder(ctx context.Context, id int64, manual bool) error
 		return fmt.Errorf("list order: %w", err)
 	}
 	defer tx.Rollback()
-	if err := touchList(ctx, tx, id, `manual_order = ?, `, manual); err != nil {
+	if err := touchList(ctx, tx, l.userID, id, `manual_order = ?, `, manual); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -226,7 +230,7 @@ func (l *Library) SetListOrder(ctx context.Context, id int64, manual bool) error
 
 // DeleteList deletes the list; its entries stay. ErrNoList for an unknown id.
 func (l *Library) DeleteList(ctx context.Context, id int64) error {
-	res, err := l.db.ExecContext(ctx, `DELETE FROM lists WHERE id = ?`, id)
+	res, err := l.db.ExecContext(ctx, `DELETE FROM lists WHERE id = ? AND user_id = ?`, id, l.userID)
 	if err != nil {
 		return fmt.Errorf("delete list: %w", err)
 	}
@@ -238,13 +242,14 @@ func (l *Library) DeleteList(ctx context.Context, id int64) error {
 	return nil
 }
 
-// listOrder returns whether the list is in manual order; ErrNoList when it
-// does not exist.
+// listOrder returns whether user userID's list is in manual order;
+// ErrNoList when it does not exist (or is another user's). It doubles as
+// the list's ownership check.
 func listOrder(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, id int64) (bool, error) {
+}, userID, id int64) (bool, error) {
 	var manual bool
-	err := q.QueryRowContext(ctx, `SELECT manual_order FROM lists WHERE id = ?`, id).Scan(&manual)
+	err := q.QueryRowContext(ctx, `SELECT manual_order FROM lists WHERE id = ? AND user_id = ?`, id, userID).Scan(&manual)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, ErrNoList
 	}
@@ -254,10 +259,12 @@ func listOrder(ctx context.Context, q interface {
 	return manual, nil
 }
 
-// hasEntry fails with ErrNoEntry unless the item has an entry.
-func hasEntry(ctx context.Context, tx *sql.Tx, itemID int64) error {
+// hasEntry fails with ErrNoEntry unless the item is user userID's and has
+// an entry.
+func hasEntry(ctx context.Context, tx *sql.Tx, userID, itemID int64) error {
 	var one int
-	switch err := tx.QueryRowContext(ctx, `SELECT 1 FROM `+tableEntries+` WHERE item_id = ?`, itemID).Scan(&one); {
+	switch err := tx.QueryRowContext(ctx, `SELECT 1 FROM `+tableEntries+` e JOIN items i ON i.id = e.item_id
+		WHERE e.item_id = ? AND i.user_id = ?`, itemID, userID).Scan(&one); {
 	case errors.Is(err, sql.ErrNoRows):
 		return ErrNoEntry
 	case err != nil:
@@ -266,14 +273,15 @@ func hasEntry(ctx context.Context, tx *sql.Tx, itemID int64) error {
 	return nil
 }
 
-// joinList appends the item to the list unless it is in it already.
-func joinList(ctx context.Context, tx *sql.Tx, listID, itemID int64) error {
+// joinList appends the item to user userID's list unless it is in it
+// already. The caller has verified that list and item are the user's.
+func joinList(ctx context.Context, tx *sql.Tx, userID, listID, itemID int64) error {
 	if _, err := tx.ExecContext(ctx, `INSERT INTO list_items(list_id, item_id, position, added_at)
 		SELECT ?, ?, COALESCE((SELECT MAX(position) FROM list_items WHERE list_id = ?), 0) + 1, `+nowSQL+`
 		ON CONFLICT(list_id, item_id) DO NOTHING`, listID, itemID, listID); err != nil {
 		return fmt.Errorf("add to list: %w", err)
 	}
-	return touchList(ctx, tx, listID, "")
+	return touchList(ctx, tx, userID, listID, "")
 }
 
 // AddToCustomList appends the item's entry to the list; an entry that is in
@@ -285,13 +293,13 @@ func (l *Library) AddToCustomList(ctx context.Context, listID, itemID int64) err
 		return fmt.Errorf("add to list: %w", err)
 	}
 	defer tx.Rollback()
-	if _, err := listOrder(ctx, tx, listID); err != nil {
+	if _, err := listOrder(ctx, tx, l.userID, listID); err != nil {
 		return err
 	}
-	if err := hasEntry(ctx, tx, itemID); err != nil {
+	if err := hasEntry(ctx, tx, l.userID, itemID); err != nil {
 		return err
 	}
-	if err := joinList(ctx, tx, listID, itemID); err != nil {
+	if err := joinList(ctx, tx, l.userID, listID, itemID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -305,7 +313,7 @@ func (l *Library) RemoveFromCustomList(ctx context.Context, listID, itemID int64
 		return fmt.Errorf("remove from list: %w", err)
 	}
 	defer tx.Rollback()
-	if _, err := listOrder(ctx, tx, listID); err != nil {
+	if err := ownedList(ctx, tx, l.userID, listID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM list_items WHERE list_id = ? AND item_id = ?`, listID, itemID); err != nil {
@@ -314,7 +322,7 @@ func (l *Library) RemoveFromCustomList(ctx context.Context, listID, itemID int64
 	if _, err := listMembers.renumber(ctx, tx, listID); err != nil {
 		return fmt.Errorf("remove from list: %w", err)
 	}
-	if err := touchList(ctx, tx, listID, ""); err != nil {
+	if err := touchList(ctx, tx, l.userID, listID, ""); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -333,7 +341,7 @@ func (l *Library) MoveInList(ctx context.Context, listID, itemID int64, delta in
 		return fmt.Errorf("move in list: %w", err)
 	}
 	defer tx.Rollback()
-	manual, err := listOrder(ctx, tx, listID)
+	manual, err := listOrder(ctx, tx, l.userID, listID)
 	if err != nil {
 		return err
 	}
@@ -350,7 +358,7 @@ func (l *Library) MoveInList(ctx context.Context, listID, itemID int64, delta in
 	if !moved {
 		return nil
 	}
-	if err := touchList(ctx, tx, listID, ""); err != nil {
+	if err := touchList(ctx, tx, l.userID, listID, ""); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -368,7 +376,7 @@ func (l *Library) SetListsOfItem(ctx context.Context, itemID int64, shown, membe
 		return fmt.Errorf("set lists: %w", err)
 	}
 	defer tx.Rollback()
-	if err := hasEntry(ctx, tx, itemID); err != nil {
+	if err := hasEntry(ctx, tx, l.userID, itemID); err != nil {
 		return err
 	}
 	want := map[int64]bool{}
@@ -409,7 +417,7 @@ func (l *Library) SetListsOfItem(ctx context.Context, itemID int64, shown, membe
 		if _, err := listMembers.renumber(ctx, tx, id); err != nil {
 			return fmt.Errorf("set lists: %w", err)
 		}
-		if err := touchList(ctx, tx, id, ""); err != nil {
+		if err := touchList(ctx, tx, l.userID, id, ""); err != nil {
 			return err
 		}
 	}
@@ -418,13 +426,13 @@ func (l *Library) SetListsOfItem(ctx context.Context, itemID int64, shown, membe
 			continue
 		}
 		delete(want, id)
-		switch _, err := listOrder(ctx, tx, id); {
+		switch _, err := listOrder(ctx, tx, l.userID, id); {
 		case errors.Is(err, ErrNoList):
 			continue // deleted meanwhile
 		case err != nil:
 			return err
 		}
-		if err := joinList(ctx, tx, id, itemID); err != nil {
+		if err := joinList(ctx, tx, l.userID, id, itemID); err != nil {
 			return err
 		}
 	}
@@ -446,7 +454,7 @@ type listPlace struct {
 // ErrInvalid, an unknown list ErrNoList. One query per plugin in the list
 // loads the rows.
 func (l *Library) ListRows(ctx context.Context, listID int64, sort string, langs map[string]string) ([]Row, error) {
-	manual, err := listOrder(ctx, l.db, listID)
+	manual, err := listOrder(ctx, l.db, l.userID, listID)
 	if err != nil {
 		return nil, err
 	}
@@ -463,7 +471,7 @@ func (l *Library) ListRows(ctx context.Context, listID int64, sort string, langs
 	vis, visArgs := l.visiblePlugins("i.plugin_id")
 	//nolint:gosec // G202: constant SQL and placeholders; values are bound
 	rows, err := l.db.QueryContext(ctx, `SELECT li.item_id, i.plugin_id, li.position, li.added_at
-		FROM list_items li JOIN items i ON i.id = li.item_id WHERE li.list_id = ? AND `+vis, append([]any{listID}, visArgs...)...)
+		FROM list_items li JOIN items i ON i.id = li.item_id WHERE li.list_id = ? AND i.user_id = ? AND `+vis, append([]any{listID, l.userID}, visArgs...)...)
 	if err != nil {
 		return nil, fmt.Errorf("list rows: %w", err)
 	}

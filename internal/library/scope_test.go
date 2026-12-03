@@ -8,6 +8,8 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -98,6 +100,10 @@ type scopeFixture struct {
 	person                    int64 // a credited person
 	dupA, dupB                int64 // a dismissed duplicate pair
 	refresh                   int64 // an open refresh run of the book plugin
+	series, spin              int64 // a series of the book (linked to other) and its spin-off series
+	seriesVal                 *Series
+	kind                      plugin.KindDef // the book kind with series fields and a link
+	list, tag, goal           int64          // a custom list and an own tag holding the book, a goal
 	now                       time.Time
 }
 
@@ -170,6 +176,48 @@ func newScopeFixture(t *testing.T, e *env) *scopeFixture {
 		t.Fatal(err)
 	}
 	f.refresh = run.ID
+	f.kind = seriesKind(t, e)
+	s, err := l.CreateSeries(bg, f.book, "Saga")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.series = s.ID
+	if err := l.UpdateSeriesDetails(bg, f.series, f.kind, SeriesDetails{Title: "Saga", Description: "own data", LinkedItemID: f.other,
+		Fields: map[string]plugin.FieldValue{"publisher": {Text: "Acme"}}}); err != nil {
+		t.Fatal(err)
+	}
+	side, err := l.CreateSeries(bg, addBook(t, l, "s5", fp(10), Entry{Status: Planned}), "Side")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.spin = side.ID
+	if err := l.UpdateSeriesDetails(bg, f.spin, f.kind, SeriesDetails{Title: "Side", ParentID: f.series}); err != nil {
+		t.Fatal(err)
+	}
+	if f.seriesVal, err = l.SeriesByID(bg, f.series); err != nil {
+		t.Fatal(err)
+	}
+	list, err := l.CreateList(bg, "Favourites")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.list = list.ID
+	if err := l.AddToCustomList(bg, f.list, f.book); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SetEntryTags(bg, f.book, []string{"re-read"}); err != nil {
+		t.Fatal(err)
+	}
+	tags, err := l.UserTags(bg)
+	if err != nil || len(tags) != 1 {
+		t.Fatalf("tags = %v, %v", tags, err)
+	}
+	f.tag = tags[0].ID
+	g, err := l.SaveGoal(bg, Goal{Year: 2026, Metric: GoalFinished, Target: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.goal = g.ID
 	return f
 }
 
@@ -360,8 +408,9 @@ var silentCases = map[string]bool{
 }
 
 func TestUserTwoCannotTouchUserOnesRows(t *testing.T) {
-	names := make([]string, 0, len(scopeCases))
-	for name := range scopeCases {
+	cases := allScopeCases()
+	names := make([]string, 0, len(cases))
+	for name := range cases {
 		names = append(names, name)
 	}
 	sort.Strings(names)
@@ -381,14 +430,15 @@ func TestUserTwoCannotTouchUserOnesRows(t *testing.T) {
 	fresh()
 	for _, name := range names {
 		before := dumpTables(t, e.db)
-		err := scopeCases[name](f, u2)
-		notFound := errors.Is(err, ErrNoEntry) || errors.Is(err, ErrNoRun) || errors.Is(err, ErrNoRefreshRun)
+		err := cases[name](f, u2)
+		notFound := isNotFound(err)
+		silent := silentCases[name] || silentCollectionCases[name]
 		switch {
 		case errors.Is(err, errLeak):
 			t.Errorf("%s: user 2 read user 1's data", name)
-		case silentCases[name] && err != nil && !notFound:
+		case silent && err != nil && !notFound:
 			t.Errorf("%s: err = %v, want nil or not-found", name, err)
-		case !silentCases[name] && !notFound:
+		case !silent && !notFound:
 			t.Errorf("%s: err = %v, want ErrNoEntry (or ErrNoRun)", name, err)
 		}
 		if got := dumpTables(t, e.db); got != before {
@@ -456,21 +506,72 @@ func TestUserTwoSeesNoneOfUserOnesItems(t *testing.T) {
 	}
 }
 
-// scopeFiles are the files whose id-taking methods TestUserTwoCannotTouchUserOnesRows covers.
-var scopeFiles = []string{"library.go", "items.go", "details.go", "credits.go", "terms.go", "entries.go", "progress.go", "runs.go",
-	"notes.go", "changes.go", "convert.go", "fill.go", "merge.go", "duplicates.go", "attention.go",
-	"query.go", "events.go", "years.go", "timeline.go", "appearances.go", "export.go", "schedule.go", "releases.go", "sequels.go",
-	"refresh_runs.go", "statstime.go"}
+// noIDMethodFiles are the package's non-test files without an exported
+// *Library method that takes a row id: TestScopeTableCoversEveryIDMethod
+// walks every other file and checks that each such method has a scope case.
+// A file listed here that gains one fails the test, and so does a new file
+// that is neither listed nor has one.
+// backup.go's Backup*/Restore* methods address rows by source identity, uid
+// or name, never by id: TestBackupHoldsOnlyOwnRows and TestRestoreIsPerUser
+// cover them.
+var noIDMethodFiles = map[string]bool{
+	"backup.go": true, "export.go": true, "events.go": true, "fields.go": true, "releases.go": true, "sequels.go": true, "statstime.go": true,
+	"textcheck.go": true, "upgrades.go": true, "wipe.go": true, "years.go": true,
+}
+
+// idParam reports whether a parameter names a row of a user (an item, run,
+// person, series, list, tag or goal): an int64 or []int64 named id, ids, a,
+// b or ending in ID/Id/IDs/Ids, or a value carrying one (Entry, Goal,
+// Series). Plugin and source ids are strings and name no row.
+func idParam(name string, typ ast.Expr) bool {
+	switch t := typ.(type) {
+	case *ast.StarExpr:
+		return idParam(name, t.X)
+	case *ast.Ident:
+		switch t.Name {
+		case "Entry", "Goal", "Series":
+			return true
+		case "int64":
+		default:
+			return false
+		}
+	case *ast.ArrayType:
+		if id, ok := t.Elt.(*ast.Ident); !ok || id.Name != "int64" {
+			return false
+		}
+	default:
+		return false
+	}
+	switch name {
+	case "id", "ids", "a", "b":
+		return true
+	}
+	for _, suf := range []string{"ID", "Id", "IDs", "Ids"} {
+		if strings.HasSuffix(name, suf) {
+			return true
+		}
+	}
+	return false
+}
 
 func TestScopeTableCoversEveryIDMethod(t *testing.T) {
-	idParams := map[string]bool{"id": true, "itemID": true, "runID": true, "personID": true, "a": true, "b": true,
-		"keepID": true, "dropID": true, "otherID": true}
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := allScopeCases()
 	fset := token.NewFileSet()
-	for _, file := range scopeFiles {
+	seen := 0
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		seen++
 		f, err := parser.ParseFile(fset, file, nil, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
+		methods := 0
 		for _, d := range f.Decls {
 			fn, ok := d.(*ast.FuncDecl)
 			if !ok || fn.Recv == nil || !fn.Name.IsExported() || len(fn.Recv.List) != 1 {
@@ -481,13 +582,29 @@ func TestScopeTableCoversEveryIDMethod(t *testing.T) {
 			}
 			for _, p := range fn.Type.Params.List {
 				for _, n := range p.Names {
-					if idParams[n.Name] {
-						if _, ok := scopeCases[fn.Name.Name]; !ok {
-							t.Errorf("%s: (*Library).%s takes %s but has no scope case", file, fn.Name.Name, n.Name)
-						}
+					if !idParam(n.Name, p.Type) {
+						continue
+					}
+					methods++
+					if _, ok := cases[fn.Name.Name]; !ok {
+						t.Errorf("%s: (*Library).%s takes %s but has no scope case", file, fn.Name.Name, n.Name)
 					}
 				}
 			}
+		}
+		switch {
+		case noIDMethodFiles[file] && methods > 0:
+			t.Errorf("%s is in noIDMethodFiles but has %d id parameters: remove it from the list", file, methods)
+		case !noIDMethodFiles[file] && methods == 0:
+			t.Errorf("%s has no id-taking method: add it to noIDMethodFiles", file)
+		}
+	}
+	if seen < 30 {
+		t.Fatalf("walked only %d files", seen)
+	}
+	for file := range noIDMethodFiles {
+		if _, err := os.Stat(file); err != nil {
+			t.Errorf("noIDMethodFiles lists %s: %v", file, err)
 		}
 	}
 }

@@ -138,7 +138,7 @@ func run() error {
 	lib := libStore.For(auth.OwnerID)
 	// Plugins that now track more by default switch existing items once.
 	// A failed upgrade is logged and tried again at the next start.
-	n, err := lib.ApplyProgressUpgrades(workerCtx)
+	n, err := libStore.ApplyProgressUpgrades(workerCtx)
 	if err != nil {
 		log.Printf("startup: %v", err)
 	}
@@ -268,7 +268,7 @@ func run() error {
 	restoreLock := new(sync.Mutex)
 	go func() {
 		defer wg.Done()
-		sweepLoop(workerCtx, restoreLock, lib, settingsStore, coversDir)
+		sweepLoop(workerCtx, restoreLock, libStore, settingsStore, coversDir)
 	}()
 
 	// No Read/WriteTimeout: uploads and slow responses must not be cut off.
@@ -388,7 +388,7 @@ const (
 
 // sweepLoop removes the unused images of coversDir until ctx ends. A round
 // that finds a restore running is skipped.
-func sweepLoop(ctx context.Context, lock *sync.Mutex, lib *library.Library, st *settings.Store, coversDir string) {
+func sweepLoop(ctx context.Context, lock *sync.Mutex, libStore *library.Store, st *settings.Store, coversDir string) {
 	wait := sweepFirst
 	for {
 		t := time.NewTimer(wait)
@@ -399,7 +399,7 @@ func sweepLoop(ctx context.Context, lock *sync.Mutex, lib *library.Library, st *
 		case <-t.C:
 		}
 		wait = sweepEvery
-		res, err := web.SweepImages(ctx, lock, lib, st, coversDir, time.Now())
+		res, err := web.SweepImages(ctx, lock, libStore, st, coversDir, time.Now())
 		switch {
 		case errors.Is(err, web.ErrSweepBusy):
 			log.Printf("image sweep: skipped, a restore is running")

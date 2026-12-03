@@ -39,7 +39,6 @@ var scopedTables = []string{"items", "people", "item_aliases", "series", "lists"
 // porting task has not run yet (value: the task). Each porting task shrinks
 // it; the last one removes it.
 var pendingScope = map[string]string{
-	"internal/library":    "Tasks 4-6",
 	"internal/settings":   "Task 7",
 	"internal/appearance": "Task 7",
 	"internal/importer":   "Task 9",
@@ -49,7 +48,9 @@ var pendingScope = map[string]string{
 // reference sweep, user deletion, admin counts). Key "<file>:<Func>" or
 // "<file>"; the value is the reason.
 var crossUserSQL = map[string]string{
-	"internal/db/migrate_00029_user_scope.go": "migration copies whole tables",
+	"internal/db/migrate_00029_user_scope.go":                 "migration copies whole tables",
+	"internal/library/library.go:Store.ImageReferenced":       "cover reference sweep across users (content-hash files are shared)",
+	"internal/library/upgrades.go:Store.applyProgressUpgrade": "instance progress upgrades over every user's items",
 }
 
 // offence is one SQL text that names a user table more often than it

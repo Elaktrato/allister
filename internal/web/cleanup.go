@@ -10,23 +10,30 @@ import (
 	"time"
 
 	"github.com/allister/allister/internal/covers"
-	"github.com/allister/allister/internal/library"
 	"github.com/allister/allister/internal/settings"
 )
 
 // ErrSweepBusy means a restore holds the shared lock.
 var ErrSweepBusy = errors.New("a restore is running")
 
+// ImageRefs answers whether any user still references an image file name:
+// the library root (*library.Store), or a per-user view, whose check spans
+// all users too because the files are shared.
+type ImageRefs interface {
+	ImageReferenced(ctx context.Context, name string) (bool, error)
+}
+
 // SweepImages removes the unused images in coversDir (covers.Sweep with the
-// library's reference check) and stores the result as the last sweep. It
+// library's cross-user reference check) and stores the result as the last
+// sweep. It
 // takes lock without waiting: ErrSweepBusy while a restore or another sweep
 // holds it. A failed sweep is stored with its error too.
-func SweepImages(ctx context.Context, lock *sync.Mutex, lib *library.Library, st *settings.Store, coversDir string, now time.Time) (covers.SweepResult, error) {
+func SweepImages(ctx context.Context, lock *sync.Mutex, refs ImageRefs, st *settings.Store, coversDir string, now time.Time) (covers.SweepResult, error) {
 	if !lock.TryLock() {
 		return covers.SweepResult{}, ErrSweepBusy
 	}
 	defer lock.Unlock()
-	res, err := covers.Sweep(ctx, coversDir, lib.ImageReferenced, covers.SweepMinAge, now)
+	res, err := covers.Sweep(ctx, coversDir, refs.ImageReferenced, covers.SweepMinAge, now)
 	if ctx.Err() != nil {
 		// shutdown cut the sweep short: keep the previous result
 		return res, err

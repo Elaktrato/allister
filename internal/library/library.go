@@ -184,6 +184,38 @@ func ownedPerson(ctx context.Context, q queryer, userID, personID int64) error {
 	return nil
 }
 
+// ownedRow runs query (a "SELECT 1 FROM <root> WHERE id = ? AND user_id = ?")
+// and returns notFound when it finds no row.
+func ownedRow(ctx context.Context, q queryer, what, query string, notFound error, id, userID int64) error {
+	var one int
+	err := q.QueryRowContext(ctx, query, id, userID).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return notFound
+	}
+	if err != nil {
+		return fmt.Errorf("owned %s: %w", what, err)
+	}
+	return nil
+}
+
+// ownedSeries returns ErrNoSeries unless series seriesID belongs to user
+// userID. Statements on a series' child tables (parts, fields) run only for
+// an id that passed it in the same transaction.
+func ownedSeries(ctx context.Context, q queryer, userID, seriesID int64) error {
+	return ownedRow(ctx, q, "series", `SELECT 1 FROM series WHERE id = ? AND user_id = ?`, ErrNoSeries, seriesID, userID)
+}
+
+// ownedList returns ErrNoList unless custom list listID belongs to user
+// userID (list_items rows are keyed by an id that passed it).
+func ownedList(ctx context.Context, q queryer, userID, listID int64) error {
+	return ownedRow(ctx, q, "list", `SELECT 1 FROM lists WHERE id = ? AND user_id = ?`, ErrNoList, listID, userID)
+}
+
+// ownedTag returns ErrNoUserTag unless own tag tagID belongs to user userID.
+func ownedTag(ctx context.Context, q queryer, userID, tagID int64) error {
+	return ownedRow(ctx, q, "tag", `SELECT 1 FROM user_tags WHERE id = ? AND user_id = ?`, ErrNoUserTag, tagID, userID)
+}
+
 // kindDef returns the validated KindDef of an installed plugin's kind.
 func (l *Library) kindDef(pluginID, kind string) (plugin.KindDef, error) {
 	m, ok := l.reg.Manifest(pluginID)
@@ -241,22 +273,54 @@ func (l *Library) SetPersonImagePath(ctx context.Context, personID int64, path s
 	return l.setOne(ctx, "set person image", `UPDATE `+tablePeople+` SET image_path = ? WHERE id = ? AND user_id = ?`, path, personID, l.userID)
 }
 
-// ImageReferenced reports whether any item cover, banner or trailer thumbnail, series cover or person image holds the
-// stored value name (for example a downloaded file's base name). Content-hash
-// file names are shared, so callers check this before deleting a file. The
-// empty name is never referenced.
-func (l *Library) ImageReferenced(ctx context.Context, name string) (bool, error) {
+// UserIDs returns the id of every user, ascending. Instance-wide work that
+// runs per user (such as a later per-user sweep or job) iterates over it.
+func (s *Store) UserIDs(ctx context.Context) ([]int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM users ORDER BY id`)
+	if err != nil {
+		return nil, fmt.Errorf("user ids: %w", err)
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("user ids: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := closeRows(rows); err != nil {
+		return nil, fmt.Errorf("user ids: %w", err)
+	}
+	return ids, nil
+}
+
+// ImageReferenced reports whether any item cover, banner or trailer
+// thumbnail, series cover or person image of ANY user holds the stored value
+// name (for example a downloaded file's base name). Image files are stored by
+// content hash in one folder shared by all users, so two users' identical
+// covers are one file: callers check this before deleting a file. The empty
+// name is never referenced.
+func (s *Store) ImageReferenced(ctx context.Context, name string) (bool, error) {
 	if name == "" {
 		return false, nil
 	}
 	var ok bool
-	err := l.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM items WHERE cover_path = ?1 OR banner_path = ?1 OR trailer_thumb = ?1)
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM items WHERE cover_path = ?1 OR banner_path = ?1 OR trailer_thumb = ?1)
 		OR EXISTS(SELECT 1 FROM series WHERE cover_path = ?1)
 		OR EXISTS(SELECT 1 FROM `+tablePeople+` WHERE image_path = ?1)`, name).Scan(&ok)
 	if err != nil {
 		return false, fmt.Errorf("image referenced: %w", err)
 	}
 	return ok, nil
+}
+
+// ImageReferenced is the root's ImageReferenced: whether any user still
+// references the image file name. It is deliberately not limited to the
+// view's user, because the files are shared across users; it reveals
+// nothing but that yes/no about a content-hash name.
+func (l *Library) ImageReferenced(ctx context.Context, name string) (bool, error) {
+	return (&Store{db: l.db, reg: l.reg}).ImageReferenced(ctx, name)
 }
 
 // ItemsToSync returns the ids of the view user's items of the plugin whose sync state is
@@ -344,7 +408,7 @@ func deleteItemTx(ctx context.Context, tx *sql.Tx, userID, id int64) error {
 		return err
 	}
 	if seriesID.Valid {
-		if _, err := renumberSeries(ctx, tx, seriesID.Int64); err != nil {
+		if _, err := renumberSeries(ctx, tx, userID, seriesID.Int64); err != nil {
 			return fmt.Errorf("delete item: %w", err)
 		}
 	}
@@ -353,7 +417,10 @@ func deleteItemTx(ctx context.Context, tx *sql.Tx, userID, id int64) error {
 
 // deleteItemRow deletes the item and returns the series it belonged to (not
 // valid when none) without renumbering that series, for callers that delete
-// the whole series anyway. Another user's item is ErrNoEntry.
+// the whole series anyway. The caller has verified that item id is user
+// userID's (ownedItem, or a part of an owned series) in tx, so reading its
+// series_parts row first is safe; the DELETE is scoped again regardless and
+// another user's item is ErrNoEntry.
 func deleteItemRow(ctx context.Context, tx *sql.Tx, userID, id int64) (sql.NullInt64, error) {
 	var seriesID sql.NullInt64
 	err := tx.QueryRowContext(ctx, `SELECT series_id FROM series_parts WHERE item_id = ?`, id).Scan(&seriesID)

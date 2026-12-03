@@ -78,12 +78,8 @@ func (l *Library) SetEntryTags(ctx context.Context, itemID int64, names []string
 		return fmt.Errorf("set tags: %w", err)
 	}
 	defer tx.Rollback()
-	var one int
-	switch err := tx.QueryRowContext(ctx, `SELECT 1 FROM entries WHERE item_id = ?`, itemID).Scan(&one); {
-	case errors.Is(err, sql.ErrNoRows):
-		return ErrNoEntry
-	case err != nil:
-		return fmt.Errorf("set tags: %w", err)
+	if err := hasEntry(ctx, tx, l.userID, itemID); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM entry_user_tags WHERE item_id = ?`, itemID); err != nil {
 		return fmt.Errorf("set tags: %w", err)
@@ -94,7 +90,7 @@ func (l *Library) SetEntryTags(ctx context.Context, itemID int64, names []string
 			return fmt.Errorf("set tags: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO entry_user_tags(item_id, tag_id)
-			SELECT ?, id FROM user_tags WHERE name_key = ?`, itemID, t.key); err != nil {
+			SELECT ?, id FROM user_tags WHERE user_id = ? AND name_key = ?`, itemID, l.userID, t.key); err != nil {
 			return fmt.Errorf("set tags: %w", err)
 		}
 	}
@@ -117,7 +113,7 @@ func (l *Library) EntryTags(ctx context.Context, itemIDs []int64) (map[int64][]s
 	}
 	//nolint:gosec // G202: constant SQL and placeholders; values are bound
 	rows, err := l.db.QueryContext(ctx, `SELECT x.item_id, u.name FROM entry_user_tags x JOIN user_tags u ON u.id = x.tag_id
-		WHERE x.item_id IN (`+placeholders(len(args))+`) ORDER BY x.item_id, u.name_key`, args...)
+		WHERE u.user_id = ? AND x.item_id IN (`+placeholders(len(args))+`) ORDER BY x.item_id, u.name_key`, l.userArgs(args...)...)
 	if err != nil {
 		return nil, fmt.Errorf("entry tags: %w", err)
 	}
@@ -139,7 +135,7 @@ func (l *Library) EntryTags(ctx context.Context, itemIDs []int64) (map[int64][]s
 // UserTags returns every own tag with its entry count, ordered by name key.
 func (l *Library) UserTags(ctx context.Context) ([]UserTag, error) {
 	rows, err := l.db.QueryContext(ctx, `SELECT u.id, u.name, (SELECT COUNT(*) FROM entry_user_tags x WHERE x.tag_id = u.id)
-		FROM user_tags u ORDER BY u.name_key`)
+		FROM user_tags u WHERE u.user_id = ? ORDER BY u.name_key`, l.userID)
 	if err != nil {
 		return nil, fmt.Errorf("tags: %w", err)
 	}
@@ -161,7 +157,7 @@ func (l *Library) UserTags(ctx context.Context) ([]UserTag, error) {
 // HasUserTags reports whether any own tag exists.
 func (l *Library) HasUserTags(ctx context.Context) (bool, error) {
 	var has bool
-	if err := l.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM user_tags)`).Scan(&has); err != nil {
+	if err := l.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM user_tags WHERE user_id = ?)`, l.userID).Scan(&has); err != nil {
 		return false, fmt.Errorf("tags: %w", err)
 	}
 	return has, nil
@@ -180,17 +176,13 @@ func (l *Library) RenameUserTag(ctx context.Context, id int64, name string) erro
 		return fmt.Errorf("rename tag: %w", err)
 	}
 	defer tx.Rollback()
-	var one int
-	switch err := tx.QueryRowContext(ctx, `SELECT 1 FROM user_tags WHERE id = ?`, id).Scan(&one); {
-	case errors.Is(err, sql.ErrNoRows):
-		return ErrNoUserTag
-	case err != nil:
-		return fmt.Errorf("rename tag: %w", err)
+	if err := ownedTag(ctx, tx, l.userID, id); err != nil {
+		return err
 	}
 	var other int64
-	switch err := tx.QueryRowContext(ctx, `SELECT id FROM user_tags WHERE name_key = ? AND id <> ?`, key, id).Scan(&other); {
+	switch err := tx.QueryRowContext(ctx, `SELECT id FROM user_tags WHERE user_id = ? AND name_key = ? AND id <> ?`, l.userID, key, id).Scan(&other); {
 	case errors.Is(err, sql.ErrNoRows):
-		if _, err := tx.ExecContext(ctx, `UPDATE user_tags SET name = ?, name_key = ? WHERE id = ?`, name, key, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE user_tags SET name = ?, name_key = ? WHERE id = ? AND user_id = ?`, name, key, id, l.userID); err != nil {
 			return fmt.Errorf("rename tag: %w", err)
 		}
 	case err != nil:
@@ -200,7 +192,7 @@ func (l *Library) RenameUserTag(ctx context.Context, id int64, name string) erro
 			SELECT item_id, ? FROM entry_user_tags WHERE tag_id = ?`, other, id); err != nil {
 			return fmt.Errorf("merge tag: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM user_tags WHERE id = ?`, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM user_tags WHERE id = ? AND user_id = ?`, id, l.userID); err != nil {
 			return fmt.Errorf("merge tag: %w", err)
 		}
 	}
@@ -213,7 +205,7 @@ func (l *Library) RenameUserTag(ctx context.Context, id int64, name string) erro
 // DeleteUserTag removes the tag from every entry and deletes it.
 // ErrNoUserTag for an unknown id.
 func (l *Library) DeleteUserTag(ctx context.Context, id int64) error {
-	res, err := l.db.ExecContext(ctx, `DELETE FROM user_tags WHERE id = ?`, id)
+	res, err := l.db.ExecContext(ctx, `DELETE FROM user_tags WHERE id = ? AND user_id = ?`, id, l.userID)
 	if err != nil {
 		return fmt.Errorf("delete tag: %w", err)
 	}
@@ -228,8 +220,9 @@ func (l *Library) DeleteUserTag(ctx context.Context, id int64) error {
 }
 
 // compileUserTags is the own-tag filter: any (default) or all of the
-// selected tags by name key. ok is false when nothing is selected.
-func compileUserTags(vals []string, all bool) (clause, bool, error) {
+// selected tags of user userID by name key. ok is false when nothing is
+// selected.
+func compileUserTags(userID int64, vals []string, all bool) (clause, bool, error) {
 	keys, nul, err := filterKeys("user_tags", "tag", vals)
 	if err != nil {
 		return clause{}, false, err
@@ -240,16 +233,17 @@ func compileUserTags(vals []string, all bool) (clause, bool, error) {
 	if len(keys) == 0 || (nul && all) {
 		return clause{"user_tags", `0`, nil}, true, nil
 	}
-	args := make([]any, len(keys))
+	args := make([]any, len(keys)+1)
+	args[0] = userID
 	for i, k := range keys {
-		args[i] = k
+		args[i+1] = k
 	}
-	in := `x.item_id = items.id AND u.name_key IN (` + placeholders(len(keys)) + `)`
-	from := `FROM entry_user_tags x JOIN user_tags u ON u.id = x.tag_id WHERE `
+	from := `FROM entry_user_tags x JOIN user_tags u ON u.id = x.tag_id
+		WHERE x.item_id = items.id AND u.user_id = ? AND u.name_key IN (` + placeholders(len(keys)) + `)`
 	if all {
-		return clause{"user_tags", `(SELECT COUNT(DISTINCT u.id) ` + from + in + `) = ` + strconv.Itoa(len(keys)), args}, true, nil
+		return clause{"user_tags", `(SELECT COUNT(DISTINCT u.id) ` + from + `) = ` + strconv.Itoa(len(keys)), args}, true, nil
 	}
-	return clause{"user_tags", `EXISTS (SELECT 1 ` + from + in + `)`, args}, true, nil
+	return clause{"user_tags", `EXISTS (SELECT 1 ` + from + `)`, args}, true, nil
 }
 
 // UserTagTerms returns the own tags of the entries matching q WITHOUT its
@@ -261,10 +255,10 @@ func (l *Library) UserTagTerms(ctx context.Context, q Query) ([]TermCount, error
 		return nil, err
 	}
 	whereSQL, whereArgs := c.where("user_tags")
-	args := append(l.userArgs(whereArgs...), maxTermsListed)
+	args := append(l.userArgs(append([]any{l.userID}, whereArgs...)...), maxTermsListed)
 	//nolint:gosec // G202: the query builder joins constant SQL and placeholders; values are bound
 	rows, err := l.db.QueryContext(ctx, `SELECT u.name, COUNT(DISTINCT items.id) AS n`+fromSQL+
-		` JOIN entry_user_tags x ON x.item_id = items.id JOIN user_tags u ON u.id = x.tag_id`+whereSQL+
+		` JOIN entry_user_tags x ON x.item_id = items.id JOIN user_tags u ON u.id = x.tag_id AND u.user_id = ?`+whereSQL+
 		` GROUP BY u.id ORDER BY n DESC, u.name_key LIMIT ?`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("own tags: %w", err)

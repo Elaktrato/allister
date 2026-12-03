@@ -57,7 +57,7 @@ func TestApplyProgressUpgrades(t *testing.T) {
 	}
 	events := countRows(t, e, `SELECT count(*) FROM entry_events`)
 
-	n, err := l.ApplyProgressUpgrades(ctx)
+	n, err := New(e.db, e.reg).ApplyProgressUpgrades(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestApplyProgressUpgrades(t *testing.T) {
 	if err := l.SetActiveProgress(ctx, plain, []string{"episode"}); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := l.ApplyProgressUpgrades(ctx); err != nil || n != 0 {
+	if n, err := New(e.db, e.reg).ApplyProgressUpgrades(ctx); err != nil || n != 0 {
 		t.Fatalf("second run: %d, %v, want 0", n, err)
 	}
 	if got := mustItem(t, l, plain).ProgressKeys; !slices.Equal(got, []string{"episode"}) {
@@ -113,7 +113,7 @@ func TestApplyProgressUpgradesContinuesAfterAnError(t *testing.T) {
 		t.Fatal(err)
 	}
 	good := mustSave(t, e.lib, "tv3", "show", tvData("2", nil), WithProgressKeys([]string{"episode"}))
-	n, err := e.lib.ApplyProgressUpgrades(bg)
+	n, err := New(e.db, e.reg).ApplyProgressUpgrades(bg)
 	if err == nil || !strings.Contains(err.Error(), "tv2/show/add_season") {
 		t.Fatalf("error %v, want the failed upgrade named", err)
 	}

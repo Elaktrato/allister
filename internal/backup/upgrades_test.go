@@ -36,7 +36,7 @@ func newMangaInstall(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e := &env{db: d, lib: library.New(d, reg).For(1), reg: reg, covers: filepath.Join(root, "covers"), root: root, t: t}
-	if n, err := e.lib.ApplyProgressUpgrades(bg); err != nil || n != 0 {
+	if n, err := library.New(d, reg).ApplyProgressUpgrades(bg); err != nil || n != 0 {
 		t.Fatalf("startup upgrade: %d, %v", n, err)
 	}
 	return e

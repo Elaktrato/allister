@@ -462,7 +462,7 @@ func (l *Library) RemoveEntry(ctx context.Context, itemID int64) error {
 	case err != nil:
 		return err
 	}
-	if err := removeEntryTx(ctx, tx, itemID); err != nil {
+	if err := removeEntryTx(ctx, tx, l.userID, itemID); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -471,8 +471,10 @@ func (l *Library) RemoveEntry(ctx context.Context, itemID int64) error {
 	return nil
 }
 
-// removeEntryTx is RemoveEntry inside tx.
-func removeEntryTx(ctx context.Context, tx *sql.Tx, itemID int64) error {
+// removeEntryTx is RemoveEntry of user userID's item inside tx. The caller
+// has verified the item's ownership (ownedItem) in tx; the child-table
+// statements below are keyed by it.
+func removeEntryTx(ctx context.Context, tx *sql.Tx, userID, itemID int64) error {
 	var seriesID int64
 	switch err := tx.QueryRowContext(ctx, `SELECT series_id FROM series_parts WHERE item_id = ?`, itemID).Scan(&seriesID); {
 	case errors.Is(err, sql.ErrNoRows):
@@ -482,7 +484,7 @@ func removeEntryTx(ctx context.Context, tx *sql.Tx, itemID int64) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM series_parts WHERE item_id = ?`, itemID); err != nil {
 			return fmt.Errorf("remove entry: %w", err)
 		}
-		if _, err := renumberSeries(ctx, tx, seriesID); err != nil {
+		if _, err := renumberSeries(ctx, tx, userID, seriesID); err != nil {
 			return fmt.Errorf("remove entry: %w", err)
 		}
 	}

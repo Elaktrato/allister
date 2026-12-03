@@ -217,7 +217,7 @@ func (l *Library) CreateSeries(ctx context.Context, itemID int64, title string) 
 	}
 	defer tx.Rollback()
 	var pluginID, kind string
-	err = tx.QueryRowContext(ctx, `SELECT i.plugin_id, i.kind FROM items i JOIN `+tableEntries+` e ON e.item_id = i.id WHERE i.id = ?`, itemID).Scan(&pluginID, &kind)
+	err = tx.QueryRowContext(ctx, `SELECT i.plugin_id, i.kind FROM items i JOIN `+tableEntries+` e ON e.item_id = i.id WHERE i.id = ? AND i.user_id = ?`, itemID, l.userID).Scan(&pluginID, &kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Series{}, ErrNoEntry
 	}
@@ -231,7 +231,7 @@ func (l *Library) CreateSeries(ctx context.Context, itemID int64, title string) 
 	if n > 0 {
 		return Series{}, ErrAlreadyInSeries
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO series(uid, plugin_id, kind, title, created_at, updated_at) VALUES (?, ?, ?, ?, `+nowSQL+`, `+nowSQL+`)`, uid, pluginID, kind, clean)
+	res, err := tx.ExecContext(ctx, `INSERT INTO series(user_id, uid, plugin_id, kind, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?, `+nowSQL+`, `+nowSQL+`)`, l.userID, uid, pluginID, kind, clean)
 	if err != nil {
 		return Series{}, err
 	}
@@ -242,7 +242,7 @@ func (l *Library) CreateSeries(ctx context.Context, itemID int64, title string) 
 	if _, err := tx.ExecContext(ctx, `INSERT INTO series_parts(series_id, item_id, position) VALUES (?, ?, 1)`, id, itemID); err != nil {
 		return Series{}, mapPartInsertErr(err)
 	}
-	s, err := scanSeries(tx.QueryRowContext(ctx, `SELECT `+seriesCols+` FROM series s WHERE s.id = ?`, id))
+	s, err := scanSeries(tx.QueryRowContext(ctx, `SELECT `+seriesCols+` FROM series s WHERE s.id = ? AND s.user_id = ?`, id, l.userID))
 	if err != nil {
 		return Series{}, err
 	}
@@ -255,7 +255,7 @@ func (l *Library) CreateSeries(ctx context.Context, itemID int64, title string) 
 // SeriesByUID returns the series with the uid of the given plugin, or
 // ErrNoSeries when there is none (or it belongs to another plugin).
 func (l *Library) SeriesByUID(ctx context.Context, pluginID, uid string) (*Series, error) {
-	s, err := scanSeries(l.db.QueryRowContext(ctx, `SELECT `+seriesCols+` FROM series s WHERE s.plugin_id = ? AND s.uid = ?`, pluginID, uid))
+	s, err := scanSeries(l.db.QueryRowContext(ctx, `SELECT `+seriesCols+` FROM series s WHERE s.user_id = ? AND s.plugin_id = ? AND s.uid = ?`, l.userID, pluginID, uid))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNoSeries
 	}
@@ -270,7 +270,7 @@ func (l *Library) SeriesByUID(ctx context.Context, pluginID, uid string) (*Serie
 
 // SeriesByID returns the series with the id (with its fields), or ErrNoSeries.
 func (l *Library) SeriesByID(ctx context.Context, id int64) (*Series, error) {
-	s, err := scanSeries(l.db.QueryRowContext(ctx, `SELECT `+seriesCols+` FROM series s WHERE s.id = ?`, id))
+	s, err := scanSeries(l.db.QueryRowContext(ctx, `SELECT `+seriesCols+` FROM series s WHERE s.id = ? AND s.user_id = ?`, id, l.userID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNoSeries
 	}
@@ -294,7 +294,7 @@ func (l *Library) SeriesTitles(ctx context.Context, ids []int64) (map[int64]Seri
 	for i, id := range ids {
 		args[i] = id
 	}
-	rows, err := l.db.QueryContext(ctx, `SELECT s.id, s.uid, s.plugin_id, s.title FROM series s WHERE s.id IN (`+placeholders(len(ids))+`)`, args...) //nolint:gosec // G202: constant SQL and placeholders; values are bound
+	rows, err := l.db.QueryContext(ctx, `SELECT s.id, s.uid, s.plugin_id, s.title FROM series s WHERE s.user_id = ? AND s.id IN (`+placeholders(len(ids))+`)`, append([]any{l.userID}, args...)...) //nolint:gosec // G202: constant SQL and placeholders; values are bound
 	if err != nil {
 		return nil, fmt.Errorf("series titles: %w", err)
 	}
@@ -318,7 +318,7 @@ func (l *Library) SeriesTitles(ctx context.Context, ids []int64) (map[int64]Seri
 func (l *Library) SeriesOfItem(ctx context.Context, itemID int64) (*Series, int, bool, error) {
 	var pos int
 	var spinOff bool
-	s, err := scanSeries(l.db.QueryRowContext(ctx, `SELECT `+seriesCols+`, p.position, p.spin_off FROM series_parts p JOIN series s ON s.id = p.series_id WHERE p.item_id = ?`, itemID), &pos, &spinOff)
+	s, err := scanSeries(l.db.QueryRowContext(ctx, `SELECT `+seriesCols+`, p.position, p.spin_off FROM series_parts p JOIN series s ON s.id = p.series_id WHERE p.item_id = ? AND s.user_id = ?`, itemID, l.userID), &pos, &spinOff)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, 0, false, nil
 	}
@@ -385,7 +385,7 @@ func (l *Library) UpdateSeriesDetails(ctx context.Context, id int64, kind plugin
 	defer tx.Rollback()
 	var sPlugin, sKind string
 	var curLink sql.NullInt64
-	switch err := tx.QueryRowContext(ctx, `SELECT plugin_id, kind, linked_item_id FROM series WHERE id = ?`, id).Scan(&sPlugin, &sKind, &curLink); {
+	switch err := tx.QueryRowContext(ctx, `SELECT plugin_id, kind, linked_item_id FROM series WHERE id = ? AND user_id = ?`, id, l.userID).Scan(&sPlugin, &sKind, &curLink); {
 	case errors.Is(err, sql.ErrNoRows):
 		return ErrNoSeries
 	case err != nil:
@@ -395,16 +395,16 @@ func (l *Library) UpdateSeriesDetails(ctx context.Context, id int64, kind plugin
 		return invalid("kind %q is not the series' kind %q", kind.Key, sKind)
 	}
 	// an unchanged link stays even when its entry has left the list since
-	if err := checkSeriesLink(ctx, tx, sPlugin, kind, d.LinkedItemID, d.LinkedItemID != curLink.Int64); err != nil {
+	if err := checkSeriesLink(ctx, tx, l.userID, sPlugin, kind, d.LinkedItemID, d.LinkedItemID != curLink.Int64); err != nil {
 		return err
 	}
-	if err := checkSeriesParent(ctx, tx, id, sPlugin, d.ParentID); err != nil {
+	if err := checkSeriesParent(ctx, tx, l.userID, id, sPlugin, d.ParentID); err != nil {
 		return err
 	}
-	if err := writeSeriesValues(ctx, tx, id, d, rows); err != nil {
+	if err := writeSeriesValues(ctx, tx, l.userID, id, d, rows); err != nil {
 		return fmt.Errorf("update series: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE series SET updated_at = `+nowSQL+` WHERE id = ?`, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE series SET updated_at = `+nowSQL+` WHERE id = ? AND user_id = ?`, id, l.userID); err != nil {
 		return fmt.Errorf("update series: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -414,8 +414,9 @@ func (l *Library) UpdateSeriesDetails(ctx context.Context, id int64, kind plugin
 }
 
 // writeSeriesValues stores d (prepared by prepareSeriesDetails, with its
-// field rows) as the series' values and fields; updated_at is left alone.
-func writeSeriesValues(ctx context.Context, tx *sql.Tx, id int64, d SeriesDetails, rows []fieldRow) error {
+// field rows) as the values and fields of user userID's series; updated_at
+// is left alone. The caller has verified the series' ownership.
+func writeSeriesValues(ctx context.Context, tx *sql.Tx, userID, id int64, d SeriesDetails, rows []fieldRow) error {
 	var started, ended *string
 	if d.StartedOn != nil {
 		v := plugin.DateOnly(*d.StartedOn).Format(dateLayout)
@@ -426,9 +427,9 @@ func writeSeriesValues(ctx context.Context, tx *sql.Tx, id int64, d SeriesDetail
 		ended = &v
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE series SET title = ?, cover_path = ?, description = ?, started_on = ?, ended_on = ?,
-		finished = ?, parts_total = ?, linked_item_id = ?, parent_id = ? WHERE id = ?`,
+		finished = ?, parts_total = ?, linked_item_id = ?, parent_id = ? WHERE id = ? AND user_id = ?`,
 		d.Title, nullIfEmpty(d.CoverPath), nullIfEmpty(d.Description), started, ended,
-		d.Finished, nullIfZero(int64(d.PartsTotal)), nullIfZero(d.LinkedItemID), nullIfZero(d.ParentID), id); err != nil {
+		d.Finished, nullIfZero(int64(d.PartsTotal)), nullIfZero(d.LinkedItemID), nullIfZero(d.ParentID), id, userID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM series_fields WHERE series_id = ?`, id); err != nil {
@@ -444,8 +445,9 @@ func writeSeriesValues(ctx context.Context, tx *sql.Tx, id int64, d SeriesDetail
 }
 
 // checkSeriesLink checks a linked entry (0 = none) against the kind's link;
-// with listed it must also have a list entry (a newly chosen link).
-func checkSeriesLink(ctx context.Context, tx *sql.Tx, pluginID string, kind plugin.KindDef, itemID int64, listed bool) error {
+// with listed it must also have a list entry (a newly chosen link). Another
+// user's item does not exist for user userID.
+func checkSeriesLink(ctx context.Context, tx *sql.Tx, userID int64, pluginID string, kind plugin.KindDef, itemID int64, listed bool) error {
 	if itemID == 0 {
 		return nil
 	}
@@ -453,7 +455,7 @@ func checkSeriesLink(ctx context.Context, tx *sql.Tx, pluginID string, kind plug
 		return invalid("the series of kind %q cannot be linked to an entry", kind.Key)
 	}
 	var iPlugin, iKind string
-	switch err := tx.QueryRowContext(ctx, `SELECT plugin_id, kind FROM items WHERE id = ?`, itemID).Scan(&iPlugin, &iKind); {
+	switch err := tx.QueryRowContext(ctx, `SELECT plugin_id, kind FROM items WHERE id = ? AND user_id = ?`, itemID, userID).Scan(&iPlugin, &iKind); {
 	case errors.Is(err, sql.ErrNoRows):
 		return invalid("the linked entry does not exist")
 	case err != nil:
@@ -477,7 +479,8 @@ func checkSeriesLink(ctx context.Context, tx *sql.Tx, pluginID string, kind plug
 
 // checkSeriesParent checks a parent series (0 = none): same plugin, not the
 // series itself, no parent of its own, and the series has no spin-offs.
-func checkSeriesParent(ctx context.Context, tx *sql.Tx, id int64, pluginID string, parentID int64) error {
+// Another user's series does not exist for user userID.
+func checkSeriesParent(ctx context.Context, tx *sql.Tx, userID, id int64, pluginID string, parentID int64) error {
 	if parentID == 0 {
 		return nil
 	}
@@ -486,7 +489,7 @@ func checkSeriesParent(ctx context.Context, tx *sql.Tx, id int64, pluginID strin
 	}
 	var pPlugin string
 	var grand sql.NullInt64
-	switch err := tx.QueryRowContext(ctx, `SELECT plugin_id, parent_id FROM series WHERE id = ?`, parentID).Scan(&pPlugin, &grand); {
+	switch err := tx.QueryRowContext(ctx, `SELECT plugin_id, parent_id FROM series WHERE id = ? AND user_id = ?`, parentID, userID).Scan(&pPlugin, &grand); {
 	case errors.Is(err, sql.ErrNoRows):
 		return invalid("the parent series does not exist")
 	case err != nil:
@@ -499,7 +502,7 @@ func checkSeriesParent(ctx context.Context, tx *sql.Tx, id int64, pluginID strin
 		return invalid("the parent series is itself a spin-off")
 	}
 	var children int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM series WHERE parent_id = ?`, id).Scan(&children); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM series WHERE parent_id = ? AND user_id = ?`, id, userID).Scan(&children); err != nil {
 		return fmt.Errorf("update series: %w", err)
 	}
 	if children > 0 {
@@ -525,7 +528,7 @@ func nullIfZero(n int64) any {
 // SpinOffsOf returns the series whose parent is parentID, by title (case-
 // insensitive), with their series fields.
 func (l *Library) SpinOffsOf(ctx context.Context, parentID int64) ([]Series, error) {
-	rows, err := l.db.QueryContext(ctx, `SELECT `+seriesCols+` FROM series s WHERE s.parent_id = ?`, parentID)
+	rows, err := l.db.QueryContext(ctx, `SELECT `+seriesCols+` FROM series s WHERE s.parent_id = ? AND s.user_id = ?`, parentID, l.userID)
 	if err != nil {
 		return nil, fmt.Errorf("spin-offs: %w", err)
 	}
@@ -566,7 +569,7 @@ func (l *Library) RenameSeries(ctx context.Context, id int64, title string) erro
 		return err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, `UPDATE series SET title = ?, updated_at = `+nowSQL+` WHERE id = ?`, clean, id)
+	res, err := tx.ExecContext(ctx, `UPDATE series SET title = ?, updated_at = `+nowSQL+` WHERE id = ? AND user_id = ?`, clean, id, l.userID)
 	if err != nil {
 		return err
 	}
@@ -683,14 +686,15 @@ func (o orderedMembers) move(ctx context.Context, tx execer, ownerID, itemID int
 // parts, spin-off parts) densely (1..n, keeping the order). A series left
 // without parts is deleted only when it holds nothing of its own (see
 // deleteEmptySeriesSQL); otherwise it stays with zero parts. It reports
-// whether the series still exists.
-func renumberSeries(ctx context.Context, tx execer, seriesID int64) (bool, error) {
+// whether the series still exists. The caller has verified that series
+// seriesID is user userID's.
+func renumberSeries(ctx context.Context, tx execer, userID, seriesID int64) (bool, error) {
 	items, err := seriesMembers.renumber(ctx, tx, seriesID)
 	if err != nil {
 		return false, err
 	}
 	if len(items) == 0 {
-		res, err := tx.ExecContext(ctx, deleteEmptySeriesSQL, seriesID)
+		res, err := tx.ExecContext(ctx, deleteEmptySeriesSQL, seriesID, userID)
 		if err != nil {
 			return false, err
 		}
@@ -699,7 +703,7 @@ func renumberSeries(ctx context.Context, tx execer, seriesID int64) (bool, error
 			return false, err
 		}
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE series SET updated_at = `+nowSQL+` WHERE id = ?`, seriesID)
+	_, err = tx.ExecContext(ctx, `UPDATE series SET updated_at = `+nowSQL+` WHERE id = ? AND user_id = ?`, seriesID, userID)
 	return true, err
 }
 
@@ -715,16 +719,17 @@ func (l *Library) AddPart(ctx context.Context, seriesID, itemID int64, positionF
 		return err
 	}
 	defer tx.Rollback()
-	if err := addPartTx(ctx, tx, seriesID, itemID, positionField); err != nil {
+	if err := addPartTx(ctx, tx, l.userID, seriesID, itemID, positionField); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-// addPartTx is AddPart inside tx.
-func addPartTx(ctx context.Context, tx *sql.Tx, seriesID, itemID int64, positionField string) error {
+// addPartTx is AddPart of user userID inside tx: another user's series is
+// ErrNoSeries, another user's item ErrNoEntry.
+func addPartTx(ctx context.Context, tx *sql.Tx, userID, seriesID, itemID int64, positionField string) error {
 	var sPlugin, sKind string
-	err := tx.QueryRowContext(ctx, `SELECT plugin_id, kind FROM series WHERE id = ?`, seriesID).Scan(&sPlugin, &sKind)
+	err := tx.QueryRowContext(ctx, `SELECT plugin_id, kind FROM series WHERE id = ? AND user_id = ?`, seriesID, userID).Scan(&sPlugin, &sKind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNoSeries
 	}
@@ -732,7 +737,7 @@ func addPartTx(ctx context.Context, tx *sql.Tx, seriesID, itemID int64, position
 		return err
 	}
 	var iPlugin, iKind string
-	err = tx.QueryRowContext(ctx, `SELECT i.plugin_id, i.kind FROM items i JOIN `+tableEntries+` e ON e.item_id = i.id WHERE i.id = ?`, itemID).Scan(&iPlugin, &iKind)
+	err = tx.QueryRowContext(ctx, `SELECT i.plugin_id, i.kind FROM items i JOIN `+tableEntries+` e ON e.item_id = i.id WHERE i.id = ? AND i.user_id = ?`, itemID, userID).Scan(&iPlugin, &iKind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNoEntry
 	}
@@ -759,7 +764,7 @@ func addPartTx(ctx context.Context, tx *sql.Tx, seriesID, itemID int64, position
 	if _, err := tx.ExecContext(ctx, `INSERT INTO series_parts(series_id, item_id, position) VALUES (?, ?, ?)`, seriesID, itemID, pos); err != nil {
 		return mapPartInsertErr(err)
 	}
-	_, err = renumberSeries(ctx, tx, seriesID)
+	_, err = renumberSeries(ctx, tx, userID, seriesID)
 	return err
 }
 
@@ -812,6 +817,9 @@ func (l *Library) MovePart(ctx context.Context, seriesID, itemID int64, delta in
 		return err
 	}
 	defer tx.Rollback()
+	if err := ownedSeries(ctx, tx, l.userID, seriesID); err != nil {
+		return err
+	}
 	found, moved, err := seriesMembers.move(ctx, tx, seriesID, itemID, delta)
 	if err != nil {
 		return err
@@ -822,7 +830,7 @@ func (l *Library) MovePart(ctx context.Context, seriesID, itemID int64, delta in
 	if !moved {
 		return nil
 	}
-	if _, err := renumberSeries(ctx, tx, seriesID); err != nil {
+	if _, err := renumberSeries(ctx, tx, l.userID, seriesID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -838,6 +846,9 @@ func (l *Library) SetPartSpinOff(ctx context.Context, seriesID, itemID int64, sp
 		return err
 	}
 	defer tx.Rollback()
+	if err := ownedSeries(ctx, tx, l.userID, seriesID); err != nil {
+		return err
+	}
 	var cur bool
 	err = tx.QueryRowContext(ctx, `SELECT spin_off FROM series_parts WHERE series_id = ? AND item_id = ?`, seriesID, itemID).Scan(&cur)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -856,23 +867,23 @@ func (l *Library) SetPartSpinOff(ctx context.Context, seriesID, itemID int64, sp
 	if _, err := tx.ExecContext(ctx, `UPDATE series_parts SET spin_off = ?, position = ? WHERE series_id = ? AND item_id = ?`, spinOff, last+1, seriesID, itemID); err != nil {
 		return err
 	}
-	if _, err := renumberSeries(ctx, tx, seriesID); err != nil {
+	if _, err := renumberSeries(ctx, tx, l.userID, seriesID); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-// deleteEmptySeriesSQL deletes the series (id bound) when it holds nothing
+// deleteEmptySeriesSQL deletes the series (id ?1 of user ?2) when it holds nothing
 // of its own - no cover, description, dates, finished marker, expected parts,
 // series fields or linked entry - and has no spin-off series. The caller
 // knows it has no parts. Owner-curated data never vanishes with the last
 // part.
-const deleteEmptySeriesSQL = `DELETE FROM series WHERE id = ?1
+const deleteEmptySeriesSQL = `DELETE FROM series WHERE id = ?1 AND user_id = ?2
 	AND COALESCE(cover_path, '') = '' AND COALESCE(description, '') = ''
 	AND started_on IS NULL AND ended_on IS NULL AND finished = 0
 	AND parts_total IS NULL AND linked_item_id IS NULL
 	AND NOT EXISTS (SELECT 1 FROM series_fields f WHERE f.series_id = ?1)
-	AND NOT EXISTS (SELECT 1 FROM series c WHERE c.parent_id = ?1)`
+	AND NOT EXISTS (SELECT 1 FROM series c WHERE c.parent_id = ?1 AND c.user_id = ?2)`
 
 // RemovePart takes the item out of the series and keeps its entry. A series
 // left without parts is deleted unless it holds own data or has spin-off
@@ -883,6 +894,9 @@ func (l *Library) RemovePart(ctx context.Context, seriesID, itemID int64) error 
 		return err
 	}
 	defer tx.Rollback()
+	if err := ownedSeries(ctx, tx, l.userID, seriesID); err != nil {
+		return err
+	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM series_parts WHERE series_id = ? AND item_id = ?`, seriesID, itemID)
 	if err != nil {
 		return err
@@ -892,7 +906,7 @@ func (l *Library) RemovePart(ctx context.Context, seriesID, itemID int64) error 
 	} else if n == 0 {
 		return ErrNoSeries
 	}
-	if _, err := renumberSeries(ctx, tx, seriesID); err != nil {
+	if _, err := renumberSeries(ctx, tx, l.userID, seriesID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -900,19 +914,15 @@ func (l *Library) RemovePart(ctx context.Context, seriesID, itemID int64) error 
 
 // DeleteSeries deletes the series. With removeEntries every part item is
 // deleted as DeleteItem does; otherwise the entries stay, ungrouped. An
-// unknown id is ErrNoSeries.
+// unknown id (or another user's) is ErrNoSeries.
 func (l *Library) DeleteSeries(ctx context.Context, seriesID int64, removeEntries bool) error {
 	tx, err := l.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var exists int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM series WHERE id = ?`, seriesID).Scan(&exists); err != nil {
+	if err := ownedSeries(ctx, tx, l.userID, seriesID); err != nil {
 		return err
-	}
-	if exists == 0 {
-		return ErrNoSeries
 	}
 	if removeEntries {
 		rows, err := tx.QueryContext(ctx, `SELECT item_id FROM series_parts WHERE series_id = ?`, seriesID)
@@ -940,7 +950,7 @@ func (l *Library) DeleteSeries(ctx context.Context, seriesID int64, removeEntrie
 			}
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM series WHERE id = ?`, seriesID); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM series WHERE id = ? AND user_id = ?`, seriesID, l.userID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -1025,7 +1035,7 @@ type SeriesPage struct {
 // applies the text filter, in newest-update order. The status filter is not
 // applied.
 func (l *Library) seriesRows(ctx context.Context, q SeriesQuery) ([]SeriesRow, error) {
-	rows, err := l.db.QueryContext(ctx, `SELECT `+seriesCols+` FROM series s WHERE s.plugin_id = ?`, q.PluginID)
+	rows, err := l.db.QueryContext(ctx, `SELECT `+seriesCols+` FROM series s WHERE s.user_id = ? AND s.plugin_id = ?`, l.userID, q.PluginID)
 	if err != nil {
 		return nil, fmt.Errorf("list series: %w", err)
 	}
@@ -1052,7 +1062,7 @@ func (l *Library) seriesRows(ctx context.Context, q SeriesQuery) ([]SeriesRow, e
 	pr, err := l.db.QueryContext(ctx, `SELECT sp.series_id, sp.spin_off, e.status, e.updated_at, i.cover_path
 		FROM series_parts sp JOIN series s ON s.id = sp.series_id
 		JOIN `+viewEntryState+` e ON e.item_id = sp.item_id JOIN items i ON i.id = sp.item_id
-		WHERE s.plugin_id = ? ORDER BY sp.series_id, sp.spin_off, sp.position`, q.PluginID)
+		WHERE s.user_id = ? AND i.user_id = ? AND s.plugin_id = ? ORDER BY sp.series_id, sp.spin_off, sp.position`, l.userID, l.userID, q.PluginID)
 	if err != nil {
 		return nil, fmt.Errorf("list series parts: %w", err)
 	}
@@ -1127,7 +1137,7 @@ func (l *Library) seriesLinkedItems(ctx context.Context, pluginID string) (map[i
 	rows, err := l.db.QueryContext(ctx, `SELECT s.id, li.kind, li.cover_path, f.key, f.num
 		FROM series s JOIN items li ON li.id = s.linked_item_id
 		LEFT JOIN item_fields f ON f.item_id = li.id AND f.num IS NOT NULL
-		WHERE s.plugin_id = ?`, pluginID)
+		WHERE s.user_id = ? AND li.user_id = ? AND s.plugin_id = ?`, l.userID, l.userID, pluginID)
 	if err != nil {
 		return nil, fmt.Errorf("list series links: %w", err)
 	}
@@ -1165,9 +1175,9 @@ func (l *Library) seriesMatching(ctx context.Context, pluginID, text string) (ma
 		return nil, nil
 	}
 	pat := containsPattern(text)
-	rows, err := l.db.QueryContext(ctx, `SELECT s.id FROM series s WHERE s.plugin_id = ? AND (lower(s.title) LIKE ? ESCAPE '\'
+	rows, err := l.db.QueryContext(ctx, `SELECT s.id FROM series s WHERE s.user_id = ? AND s.plugin_id = ? AND (lower(s.title) LIKE ? ESCAPE '\'
 		OR EXISTS (SELECT 1 FROM series_parts sp JOIN item_titles t ON t.item_id = sp.item_id
-			WHERE sp.series_id = s.id AND lower(t.text) LIKE ? ESCAPE '\'))`, pluginID, pat, pat)
+			WHERE sp.series_id = s.id AND lower(t.text) LIKE ? ESCAPE '\'))`, l.userID, pluginID, pat, pat)
 	if err != nil {
 		return nil, fmt.Errorf("list series text: %w", err)
 	}
@@ -1234,7 +1244,8 @@ func (l *Library) SeriesCounts(ctx context.Context, q SeriesQuery) (map[Status]i
 // SeriesPartsOrder returns the series' parts: the main parts, then the
 // spin-off parts, each in position order.
 func (l *Library) SeriesPartsOrder(ctx context.Context, seriesID int64) ([]SeriesPart, error) {
-	rows, err := l.db.QueryContext(ctx, `SELECT item_id, position, spin_off FROM series_parts WHERE series_id = ? ORDER BY spin_off, position`, seriesID)
+	rows, err := l.db.QueryContext(ctx, `SELECT p.item_id, p.position, p.spin_off FROM series_parts p JOIN series s ON s.id = p.series_id
+		WHERE p.series_id = ? AND s.user_id = ? ORDER BY p.spin_off, p.position`, seriesID, l.userID)
 	if err != nil {
 		return nil, fmt.Errorf("series parts: %w", err)
 	}
@@ -1257,7 +1268,8 @@ func (l *Library) SeriesPartsOrder(ctx context.Context, seriesID int64) ([]Serie
 // the spin-off parts, each in position order (SeriesPartsOrder tells which
 // is which).
 func (l *Library) SeriesParts(ctx context.Context, seriesID int64, lang string) ([]Row, error) {
-	rows, err := l.db.QueryContext(ctx, `SELECT item_id FROM series_parts WHERE series_id = ? ORDER BY spin_off, position`, seriesID)
+	rows, err := l.db.QueryContext(ctx, `SELECT p.item_id FROM series_parts p JOIN series s ON s.id = p.series_id
+		WHERE p.series_id = ? AND s.user_id = ? ORDER BY p.spin_off, p.position`, seriesID, l.userID)
 	if err != nil {
 		return nil, fmt.Errorf("series parts: %w", err)
 	}
@@ -1281,7 +1293,7 @@ func (l *Library) SeriesParts(ctx context.Context, seriesID int64, lang string) 
 		args[i] = id
 	}
 	var pluginID string
-	if err := l.db.QueryRowContext(ctx, `SELECT plugin_id FROM series WHERE id = ?`, seriesID).Scan(&pluginID); err != nil {
+	if err := l.db.QueryRowContext(ctx, `SELECT plugin_id FROM series WHERE id = ? AND user_id = ?`, seriesID, l.userID).Scan(&pluginID); err != nil {
 		return nil, fmt.Errorf("series parts: %w", err)
 	}
 	man, _ := l.reg.Manifest(pluginID)
@@ -1300,7 +1312,7 @@ func (l *Library) SeriesParts(ctx context.Context, seriesID int64, lang string) 
 // HasSeries reports whether the plugin has any series.
 func (l *Library) HasSeries(ctx context.Context, pluginID string) (bool, error) {
 	var n int
-	err := l.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM series WHERE plugin_id = ?)`, pluginID).Scan(&n)
+	err := l.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM series WHERE user_id = ? AND plugin_id = ?)`, l.userID, pluginID).Scan(&n)
 	return n == 1, err
 }
 
@@ -1350,7 +1362,7 @@ func (l *Library) SeriesOfItems(ctx context.Context, itemIDs []int64) (map[int64
 	for i, id := range itemIDs {
 		args[i] = id
 	}
-	rows, err := l.db.QueryContext(ctx, `SELECT p.item_id, s.uid, s.title, p.position, p.spin_off FROM series_parts p JOIN series s ON s.id = p.series_id WHERE p.item_id IN (`+placeholders(len(args))+`)`, args...) //nolint:gosec // G202: constant SQL and placeholders; values are bound
+	rows, err := l.db.QueryContext(ctx, `SELECT p.item_id, s.uid, s.title, p.position, p.spin_off FROM series_parts p JOIN series s ON s.id = p.series_id WHERE s.user_id = ? AND p.item_id IN (`+placeholders(len(args))+`)`, append([]any{l.userID}, args...)...) //nolint:gosec // G202: constant SQL and placeholders; values are bound
 	if err != nil {
 		return nil, fmt.Errorf("series of items: %w", err)
 	}
@@ -1417,8 +1429,9 @@ func (l *Library) ActiveSeries(ctx context.Context, pluginIDs []string, limit in
 	const counted = `(sp.spin_off = 0 OR hm.series_id IS NULL)`
 	var args []any
 	args = append(args, linkArgs...)
+	args = append(args, l.userID)
 	args = append(args, partsArgs...)
-	args = append(args, maxSeriesPartsTotal)
+	args = append(args, maxSeriesPartsTotal, l.userID, l.userID)
 	for _, id := range pluginIDs {
 		args = append(args, id)
 	}
@@ -1431,7 +1444,7 @@ func (l *Library) ActiveSeries(ctx context.Context, pluginIDs []string, limit in
 			COALESCE(NULLIF(s.cover_path, ''),
 				CASE WHEN `+linkOK+` = 1 THEN NULLIF(li.cover_path, '') END,
 				(SELECT i2.cover_path FROM series_parts sp2 JOIN `+viewEntryState+` e2 ON e2.item_id = sp2.item_id
-					JOIN items i2 ON i2.id = sp2.item_id WHERE sp2.series_id = s.id ORDER BY sp2.spin_off, sp2.position LIMIT 1),
+					JOIN items i2 ON i2.id = sp2.item_id AND i2.user_id = ? WHERE sp2.series_id = s.id ORDER BY sp2.spin_off, sp2.position LIMIT 1),
 				'') AS cover,
 			COALESCE(NULLIF(s.parts_total, 0),
 				MIN(MAX(CAST((SELECT lf.num FROM item_fields lf WHERE lf.item_id = li.id AND lf.key = `+partsKey+`) AS INTEGER), 0), ?),
@@ -1443,9 +1456,9 @@ func (l *Library) ActiveSeries(ctx context.Context, pluginIDs []string, limit in
 		FROM series s
 		LEFT JOIN series_parts sp ON sp.series_id = s.id
 		LEFT JOIN `+viewEntryState+` e ON e.item_id = sp.item_id
-		LEFT JOIN items li ON li.id = s.linked_item_id
+		LEFT JOIN items li ON li.id = s.linked_item_id AND li.user_id = ?
 		LEFT JOIN (SELECT DISTINCT series_id FROM series_parts WHERE spin_off = 0) hm ON hm.series_id = s.id
-		WHERE s.plugin_id IN (`+placeholders(len(pluginIDs))+`)
+		WHERE s.user_id = ? AND s.plugin_id IN (`+placeholders(len(pluginIDs))+`)
 		GROUP BY s.id
 		HAVING n > 0
 		   AND NOT (n > 0 AND dropped = n)
@@ -1490,8 +1503,8 @@ func (l *Library) ParentCandidates(ctx context.Context, pluginID, text string, l
 	if limit <= 0 {
 		return nil, nil
 	}
-	q := `SELECT ` + seriesCols + ` FROM series s WHERE s.plugin_id = ? AND s.parent_id IS NULL AND instr(lower(s.title), lower(?)) > 0`
-	args := []any{pluginID, text}
+	q := `SELECT ` + seriesCols + ` FROM series s WHERE s.user_id = ? AND s.plugin_id = ? AND s.parent_id IS NULL AND instr(lower(s.title), lower(?)) > 0`
+	args := []any{l.userID, pluginID, text}
 	for _, id := range exclude {
 		q += ` AND s.id <> ?`
 		args = append(args, id)

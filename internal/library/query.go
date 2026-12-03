@@ -356,7 +356,7 @@ func (l *Library) compile(q Query) (*compiled, error) {
 			c.clauses = append(c.clauses, cl)
 		}
 	}
-	cl, ok, err := compileUserTags(q.UserTags, q.UserTagsAll)
+	cl, ok, err := compileUserTags(l.userID, q.UserTags, q.UserTagsAll)
 	if err != nil {
 		return nil, err
 	}

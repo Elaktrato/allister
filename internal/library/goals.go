@@ -186,8 +186,8 @@ func (l *Library) SaveGoal(ctx context.Context, g Goal) (Goal, error) {
 		return g, err
 	}
 	if g.ID == 0 {
-		res, err := l.db.ExecContext(ctx, `INSERT INTO goals(year, plugin_id, metric, target, label, created_at) VALUES (?, ?, ?, ?, ?, `+nowSQL+`)`,
-			g.Year, nullPlugin(g.PluginID), g.Metric, g.Target, g.Label)
+		res, err := l.db.ExecContext(ctx, `INSERT INTO goals(user_id, year, plugin_id, metric, target, label, created_at) VALUES (?, ?, ?, ?, ?, ?, `+nowSQL+`)`,
+			l.userID, g.Year, nullPlugin(g.PluginID), g.Metric, g.Target, g.Label)
 		if err != nil {
 			return g, fmt.Errorf("save goal: %w", err)
 		}
@@ -199,19 +199,20 @@ func (l *Library) SaveGoal(ctx context.Context, g Goal) (Goal, error) {
 	if _, err := l.Goal(ctx, g.ID); err != nil {
 		return g, err
 	}
-	if _, err := l.db.ExecContext(ctx, `UPDATE goals SET year = ?, plugin_id = ?, metric = ?, target = ?, label = ? WHERE id = ?`,
-		g.Year, nullPlugin(g.PluginID), g.Metric, g.Target, g.Label, g.ID); err != nil {
+	if _, err := l.db.ExecContext(ctx, `UPDATE goals SET year = ?, plugin_id = ?, metric = ?, target = ?, label = ? WHERE id = ? AND user_id = ?`,
+		g.Year, nullPlugin(g.PluginID), g.Metric, g.Target, g.Label, g.ID, l.userID); err != nil {
 		return g, fmt.Errorf("save goal: %w", err)
 	}
 	return g, nil
 }
 
-// goals loads the visible goals matching where (with args), oldest first.
+// goals loads the view user's visible goals matching where (with args),
+// oldest first.
 func (l *Library) goals(ctx context.Context, where string, args ...any) ([]Goal, error) {
 	vis, visArgs := l.visiblePlugins("plugin_id")
 	//nolint:gosec // G202: constant SQL and placeholders; values are bound
 	rows, err := l.db.QueryContext(ctx, `SELECT id, year, plugin_id, metric, target, label FROM goals
-		WHERE (plugin_id IS NULL OR `+vis+`) AND `+where+` ORDER BY id`, append(visArgs, args...)...)
+		WHERE user_id = ? AND (plugin_id IS NULL OR `+vis+`) AND `+where+` ORDER BY id`, append(l.userArgs(visArgs...), args...)...)
 	if err != nil {
 		return nil, fmt.Errorf("goals: %w", err)
 	}
@@ -255,7 +256,7 @@ func (l *Library) DeleteGoal(ctx context.Context, id int64) error {
 	if _, err := l.Goal(ctx, id); err != nil {
 		return err
 	}
-	if _, err := l.db.ExecContext(ctx, `DELETE FROM goals WHERE id = ?`, id); err != nil {
+	if _, err := l.db.ExecContext(ctx, `DELETE FROM goals WHERE id = ? AND user_id = ?`, id, l.userID); err != nil {
 		return fmt.Errorf("delete goal: %w", err)
 	}
 	return nil
@@ -271,10 +272,10 @@ type BackupGoal struct {
 	Label    string `json:"label"`
 }
 
-// BackupGoals calls fn for every stored goal, oldest first, including those
+// BackupGoals calls fn for every goal of the view's user, oldest first, including those
 // of plugins that are disabled or not installed (Goals hides them).
 func (l *Library) BackupGoals(ctx context.Context, fn func(BackupGoal) error) error {
-	rows, err := l.db.QueryContext(ctx, `SELECT year, plugin_id, metric, target, label FROM goals ORDER BY id`)
+	rows, err := l.db.QueryContext(ctx, `SELECT year, plugin_id, metric, target, label FROM goals WHERE user_id = ? ORDER BY id`, l.userID)
 	if err != nil {
 		return fmt.Errorf("backup goals: %w", err)
 	}
@@ -330,15 +331,15 @@ func (l *Library) RestoreGoal(ctx context.Context, bg BackupGoal) (RestoreMerge,
 	}
 	defer tx.Rollback()
 	var n int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM goals WHERE year = ? AND plugin_id IS ? AND metric = ? AND target = ? AND label = ?`,
-		g.Year, nullPlugin(g.PluginID), g.Metric, g.Target, g.Label).Scan(&n); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM goals WHERE user_id = ? AND year = ? AND plugin_id IS ? AND metric = ? AND target = ? AND label = ?`,
+		l.userID, g.Year, nullPlugin(g.PluginID), g.Metric, g.Target, g.Label).Scan(&n); err != nil {
 		return 0, fmt.Errorf("restore goal: %w", err)
 	}
 	if n > 0 {
 		return MergeSkipped, nil
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO goals(year, plugin_id, metric, target, label, created_at) VALUES (?, ?, ?, ?, ?, `+nowSQL+`)`,
-		g.Year, nullPlugin(g.PluginID), g.Metric, g.Target, g.Label); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO goals(user_id, year, plugin_id, metric, target, label, created_at) VALUES (?, ?, ?, ?, ?, ?, `+nowSQL+`)`,
+		l.userID, g.Year, nullPlugin(g.PluginID), g.Metric, g.Target, g.Label); err != nil {
 		return 0, fmt.Errorf("restore goal: %w", err)
 	}
 	if err := tx.Commit(); err != nil {

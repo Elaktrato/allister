@@ -89,7 +89,7 @@ func TestMangaTracksChapterAndVolume(t *testing.T) {
 	if err := e.lib.SetActiveProgress(ctx, old, []string{"chapter"}); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := e.lib.ApplyProgressUpgrades(ctx); err != nil || n != 1 {
+	if n, err := library.New(e.d, e.reg).ApplyProgressUpgrades(ctx); err != nil || n != 1 {
 		t.Fatalf("upgrade: %d, %v", n, err)
 	}
 	mustContain(t, cardOf(t, e.get("/manga?view=cards").Body.String(), "Old Manga"), `Chapter</span> 10 / 120</span><span class="text-slate-500" aria-hidden="true"> · </span><span><span class="text-slate-400">Volume</span> 2 / 12</span>`)
