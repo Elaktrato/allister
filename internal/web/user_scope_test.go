@@ -840,11 +840,12 @@ func TestBackupAppearanceIsTheOwners(t *testing.T) {
 	o := newEnv(t)
 	o.lock(t)
 	o.addUser(t, 2)
+	o2 := o.sessionOf(t, 2) // before the dump: a new session records user 2's last activity
 	before := userOneDump(t, o.d)
 	body, ct := multipartBody(t, nil, &upload{field: "file", filename: "b.zip", ctype: "application/zip", data: owners})
 	req := httptest.NewRequest("POST", "/settings/backup/restore", body)
 	req.Header.Set("Content-Type", ct)
-	req.AddCookie(o.sessionOf(t, 2))
+	req.AddCookie(o2)
 	if rec := o.serve(req); rec.Code != 200 {
 		t.Fatalf("merge restore as user 2: %d %s", rec.Code, rec.Body.String())
 	}

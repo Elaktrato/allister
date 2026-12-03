@@ -293,7 +293,7 @@ func (s *server) postSecurityPassword(w http.ResponseWriter, r *http.Request) {
 	if !s.checkCurrent(w, r) {
 		return
 	}
-	err := s.deps.Access.ChangePassword(r.Context(), r.PostFormValue("current"), next, currentToken(r))
+	err := s.deps.Access.ChangePassword(r.Context(), requestUser(r.Context()), r.PostFormValue("current"), next, currentToken(r))
 	s.currentChecked(r, err)
 	switch {
 	case errors.Is(err, auth.ErrWrongPassword):

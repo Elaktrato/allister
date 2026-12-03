@@ -87,18 +87,25 @@ func (s *Store) Mode(ctx context.Context) (string, error) {
 	return "", fmt.Errorf("auth: unknown access mode %q", v)
 }
 
-func (s *Store) hash(ctx context.Context) (string, error) {
+func (s *Store) hash(ctx context.Context, userID int64) (string, error) {
 	var h sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id = ?`, OwnerID).Scan(&h)
+	err := s.db.QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id = ?`, userID).Scan(&h)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
 	return h.String, err
 }
 
-// Check reports whether pw is the password (false when none is set).
+// Check reports whether pw is the owner's password (false when none is
+// set).
 func (s *Store) Check(ctx context.Context, pw string) bool {
-	h, err := s.hash(ctx)
+	return s.CheckUser(ctx, OwnerID, pw)
+}
+
+// CheckUser reports whether pw is userID's password (false when the user is
+// unknown or has none).
+func (s *Store) CheckUser(ctx context.Context, userID int64, pw string) bool {
+	h, err := s.hash(ctx, userID)
 	if err != nil || h == "" {
 		return false
 	}
@@ -147,10 +154,11 @@ func (s *Store) setHashEndSessions(ctx context.Context, enc string) error {
 	return tx.Commit()
 }
 
-// ChangePassword replaces the password after checking current. Every session
-// except the one whose plain token is keepToken ends.
-func (s *Store) ChangePassword(ctx context.Context, current, next, keepToken string) error {
-	if !s.Check(ctx, current) {
+// ChangePassword replaces userID's password after checking current. Every
+// session of userID except the one whose plain token is keepToken ends;
+// other users' sessions are untouched.
+func (s *Store) ChangePassword(ctx context.Context, userID int64, current, next, keepToken string) error {
+	if !s.CheckUser(ctx, userID, current) {
 		return ErrWrongPassword
 	}
 	if err := CheckNewPassword(next); err != nil {
@@ -165,10 +173,10 @@ func (s *Store) ChangePassword(ctx context.Context, current, next, keepToken str
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, enc, OwnerID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, enc, userID); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash != ?`, HashToken(keepToken)); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ? AND token_hash != ?`, userID, HashToken(keepToken)); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -210,17 +218,27 @@ func (s *Store) Reset(ctx context.Context) error {
 }
 
 // CreateSession starts a session for userID and returns the plain token for
-// the cookie; only its hash is stored.
+// the cookie; only its hash is stored. It records userID's last activity.
 func (s *Store) CreateSession(ctx context.Context, userID int64, label string) (string, error) {
 	plain, hash, err := NewToken()
 	if err != nil {
 		return "", err
 	}
 	now := s.now()
-	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO sessions(token_hash, user_id, created_at, last_seen_at, expires_at, label) VALUES(?, ?, ?, ?, ?, ?)`,
-		hash, userID, s.stamp(now), s.stamp(now), s.stamp(now.Add(SessionLifetime)), label)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
+		return "", err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO sessions(token_hash, user_id, created_at, last_seen_at, expires_at, label) VALUES(?, ?, ?, ?, ?, ?)`,
+		hash, userID, s.stamp(now), s.stamp(now), s.stamp(now.Add(SessionLifetime)), label); err != nil {
+		return "", err
+	}
+	if err := s.touchUser(ctx, tx, userID, now); err != nil {
+		return "", err
+	}
+	if err := tx.Commit(); err != nil {
 		return "", err
 	}
 	return plain, nil
@@ -228,7 +246,8 @@ func (s *Store) CreateSession(ctx context.Context, userID int64, label string) (
 
 // Session resolves a plain token. An expired session is deleted and refused.
 // A valid one is renewed (last use and expiry) when the last renewal is an
-// hour old, so a busy session costs one write per hour.
+// hour old, so a busy session costs one write per hour; the renewal also
+// records the user's last activity.
 func (s *Store) Session(ctx context.Context, plain string) (userID int64, ok bool, err error) {
 	if plain == "" {
 		return 0, false, nil
@@ -248,12 +267,29 @@ func (s *Store) Session(ctx context.Context, plain string) (userID int64, ok boo
 		return 0, false, s.DeleteSessionByHash(ctx, hash)
 	}
 	if seen, perr := time.Parse(time.RFC3339, lastSeen); perr != nil || now.Sub(seen) >= SessionRenewEvery {
-		if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE token_hash = ?`,
-			s.stamp(now), s.stamp(now.Add(SessionLifetime)), hash); err != nil {
+		if err := s.renew(ctx, hash, userID, now); err != nil {
 			return 0, false, err
 		}
 	}
 	return userID, true, nil
+}
+
+// renew moves a session's last use and expiry and the user's last activity
+// to now, in one transaction.
+func (s *Store) renew(ctx context.Context, hash string, userID int64, now time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE token_hash = ?`,
+		s.stamp(now), s.stamp(now.Add(SessionLifetime)), hash); err != nil {
+		return err
+	}
+	if err := s.touchUser(ctx, tx, userID, now); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) DeleteSession(ctx context.Context, plain string) error {
