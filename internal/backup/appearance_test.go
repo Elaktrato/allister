@@ -20,15 +20,15 @@ import (
 // (DATA_DIR/fonts below the env's root).
 type appearanceEnv struct {
 	*env
-	set *settings.Store
+	set *settings.User
 	app *appearance.Service
 }
 
 func newAppearanceEnv(t *testing.T) *appearanceEnv {
 	t.Helper()
 	e := newEnv(t)
-	st := settings.New(e.db)
-	return &appearanceEnv{env: e, set: st, app: appearance.NewService(st, appearance.NewFontStore(e.db, filepath.Join(e.root, "fonts")))}
+	st := settings.New(e.db).For(1)
+	return &appearanceEnv{env: e, set: st, app: appearance.NewService(st, appearance.NewFontStore(e.db, filepath.Join(e.root, "fonts")).For(1))}
 }
 
 func (e *appearanceEnv) archive() []byte {

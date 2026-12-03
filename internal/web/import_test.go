@@ -71,7 +71,7 @@ type impEnv struct {
 	im   *importer.Runner
 	lib  *library.Library
 	reg  *plugin.Registry
-	set  *settings.Store
+	set  *settings.User
 }
 
 // newImpEnv is the legacy import env: the real anime plugin (Yamtrack
@@ -94,7 +94,7 @@ func newImpEnvWith(t *testing.T, mk func(plugin.EnabledStore) *plugin.Registry) 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { d.Close() })
-	e := &impEnv{d: d, jobs: &fakeJobs{}, set: settings.New(d)}
+	e := &impEnv{d: d, jobs: &fakeJobs{}, set: settings.New(d).For(1)}
 	e.reg = mk(e.set)
 	e.lib = library.New(d, e.reg).For(1)
 	syncJobs := map[string]func(int64) (string, any){}

@@ -355,6 +355,8 @@ func TestUserScopeMigrationRerunIsNoop(t *testing.T) {
 	d := openAt(t, p, 29)
 	defer d.Close()
 	before := dumpTables(t, d, nil)
+	keys := map[string][]string{"settings": {"key"}}
+	beforeValues := dumpTables(t, d, keys)
 	schema := func() string {
 		rows, err := d.Query(`SELECT type || ' ' || name || ' ' || coalesce(sql, '') FROM sqlite_master ORDER BY name`)
 		if err != nil {
@@ -389,10 +391,12 @@ func TestUserScopeMigrationRerunIsNoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d2.Close()
-	if v, err := goose.GetDBVersion(d2); err != nil || v != 29 {
+	// Open goes on to 00030, which renames the settings keys (see
+	// TestSettingsKeysMoveToUserOne): compare the values only
+	if v, err := goose.GetDBVersion(d2); err != nil || v != 30 {
 		t.Fatalf("version = %d, %v", v, err)
 	}
-	compareDumps(t, before, dumpTables(t, d2, nil))
+	compareDumps(t, beforeValues, dumpTables(t, d2, keys))
 }
 
 // plantDanglingCredit inserts a credit of a missing item with foreign keys
@@ -612,7 +616,7 @@ func TestUserScopeMigrationDown(t *testing.T) {
 		t.Error("foreign keys off after down")
 	}
 	// up again: identical to the first upgrade
-	if err := goose.Up(d, "migrations"); err != nil {
+	if err := goose.UpTo(d, "migrations", 29); err != nil {
 		t.Fatal(err)
 	}
 	compareDumps(t, before, dumpTables(t, d, withoutUserID()))

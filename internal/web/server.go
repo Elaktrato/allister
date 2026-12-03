@@ -37,7 +37,7 @@ var templateFS embed.FS
 
 // Deps holds server dependencies; it grows in later tasks.
 type Deps struct {
-	Settings *settings.Store
+	Settings *settings.User
 	// Jobs enqueues background jobs (see package jobs).
 	Jobs JobQueue
 	// SyncJobs maps a plugin id to the sync job of a newly saved item of

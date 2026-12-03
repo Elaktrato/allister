@@ -36,7 +36,7 @@ type ReleaseLibrary interface {
 }
 
 // ReleaseSettings is where the release check reads its switch, floor,
-// watermark and the title and hiding choices (settings.Store).
+// watermark and the title and hiding choices (settings.User).
 type ReleaseSettings interface {
 	NotifyConfig(ctx context.Context) (settings.NotifyConfig, error)
 	ReleaseWatermark(ctx context.Context) (time.Time, bool, error)

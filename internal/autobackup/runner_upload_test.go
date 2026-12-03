@@ -89,7 +89,7 @@ func (m *memTarget) get(name string) ([]byte, bool) {
 
 // webdavConfig stores a complete WebDAV target with keep and returns the
 // store.
-func webdavConfig(t *testing.T, keep int) *settings.Store {
+func webdavConfig(t *testing.T, keep int) *settings.User {
 	t.Helper()
 	ctx := context.Background()
 	store := newStore(t)
@@ -104,7 +104,7 @@ func webdavConfig(t *testing.T, keep int) *settings.Store {
 }
 
 // uploaderTo returns an uploader over store that hands every upload to mt.
-func uploaderTo(store *settings.Store, dir string, mt *memTarget) *TargetUploader {
+func uploaderTo(store *settings.User, dir string, mt *memTarget) *TargetUploader {
 	u := NewUploader(store, dir, nil)
 	u.newTarget = func(settings.BackupConfig, string) Target { return mt }
 	return u
@@ -114,7 +114,7 @@ var uploadStart = time.Date(2026, 11, 30, 3, 30, 0, 0, time.UTC)
 
 const uploadName = "allister-backup-20261130-033000.zip"
 
-func waitUpload(t *testing.T, store *settings.Store, want string) settings.BackupState {
+func waitUpload(t *testing.T, store *settings.User, want string) settings.BackupState {
 	t.Helper()
 	waitFor(t, func() bool { st, _ := store.BackupState(context.Background()); return st.Upload == want })
 	st, _ := store.BackupState(context.Background())

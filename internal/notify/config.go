@@ -9,7 +9,7 @@ import (
 	"github.com/allister/allister/internal/settings"
 )
 
-// SettingsStore is what FromSettings reads (settings.Store).
+// SettingsStore is what FromSettings reads (settings.User).
 type SettingsStore interface {
 	NotifyConfig(ctx context.Context) (settings.NotifyConfig, error)
 	NotifySecret(ctx context.Context, field string) (string, error)

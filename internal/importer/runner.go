@@ -158,7 +158,7 @@ type Deps struct {
 	SyncJobs map[string]func(itemID int64) (kind string, payload any)
 	// Settings gives the idle cutoff of a plugin with an IdlePause importer
 	// and the time zone of "today"; nil means the default cutoff in UTC.
-	Settings *settings.Store
+	Settings *settings.User
 	// Now and Sleep replace time.Now and a context-aware sleep (tests); nil
 	// gets the real ones.
 	Now   func() time.Time

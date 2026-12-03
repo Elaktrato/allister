@@ -41,7 +41,7 @@ func (s *sink) take() []Event {
 type releaseEnv struct {
 	t   *testing.T
 	lib *library.Library
-	st  *settings.Store
+	st  *settings.User
 	reg *plugin.Registry
 	out *sink
 	now time.Time
@@ -66,7 +66,7 @@ func newReleaseEnv(t *testing.T) *releaseEnv {
 			t.Fatal(err)
 		}
 	}
-	return &releaseEnv{t: t, lib: library.New(d, reg).For(1), st: settings.New(d), reg: reg, out: &sink{}, now: t0}
+	return &releaseEnv{t: t, lib: library.New(d, reg).For(1), st: settings.New(d).For(1), reg: reg, out: &sink{}, now: t0}
 }
 
 // checker is a fresh checker over the env (a restart builds a new one).

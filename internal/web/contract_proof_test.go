@@ -64,7 +64,7 @@ func newProofEnv(t *testing.T, mod ...func(book, tv *plugintest.Plugin, bc, tc *
 	if err := os.MkdirAll(filepath.Join(dataDir, "covers"), 0o755); err != nil { // as cmd/allister does
 		t.Fatal(err)
 	}
-	e := &env{fp: sampleAnimeProvider(), jobs: &fakeJobs{}, set: settings.New(d), covers: filepath.Join(dataDir, "covers"), d: d}
+	e := &env{fp: sampleAnimeProvider(), jobs: &fakeJobs{}, set: settings.New(d).For(1), covers: filepath.Join(dataDir, "covers"), d: d}
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	e.now = &now
 	e.fp.anime.CoverURL = imgs.URL + "/anime.jpg"

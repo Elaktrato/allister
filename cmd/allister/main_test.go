@@ -287,7 +287,7 @@ func TestBackupWriterWritesTheUniversalBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	st := settings.New(database)
+	st := settings.New(database).For(1)
 	if err := st.SetTimeZone(ctx, "Europe/Berlin"); err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +296,7 @@ func TestBackupWriterWritesTheUniversalBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	lib := library.New(database, reg).For(1)
-	app := appearance.NewService(st, appearance.NewFontStore(database, t.TempDir()))
+	app := appearance.NewService(st, appearance.NewFontStore(database, t.TempDir()).For(1))
 	var buf bytes.Buffer
 	now := time.Date(2026, 11, 30, 3, 30, 0, 0, time.UTC)
 	if err := backupWriter(reg, lib, st, t.TempDir(), app)(ctx, &buf, now); err != nil {
@@ -332,7 +332,7 @@ func TestResetAccessOnStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	st := auth.NewStore(d, settings.New(d), time.Now)
+	st := auth.NewStore(d, settings.New(d), func(id int64) auth.SettingsStore { return settings.New(d).For(id) }, time.Now)
 	if err := st.EnablePassword(ctx, "a long password"); err != nil {
 		t.Fatal(err)
 	}
@@ -368,7 +368,7 @@ func TestResetAccessOnStart(t *testing.T) {
 		if st.Check(ctx, "a long password") {
 			t.Errorf("%s: password survived", v)
 		}
-		if cal, err := st.CalendarToken(ctx); err != nil || cal != "" {
+		if cal, err := st.CalendarToken(ctx, auth.OwnerID); err != nil || cal != "" {
 			t.Errorf("%s: calendar token %q %v", v, cal, err)
 		}
 		if len(logged) == 0 || !strings.Contains(strings.Join(logged, "\n"), "ALLISTER_RESET_ACCESS") {
@@ -389,7 +389,7 @@ func TestAccessDeps(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	st := auth.NewStore(d, settings.New(d), time.Now)
+	st := auth.NewStore(d, settings.New(d), func(id int64) auth.SettingsStore { return settings.New(d).For(id) }, time.Now)
 	trusted, err := trustedProxies("10.0.0.0/8")
 	if err != nil {
 		t.Fatal(err)

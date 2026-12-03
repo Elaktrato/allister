@@ -40,7 +40,7 @@ func (e *RetentionError) Unwrap() error { return e.Err }
 // read again for each upload, encrypted when the backup password is set,
 // and then applies the retention count to the remote backups.
 type TargetUploader struct {
-	store *settings.Store
+	store *settings.User
 	dir   string // the local backup folder, for the encrypted temporary file
 	hc    *http.Client
 	// newTarget builds the target from a complete configuration and its
@@ -50,7 +50,7 @@ type TargetUploader struct {
 
 // NewUploader returns an uploader reading its target from store; dir is the
 // local backup folder and hc the HTTP client (a default one when nil).
-func NewUploader(store *settings.Store, dir string, hc *http.Client) *TargetUploader {
+func NewUploader(store *settings.User, dir string, hc *http.Client) *TargetUploader {
 	u := &TargetUploader{store: store, dir: dir, hc: hc}
 	u.newTarget = u.buildTarget
 	return u

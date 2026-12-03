@@ -131,7 +131,7 @@ type TitleLibrary interface {
 	Item(ctx context.Context, id int64) (*library.Item, error)
 }
 
-// TitleSettings gives a plugin's chosen title language (settings.Store).
+// TitleSettings gives a plugin's chosen title language (settings.User).
 type TitleSettings interface {
 	TitleLang(ctx context.Context, id string) string
 }

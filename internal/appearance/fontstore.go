@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -21,7 +22,7 @@ const (
 	// MaxFontBytes caps one uploaded font file (2 MiB): a Latin font is
 	// usually far smaller, and the file is served to every page.
 	MaxFontBytes = 2 << 20
-	// MaxFonts caps the number of uploaded fonts.
+	// MaxFonts caps the number of fonts one user uploads.
 	MaxFonts = 8
 	// MaxFontName caps an uploaded font's display name, in characters.
 	MaxFontName = 40
@@ -84,15 +85,31 @@ func CheckFontName(s string) (string, error) {
 	return s, nil
 }
 
-// FontStore keeps uploaded fonts: a row per font in the fonts table and
-// the file in dir (DATA_DIR/fonts) under its content hash.
+// FontStore keeps uploaded fonts: a row per font and user in the fonts
+// table and the file in dir (DATA_DIR/fonts) under its content hash, so two
+// users who upload the same font share one file.
 type FontStore struct {
-	db  *sql.DB
-	dir string
+	db     *sql.DB
+	dir    string
+	userID int64
+	// mu is shared by every view of one store: it keeps a delete's "is the
+	// file still referenced" check and removal apart from another user's
+	// upload of the same file.
+	mu *sync.Mutex
 }
 
-// NewFontStore returns the store over the database and the fonts dir.
-func NewFontStore(db *sql.DB, dir string) *FontStore { return &FontStore{db: db, dir: dir} }
+// NewFontStore returns the store over the database and the fonts dir. It
+// belongs to no user (it lists nothing and cannot add); For gives a user's
+// view.
+func NewFontStore(db *sql.DB, dir string) *FontStore {
+	return &FontStore{db: db, dir: dir, mu: &sync.Mutex{}}
+}
+
+// For returns user userID's view of the fonts. Views share the files and
+// the lock.
+func (s *FontStore) For(userID int64) *FontStore {
+	return &FontStore{db: s.db, dir: s.dir, userID: userID, mu: s.mu}
+}
 
 const fontColumns = `id, name, file, format, size, created_at`
 
@@ -108,7 +125,7 @@ func scanFont(sc interface{ Scan(...any) error }) (Font, error) {
 
 // List returns the uploaded fonts in upload order.
 func (s *FontStore) List(ctx context.Context) ([]Font, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+fontColumns+` FROM fonts ORDER BY id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+fontColumns+` FROM fonts WHERE user_id = ? ORDER BY id`, s.userID)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +147,7 @@ func (s *FontStore) ByFile(ctx context.Context, file string) (f Font, ok bool, e
 	if !fontFile.MatchString(file) {
 		return Font{}, false, nil
 	}
-	f, err = scanFont(s.db.QueryRowContext(ctx, `SELECT `+fontColumns+` FROM fonts WHERE file = ?`, file))
+	f, err = scanFont(s.db.QueryRowContext(ctx, `SELECT `+fontColumns+` FROM fonts WHERE user_id = ? AND file = ?`, s.userID, file))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Font{}, false, nil
 	}
@@ -159,6 +176,8 @@ func (s *FontStore) Add(ctx context.Context, name string, r io.Reader) (f Font, 
 	if name, err = CheckFontName(name); err != nil {
 		return Font{}, false, err
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	file, format, size, fresh, err := s.write(r)
 	if err != nil {
 		return Font{}, false, err
@@ -174,7 +193,7 @@ func (s *FontStore) Add(ctx context.Context, name string, r io.Reader) (f Font, 
 		return Font{}, false, err
 	}
 	defer tx.Rollback()
-	old, err := scanFont(tx.QueryRowContext(ctx, `SELECT `+fontColumns+` FROM fonts WHERE file = ?`, file))
+	old, err := scanFont(tx.QueryRowContext(ctx, `SELECT `+fontColumns+` FROM fonts WHERE user_id = ? AND file = ?`, s.userID, file))
 	switch {
 	case err == nil:
 		keep = true
@@ -183,14 +202,14 @@ func (s *FontStore) Add(ctx context.Context, name string, r io.Reader) (f Font, 
 		return Font{}, false, err
 	}
 	var n int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM fonts`).Scan(&n); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM fonts WHERE user_id = ?`, s.userID).Scan(&n); err != nil {
 		return Font{}, false, err
 	}
 	if n >= MaxFonts {
 		return Font{}, false, ErrTooManyFonts
 	}
-	f, err = scanFont(tx.QueryRowContext(ctx, `INSERT INTO fonts(name, file, format, size) VALUES(?, ?, ?, ?) RETURNING `+fontColumns,
-		name, file, format, size))
+	f, err = scanFont(tx.QueryRowContext(ctx, `INSERT INTO fonts(user_id, name, file, format, size) VALUES(?, ?, ?, ?, ?) RETURNING `+fontColumns,
+		s.userID, name, file, format, size))
 	if err != nil {
 		return Font{}, false, err
 	}
@@ -252,15 +271,20 @@ func (s *FontStore) write(r io.Reader) (file, format string, size int64, fresh b
 	return file, format, size, true, nil
 }
 
-// Delete removes an uploaded font's row and file (ErrNoFont when there is
-// no such font).
+// Delete removes the user's uploaded font (ErrNoFont when the user has no
+// such font) and its file, unless another user's font is the same file.
 func (s *FontStore) Delete(ctx context.Context, id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	var file string
-	err := s.db.QueryRowContext(ctx, `DELETE FROM fonts WHERE id = ? RETURNING file`, id).Scan(&file)
+	err := s.db.QueryRowContext(ctx, `DELETE FROM fonts WHERE id = ? AND user_id = ? RETURNING file`, id, s.userID).Scan(&file)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNoFont
 	}
 	if err != nil {
+		return err
+	}
+	if used, err := s.fileReferenced(ctx, file); err != nil || used {
 		return err
 	}
 	if p := s.Path(file); p != "" {
@@ -269,4 +293,13 @@ func (s *FontStore) Delete(ctx context.Context, id int64) error {
 		}
 	}
 	return nil
+}
+
+// fileReferenced reports whether any user's font row still names file. It
+// spans users on purpose: a shared font file is removed only when no user
+// references it.
+func (s *FontStore) fileReferenced(ctx context.Context, file string) (bool, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM fonts WHERE file = ?`, file).Scan(&n)
+	return n > 0, err
 }

@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -34,9 +36,10 @@ var (
 	ErrAlreadyEnabled = errors.New("auth: password lock is already on")
 )
 
-// SettingsStore is the part of internal/settings the store needs. The
-// access.* keys are never part of a backup (the backup writes named settings
-// only) and a restore never touches them.
+// SettingsStore is the part of internal/settings the store needs: the
+// instance store for access.mode and each user's view for the calendar
+// token. The access.* keys are never part of a backup (the backup writes
+// named settings only) and a restore never touches them.
 type SettingsStore interface {
 	Get(ctx context.Context, key string) (value string, ok bool, err error)
 	Set(ctx context.Context, key, value string) error
@@ -45,9 +48,10 @@ type SettingsStore interface {
 // Store holds the users, their sessions, the access mode and the calendar
 // token.
 type Store struct {
-	db  *sql.DB
-	set SettingsStore
-	now func() time.Time
+	db      *sql.DB
+	set     SettingsStore
+	perUser func(userID int64) SettingsStore
+	now     func() time.Time
 }
 
 // SessionInfo describes a session for the Security page. Hash is the storage
@@ -59,8 +63,11 @@ type SessionInfo struct {
 	LastSeen  time.Time
 }
 
-func NewStore(db *sql.DB, st SettingsStore, now func() time.Time) *Store {
-	return &Store{db: db, set: st, now: now}
+// NewStore returns the store over the database, the instance settings st
+// (access.mode) and perUser, which gives a user's settings (the calendar
+// token is per user).
+func NewStore(db *sql.DB, st SettingsStore, perUser func(userID int64) SettingsStore, now func() time.Time) *Store {
+	return &Store{db: db, set: st, perUser: perUser, now: now}
 }
 
 func (s *Store) stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
@@ -117,7 +124,7 @@ func (s *Store) EnablePassword(ctx context.Context, pw string) error {
 	if err := s.setHashEndSessions(ctx, enc); err != nil {
 		return err
 	}
-	if _, err := s.NewCalendarToken(ctx); err != nil {
+	if _, err := s.NewCalendarToken(ctx, OwnerID); err != nil {
 		return err
 	}
 	return s.set.Set(ctx, keyMode, ModePassword)
@@ -176,8 +183,8 @@ func (s *Store) Disable(ctx context.Context, current string) error {
 }
 
 // Reset switches to open mode without a password check (the reset variable):
-// the password, all sessions and the calendar token are gone. An error means
-// the reset is incomplete: the instance may already be open.
+// the password, all sessions and every user's calendar token are gone. An
+// error means the reset is incomplete: the instance may already be open.
 func (s *Store) Reset(ctx context.Context) error {
 	if err := s.set.Set(ctx, keyMode, ModeOpen); err != nil {
 		return err
@@ -193,10 +200,13 @@ func (s *Store) Reset(ctx context.Context) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions`); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `UPDATE settings SET value = '' WHERE key GLOB ?`, calendarTokenGlob); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	return s.set.Set(ctx, keyCalendarToken, "")
+	return s.perUser(OwnerID).Set(ctx, keyCalendarToken, "")
 }
 
 // CreateSession starts a session for userID and returns the plain token for
@@ -290,31 +300,77 @@ func (s *Store) PruneExpired(ctx context.Context) error {
 	return err
 }
 
-// CalendarToken returns the calendar feed token ("" while none exists, which
-// is open mode). It is the one secret kept in plain form, because the
+// calendarTokenGlob matches every user's stored calendar token key,
+// u.<id>.access.calendar_token (and look-alikes, which calendarTokenUser
+// rejects).
+const calendarTokenGlob = "u.*." + keyCalendarToken
+
+// calendarTokenUser parses the user id of a stored calendar token key; ok is
+// false for any key that is not exactly u.<id>.access.calendar_token with a
+// positive decimal id.
+func calendarTokenUser(key string) (userID int64, ok bool) {
+	rest, found := strings.CutPrefix(key, "u.")
+	if !found {
+		return 0, false
+	}
+	id, tail, found := strings.Cut(rest, ".")
+	if !found || tail != keyCalendarToken || id == "" || strings.TrimLeft(id, "0123456789") != "" {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(id, 10, 64)
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	return n, true
+}
+
+// CalendarToken returns userID's calendar feed token ("" while none exists,
+// which is open mode). It is the one secret kept in plain form, because the
 // Security page shows the link; it is excluded from backups.
-func (s *Store) CalendarToken(ctx context.Context) (string, error) {
-	v, _, err := s.set.Get(ctx, keyCalendarToken)
+func (s *Store) CalendarToken(ctx context.Context, userID int64) (string, error) {
+	v, _, err := s.perUser(userID).Get(ctx, keyCalendarToken)
 	return v, err
 }
 
-// NewCalendarToken replaces the calendar token and returns it.
-func (s *Store) NewCalendarToken(ctx context.Context) (string, error) {
+// NewCalendarToken replaces userID's calendar token and returns it.
+func (s *Store) NewCalendarToken(ctx context.Context, userID int64) (string, error) {
 	plain, _, err := NewToken()
 	if err != nil {
 		return "", err
 	}
-	if err := s.set.Set(ctx, keyCalendarToken, plain); err != nil {
+	if err := s.perUser(userID).Set(ctx, keyCalendarToken, plain); err != nil {
 		return "", err
 	}
 	return plain, nil
 }
 
-// CheckCalendarToken compares plain with the stored token in constant time.
-func (s *Store) CheckCalendarToken(ctx context.Context, plain string) bool {
-	tok, err := s.CalendarToken(ctx)
-	if err != nil || tok == "" || plain == "" {
-		return false
+// CheckCalendarToken resolves plain to the user whose calendar token it is.
+// It compares plain in constant time with every stored token (never
+// stopping early), so the time taken does not tell which one matched. An
+// empty plain or token never matches.
+func (s *Store) CheckCalendarToken(ctx context.Context, plain string) (userID int64, ok bool) {
+	if plain == "" {
+		return 0, false
 	}
-	return subtle.ConstantTimeCompare([]byte(tok), []byte(plain)) == 1
+	rows, err := s.db.QueryContext(ctx, `SELECT key, value FROM settings WHERE key GLOB ?`, calendarTokenGlob)
+	if err != nil {
+		return 0, false
+	}
+	defer rows.Close()
+	matches := 0
+	for rows.Next() {
+		var key, tok string
+		if err := rows.Scan(&key, &tok); err != nil {
+			return 0, false
+		}
+		id, valid := calendarTokenUser(key)
+		if subtle.ConstantTimeCompare([]byte(tok), []byte(plain)) == 1 && valid && tok != "" {
+			userID = id
+			matches++
+		}
+	}
+	if rows.Err() != nil || matches != 1 {
+		return 0, false
+	}
+	return userID, true
 }

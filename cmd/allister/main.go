@@ -67,14 +67,17 @@ func run() error {
 	workerCtx, stopWorker := context.WithCancel(context.Background())
 	defer stopWorker()
 
-	settingsStore := settings.New(database)
+	settingsRoot := settings.New(database)
+	// Phase-1 carry-over: every per-user setting the app reads is user 1's
+	// (the owner of Open and Password mode).
+	settingsStore := settingsRoot.For(auth.OwnerID)
 	// The optional password lock: TRUSTED_PROXIES must parse, and
 	// ALLISTER_RESET_ACCESS reopens a locked instance on every start while set.
 	trusted, err := trustedProxies(cfg.TrustedProxies)
 	if err != nil {
 		return err
 	}
-	access := auth.NewStore(database, settingsStore, time.Now)
+	access := auth.NewStore(database, settingsRoot, func(id int64) auth.SettingsStore { return settingsRoot.For(id) }, time.Now)
 	accessReset, err := applyAccessReset(sigCtx, cfg.ResetAccess, access, log.Printf)
 	if err != nil {
 		return err
@@ -198,7 +201,7 @@ func run() error {
 		log.Printf("startup: queued %d unfinished item syncs", n)
 	}
 	// uploaded fonts live in DATA_DIR/fonts next to the covers
-	appearanceService := appearance.NewService(settingsStore, appearance.NewFontStore(database, filepath.Join(cfg.DataDir, "fonts")))
+	appearanceService := appearance.NewService(settingsStore, appearance.NewFontStore(database, filepath.Join(cfg.DataDir, "fonts")).For(auth.OwnerID))
 	// Automatic backups run beside the job queue (an upload must not hold up
 	// syncs) and stop with it, after the HTTP drain.
 	uploader := autobackup.NewUploader(settingsStore, cfg.BackupDir, nil)
@@ -388,7 +391,7 @@ const (
 
 // sweepLoop removes the unused images of coversDir until ctx ends. A round
 // that finds a restore running is skipped.
-func sweepLoop(ctx context.Context, lock *sync.Mutex, libStore *library.Store, st *settings.Store, coversDir string) {
+func sweepLoop(ctx context.Context, lock *sync.Mutex, libStore *library.Store, st *settings.User, coversDir string) {
 	wait := sweepFirst
 	for {
 		t := time.NewTimer(wait)
@@ -414,7 +417,7 @@ func sweepLoop(ctx context.Context, lock *sync.Mutex, libStore *library.Store, s
 // backupWriter adapts backup.Write for the automatic backups: the same file as
 // the download in Settings > Backup (installed plugins and the stored General
 // settings, read at each run).
-func backupWriter(reg *plugin.Registry, lib *library.Library, st *settings.Store, coversDir string, app *appearance.Service) func(context.Context, io.Writer, time.Time) error {
+func backupWriter(reg *plugin.Registry, lib *library.Library, st *settings.User, coversDir string, app *appearance.Service) func(context.Context, io.Writer, time.Time) error {
 	return func(ctx context.Context, w io.Writer, now time.Time) error {
 		var plugins []backup.PluginVersion
 		for _, m := range reg.Manifests() {

@@ -28,7 +28,7 @@ type ImageRefs interface {
 // sweep. It
 // takes lock without waiting: ErrSweepBusy while a restore or another sweep
 // holds it. A failed sweep is stored with its error too.
-func SweepImages(ctx context.Context, lock *sync.Mutex, refs ImageRefs, st *settings.Store, coversDir string, now time.Time) (covers.SweepResult, error) {
+func SweepImages(ctx context.Context, lock *sync.Mutex, refs ImageRefs, st *settings.User, coversDir string, now time.Time) (covers.SweepResult, error) {
 	if !lock.TryLock() {
 		return covers.SweepResult{}, ErrSweepBusy
 	}

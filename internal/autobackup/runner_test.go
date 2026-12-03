@@ -28,14 +28,14 @@ func (c *clock) Set(t time.Time) {
 	c.t = t
 }
 
-func newStore(t *testing.T) *settings.Store {
+func newStore(t *testing.T) *settings.User {
 	t.Helper()
 	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.Close() })
-	return settings.New(d)
+	return settings.New(d).For(1)
 }
 
 func writeBytes(_ context.Context, w io.Writer, now time.Time) error {

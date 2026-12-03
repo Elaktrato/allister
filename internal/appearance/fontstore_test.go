@@ -39,7 +39,7 @@ func newFontStore(t *testing.T) (*FontStore, *sql.DB, string) {
 	}
 	t.Cleanup(func() { d.Close() })
 	dir := filepath.Join(t.TempDir(), "fonts")
-	return NewFontStore(d, dir), d, dir
+	return NewFontStore(d, dir).For(1), d, dir
 }
 
 func TestSniffFont(t *testing.T) {
@@ -234,3 +234,59 @@ func TestServiceDeleteActiveFontFallsBack(t *testing.T) {
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+func TestFontsPerUser(t *testing.T) {
+	u1, d, dir := newFontStore(t)
+	if _, err := d.Exec(`INSERT INTO users(id, created_at) VALUES(2, '2026-12-03T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	u2 := u1.For(2)
+	ctx := context.Background()
+	font := woff2File(t)
+	f1, existing, err := u1.Add(ctx, "One", bytes.NewReader(font))
+	if err != nil || existing {
+		t.Fatalf("u1 add: %v %v", existing, err)
+	}
+	if l, err := u2.List(ctx); err != nil || len(l) != 0 {
+		t.Fatalf("user 2 lists user 1's fonts: %v %v", l, err)
+	}
+	if _, ok, _ := u2.ByFile(ctx, f1.File); ok {
+		t.Error("user 2 finds user 1's font by file")
+	}
+	if err := u2.Delete(ctx, f1.ID); !errors.Is(err, ErrNoFont) {
+		t.Errorf("user 2 deletes user 1's font: %v", err)
+	}
+	f2, existing, err := u2.Add(ctx, "Two", bytes.NewReader(font))
+	if err != nil || existing {
+		t.Fatalf("u2 add: %v %v", existing, err)
+	}
+	if f2.File != f1.File || f2.ID == f1.ID {
+		t.Fatalf("u2 font = %+v, u1 font = %+v", f2, f1)
+	}
+	if l, _ := u2.List(ctx); len(l) != 1 || l[0].ID != f2.ID || l[0].Name != "Two" {
+		t.Errorf("user 2 list = %+v", l)
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 {
+		t.Fatalf("files on disk = %d, want 1", len(entries))
+	}
+	var n int
+	if err := d.QueryRow(`SELECT count(*) FROM fonts WHERE file = ?`, f1.File).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("rows = %d, %v", n, err)
+	}
+	if err := u1.Delete(ctx, f1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, f1.File)); err != nil {
+		t.Fatalf("file removed while user 2 still uses it: %v", err)
+	}
+	if _, ok, _ := u2.ByFile(ctx, f1.File); !ok {
+		t.Error("user 2 lost its font")
+	}
+	if err := u2.Delete(ctx, f2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, f1.File)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("file kept after the last reference went: %v", err)
+	}
+}

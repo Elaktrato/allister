@@ -25,7 +25,7 @@ import (
 // fakeBackups stands in for the automatic backup runner.
 type fakeBackups struct {
 	mu       sync.Mutex
-	set      *settings.Store
+	set      *settings.User
 	now      int
 	rescheds int
 	running  bool

@@ -45,7 +45,7 @@ var ErrHeld = errors.New("a restore is running")
 type Deps struct {
 	// Dir is the local backup folder (BACKUP_DIR).
 	Dir      string
-	Settings *settings.Store
+	Settings *settings.User
 	// Write writes one universal backup zip to w, stamped now.
 	Write func(ctx context.Context, w io.Writer, now time.Time) error
 	// Upload, when set, receives each new local backup after it is written.

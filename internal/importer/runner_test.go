@@ -39,7 +39,7 @@ type genEnv struct {
 	dbh      *sql.DB
 	// bookPlugin is the registered book fixture (tests change its sources).
 	bookPlugin *plugintest.Plugin
-	settings   *settings.Store
+	settings   *settings.User
 }
 
 func pf(f float64) *float64 { return &f }
@@ -134,7 +134,7 @@ func newGenEnvWith(t *testing.T, fallback, manual bool, tweaks ...func(*pluginte
 		}
 	}
 	e.lib = library.New(d, e.reg).For(1)
-	e.settings = settings.New(d)
+	e.settings = settings.New(d).For(1)
 	e.im = New(Deps{DB: d, Library: e.lib, Registry: e.reg, Queue: e.q, Settings: e.settings,
 		SyncJobs: map[string]func(int64) (string, any){
 			"book": jobs.SyncJobFor("book"), "tv": jobs.SyncJobFor("tv"), "ebook": jobs.SyncJobFor("ebook")},

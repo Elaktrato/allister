@@ -12,7 +12,7 @@ import (
 	"sync"
 )
 
-// Settings keys (global: the app has one user).
+// Settings keys (per user: the service reads them through a user's settings).
 const (
 	KeyPreset  = "appearance.preset"
 	KeyPalette = "appearance.palette" // JSON object token -> #rrggbb, "" for none
@@ -20,7 +20,7 @@ const (
 	KeyScale   = "appearance.font_scale"
 )
 
-// Store is the part of settings.Store the service needs.
+// Store is the part of settings.User the service needs.
 type Store interface {
 	Get(ctx context.Context, key string) (string, bool, error)
 	Set(ctx context.Context, key, value string) error

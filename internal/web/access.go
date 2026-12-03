@@ -140,8 +140,9 @@ func (s *server) guard(next http.Handler) http.Handler {
 			return
 		}
 		if pattern == calendarPattern {
-			// the token travels in the query; it is never logged
-			if !s.deps.Access.CheckCalendarToken(r.Context(), r.URL.Query().Get("token")) {
+			// the token travels in the query; it is never logged. Until the
+			// feed is served per user, only the owner's token opens it.
+			if uid, ok := s.deps.Access.CheckCalendarToken(r.Context(), r.URL.Query().Get("token")); !ok || uid != auth.OwnerID {
 				w.Header().Set("Cache-Control", "no-store")
 				http.Error(w, "calendar link required", http.StatusUnauthorized)
 				return

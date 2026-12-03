@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/allister/allister/internal/auth"
+	"github.com/allister/allister/internal/settings"
 )
 
 const testPassword = "correct horse battery"
@@ -445,7 +446,7 @@ func TestOpenModeNavHasNoLogout(t *testing.T) {
 // TestUnknownModeFailsClosed: a broken access.mode setting serves nothing.
 func TestUnknownModeFailsClosed(t *testing.T) {
 	e := newEnv(t)
-	if err := e.set.Set(context.Background(), "access.mode", "bogus"); err != nil {
+	if err := settings.New(e.d).Set(context.Background(), "access.mode", "bogus"); err != nil {
 		t.Fatal(err)
 	}
 	if rec := e.serve(htmlReq("/anime")); rec.Code != http.StatusServiceUnavailable {
@@ -534,11 +535,19 @@ func TestLogoutEverywhere(t *testing.T) {
 func TestCalendarTokenGuard(t *testing.T) {
 	e := newEnv(t)
 	e.lock(t)
-	tok, err := e.acc.CalendarToken(context.Background())
+	tok, err := e.acc.CalendarToken(context.Background(), auth.OwnerID)
 	if err != nil || tok == "" {
 		t.Fatalf("token %q %v", tok, err)
 	}
-	for _, target := range []string{"/calendar.ics", "/calendar.ics?token=", "/calendar.ics?token=wrong"} {
+	// another user's token does not open the owner's feed
+	if _, err := e.d.Exec(`INSERT INTO users(id, created_at) VALUES(2, '2026-12-03T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	other, err := e.acc.NewCalendarToken(context.Background(), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"/calendar.ics", "/calendar.ics?token=", "/calendar.ics?token=wrong", "/calendar.ics?token=" + url.QueryEscape(other)} {
 		if rec := e.serve(httptest.NewRequest("GET", target, nil)); rec.Code != http.StatusUnauthorized {
 			t.Errorf("%s: %d", target, rec.Code)
 		}
@@ -569,7 +578,7 @@ func TestNoSecretsInLogs(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	e := newEnv(t)
 	e.lock(t)
-	tok, _ := e.acc.CalendarToken(context.Background())
+	tok, _ := e.acc.CalendarToken(context.Background(), auth.OwnerID)
 	r := formReq("POST", "/login", url.Values{"password": {"wrong-secret-1"}})
 	r.RemoteAddr = "203.0.113.5:999"
 	e.serve(r)

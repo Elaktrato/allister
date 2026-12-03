@@ -60,7 +60,7 @@ type SequelLibrary interface {
 }
 
 // SequelSettings is where the check keeps its state and reads the switch,
-// the title language and the adult choice (settings.Store).
+// the title language and the adult choice (settings.User).
 type SequelSettings interface {
 	Get(ctx context.Context, key string) (string, bool, error)
 	Set(ctx context.Context, key, value string) error

@@ -40,7 +40,7 @@ func (f *fakeScheduleQueue) EnqueueAt(ctx context.Context, kind string, payload 
 // end the chain.
 func TestScheduledImportRunsAndReschedules(t *testing.T) {
 	d := openDB(t)
-	st := settings.New(d)
+	st := settings.New(d).For(1)
 	ctx := context.Background()
 	now := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
 	imports, q := &fakeImports{}, &fakeScheduleQueue{}
@@ -105,7 +105,7 @@ func TestScheduledImportRunsAndReschedules(t *testing.T) {
 // the Failed hook with its plugin; a round that starts does not.
 func TestScheduledImportReportsFailedRounds(t *testing.T) {
 	d := openDB(t)
-	st := settings.New(d)
+	st := settings.New(d).For(1)
 	ctx := context.Background()
 	imports := &fakeImports{}
 	var failed []string

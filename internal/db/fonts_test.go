@@ -36,10 +36,10 @@ func TestFontsTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	if v, err := goose.GetDBVersion(d); err != nil || v != latestVersion || latestVersion != 29 {
+	if v, err := goose.GetDBVersion(d); err != nil || v != latestVersion || latestVersion != 30 {
 		t.Fatalf("version = %d, %v", v, err)
 	}
-	if v, ok := setting(t, d, "appearance.preset"); !ok || v != "paper" {
+	if v, ok := setting(t, d, "u.1.appearance.preset"); !ok || v != "paper" {
 		t.Errorf("settings lost: %q", v)
 	}
 	if tableCount(t, d, "fonts") != 1 || rowCount(t, d, `SELECT count(*) FROM fonts`) != 0 {

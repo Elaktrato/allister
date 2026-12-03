@@ -78,7 +78,7 @@ type env struct {
 	h    http.Handler
 	fp   *animeProvider
 	jobs *fakeJobs
-	set  *settings.Store
+	set  *settings.User
 	now  *time.Time
 	// covers is the temp covers dir configured as Deps.CoversDir.
 	covers string
@@ -105,7 +105,7 @@ func newEnvWith(t *testing.T, mk func(es plugin.EnabledStore) *plugin.Registry) 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { d.Close() })
-	e := &env{fp: sampleAnimeProvider(), jobs: &fakeJobs{}, set: settings.New(d),
+	e := &env{fp: sampleAnimeProvider(), jobs: &fakeJobs{}, set: settings.New(d).For(1),
 		covers: filepath.Join(t.TempDir(), "covers"), d: d}
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	e.now = &now
@@ -115,8 +115,8 @@ func newEnvWith(t *testing.T, mk func(es plugin.EnabledStore) *plugin.Registry) 
 		e.reg = animeRegistry(t, e.set, e.fp)
 	}
 	e.lib = library.New(d, e.reg).For(1)
-	fonts := appearance.NewFontStore(d, filepath.Join(filepath.Dir(e.covers), "fonts"))
-	e.acc = auth.NewStore(d, e.set, func() time.Time { return *e.now })
+	fonts := appearance.NewFontStore(d, filepath.Join(filepath.Dir(e.covers), "fonts")).For(1)
+	e.acc = auth.NewStore(d, settings.New(d), func(id int64) auth.SettingsStore { return settings.New(d).For(id) }, func() time.Time { return *e.now })
 	trusted, err := auth.ParseTrustedProxies("10.0.0.0/8")
 	if err != nil {
 		t.Fatal(err)

@@ -38,7 +38,7 @@ type ScheduledQueue interface {
 // ScheduledImportDeps are the dependencies of the ScheduledImport handler.
 type ScheduledImportDeps struct {
 	Imports  ImportScheduler
-	Settings *settings.Store
+	Settings *settings.User
 	Queue    ScheduledQueue
 	// Now replaces time.Now (tests); nil gets the real clock.
 	Now  func() time.Time
