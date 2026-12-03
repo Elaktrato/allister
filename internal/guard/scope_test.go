@@ -35,11 +35,6 @@ import (
 // which user it means.
 var scopedTables = []string{"items", "people", "item_aliases", "series", "lists", "user_tags", "goals", "imports", "source_refresh_runs", "notified_sequels", "fonts"}
 
-// pendingScope lists the packages that still have unscoped SQL because their
-// porting task has not run yet (value: the task). Each porting task shrinks
-// it; the last one removes it.
-var pendingScope = map[string]string{}
-
 // crossUserSQL lists the few statements that deliberately span users (cover
 // reference sweep, user deletion, admin counts). Key "<file>:<Func>" or
 // "<file>"; the value is the reason.
@@ -420,8 +415,6 @@ func treeOffences(t *testing.T) []offence {
 	return out
 }
 
-func pkgOf(file string) string { return filepath.ToSlash(filepath.Dir(file)) }
-
 // allowed reports whether crossUserSQL lists the offence.
 func crossUserKey(o offence) (string, bool) {
 	if _, ok := crossUserSQL[o.File+":"+o.Func]; ok {
@@ -435,9 +428,6 @@ func crossUserKey(o offence) (string, bool) {
 
 func TestSQLTouchingUserTablesIsScoped(t *testing.T) {
 	for _, o := range treeOffences(t) {
-		if _, ok := pendingScope[pkgOf(o.File)]; ok {
-			continue
-		}
 		if _, ok := crossUserKey(o); ok {
 			continue
 		}
@@ -447,17 +437,10 @@ func TestSQLTouchingUserTablesIsScoped(t *testing.T) {
 
 func TestScopeAllowListsAreNotStale(t *testing.T) {
 	offs := treeOffences(t)
-	pending := map[string]int{}
 	used := map[string]bool{}
 	for _, o := range offs {
-		pending[pkgOf(o.File)]++
 		if k, ok := crossUserKey(o); ok {
 			used[k] = true
-		}
-	}
-	for pkg, task := range pendingScope {
-		if pending[pkg] == 0 {
-			t.Errorf("pendingScope[%q] (%s) has no offence left: remove it", pkg, task)
 		}
 	}
 	for k := range crossUserSQL {
@@ -564,5 +547,29 @@ func TestScopeScannerLimits(t *testing.T) {
 		if got := scanSource(t, c.src); len(got) != c.want {
 			t.Errorf("%s: %d offences %+v, want %d", c.name, len(got), got, c.want)
 		}
+	}
+}
+
+// TestCrossUserAllowListIsExactlyTheInstanceStatements pins the allow-list:
+// a new cross-user statement needs a deliberate change here, with a reason.
+func TestCrossUserAllowListIsExactlyTheInstanceStatements(t *testing.T) {
+	want := []string{
+		"internal/appearance/fontstore.go:FontStore.fileReferenced",
+		"internal/db/migrate_00029_user_scope.go",
+		"internal/importer/runner.go:Runner.importOwner",
+		"internal/importer/runner.go:reconcile",
+		"internal/library/library.go:Store.ImageReferenced",
+		"internal/library/upgrades.go:Store.applyProgressUpgrade",
+	}
+	var got []string
+	for k, reason := range crossUserSQL {
+		if strings.TrimSpace(reason) == "" {
+			t.Errorf("crossUserSQL[%q] has no reason", k)
+		}
+		got = append(got, k)
+	}
+	sort.Strings(got)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("crossUserSQL keys = %q, want exactly %q", got, want)
 	}
 }
