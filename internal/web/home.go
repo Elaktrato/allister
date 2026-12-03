@@ -106,7 +106,7 @@ func (s *server) homeEntries(ctx context.Context, ms []plugin.Manifest, status *
 	for _, m := range ms {
 		lang := s.titleLang(ctx, m)
 		for _, k := range m.Kinds {
-			rows, err := s.deps.Library.Rows(ctx, library.Query{PluginID: m.ID, Kind: k.Key, Status: status, HideField: s.hiddenField(ctx, m, k)}, lang, limit, 0)
+			rows, err := s.libFor(ctx).Rows(ctx, library.Query{PluginID: m.ID, Kind: k.Key, Status: status, HideField: s.hiddenField(ctx, m, k)}, lang, limit, 0)
 			if err != nil {
 				return nil, err
 			}
@@ -162,7 +162,7 @@ func (s *server) getHome(w http.ResponseWriter, r *http.Request) {
 	for _, he := range entries {
 		ids = append(ids, he.row.Item.ID)
 	}
-	aired, err := s.deps.Library.AiredCounts(ctx, ids, s.now())
+	aired, err := s.libFor(ctx).AiredCounts(ctx, ids, s.now())
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -268,7 +268,7 @@ func (s *server) homeComingUp(ctx context.Context, ms []plugin.Manifest, now tim
 	// bounded answer was full and too few are left
 	var rows []library.ScheduledEntry
 	for limit := homeComingLimit; ; limit *= 2 {
-		got, err := s.deps.Library.ScheduleBetween(ctx, now, now.Add(homeWindow), sources, limit)
+		got, err := s.libFor(ctx).ScheduleBetween(ctx, now, now.Add(homeWindow), sources, limit)
 		if err != nil {
 			return nil, err
 		}
@@ -320,7 +320,7 @@ func (s *server) homeSeries(ctx context.Context, ms []plugin.Manifest) ([]homeSe
 		byID[m.ID] = m
 		ids = append(ids, m.ID)
 	}
-	rows, err := s.deps.Library.ActiveSeries(ctx, ids, homeSeriesLimit)
+	rows, err := s.libFor(ctx).ActiveSeries(ctx, ids, homeSeriesLimit)
 	if err != nil {
 		return nil, err
 	}

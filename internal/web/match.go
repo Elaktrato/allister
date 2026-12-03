@@ -323,12 +323,12 @@ func (s *server) postMatch(w http.ResponseWriter, r *http.Request, pluginID stri
 	}
 
 	// 3. Convert in one transaction (entry untouched, progress clamped).
-	err = s.deps.Library.ConvertToSource(ctx, t.item.ID, d)
+	err = s.libFor(ctx).ConvertToSource(ctx, t.item.ID, d)
 	var ase *library.AlreadySavedError
 	switch {
 	case err == nil:
 	case errors.As(err, &ase):
-		if ex, gerr := s.deps.Library.Item(ctx, ase.ExistingID); gerr == nil && ex != nil {
+		if ex, gerr := s.libFor(ctx).Item(ctx, ase.ExistingID); gerr == nil && ex != nil {
 			v.ExistingURL = itemURL(t.man, ex.Source, ex.SourceID, ex.Kind)
 		}
 		fail(http.StatusUnprocessableEntity, "That item is already in your library, so nothing was changed.")

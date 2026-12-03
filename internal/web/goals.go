@@ -156,11 +156,11 @@ func (s *server) goalScope(pluginID string) string {
 // it is a metric no scope offers (a stored goal its plugin no longer
 // supports), it is added, selected and marked, so saving the form never
 // silently changes it (the save still refuses it).
-func (s *server) goalChoices(selected string) []goalGroup {
+func (s *server) goalChoices(ctx context.Context, selected string) []goalGroup {
 	group := func(label, pluginID string) goalGroup {
 		g := goalGroup{Label: label}
-		unit := s.deps.Library.GoalUnitLabel(pluginID)
-		for _, metric := range s.deps.Library.GoalMetrics(pluginID) {
+		unit := s.libFor(ctx).GoalUnitLabel(pluginID)
+		for _, metric := range s.libFor(ctx).GoalMetrics(pluginID) {
 			v := metric + ":" + pluginID
 			g.Choices = append(g.Choices, goalChoice{Value: v, Label: goalMetricName(metric, unit), Selected: v == selected})
 		}
@@ -187,7 +187,7 @@ func (s *server) goalChoices(selected string) []goalGroup {
 	if !ok || !slices.Contains([]string{library.GoalFinished, library.GoalHours, library.GoalUnits, library.GoalBacklog}, metric) {
 		return out
 	}
-	name := goalMetricName(metric, s.deps.Library.GoalUnitLabel(pluginID))
+	name := goalMetricName(metric, s.libFor(ctx).GoalUnitLabel(pluginID))
 	if name == "" {
 		name = "Units"
 	}
@@ -213,7 +213,7 @@ func (s *server) goalInputs(ctx context.Context, goals []library.Goal) ([]stats.
 		if !all && !want[sk.PluginID] {
 			continue
 		}
-		rows, err := s.deps.Library.StatsRows(ctx, library.Query{PluginID: sk.PluginID, Kind: sk.Kind.Key}, s.titleLang(ctx, sk.Manifest))
+		rows, err := s.libFor(ctx).StatsRows(ctx, library.Query{PluginID: sk.PluginID, Kind: sk.Kind.Key}, s.titleLang(ctx, sk.Manifest))
 		if err != nil {
 			return nil, err
 		}
@@ -242,7 +242,7 @@ func goalProgressText(g library.Goal, p float64) string {
 // goals without progress.
 func (s *server) goalList(ctx context.Context, year int, keep func(library.Goal) bool) (goalList, error) {
 	gl := goalList{Year: year, EditURL: goalsURL(year)}
-	all, err := s.deps.Library.Goals(ctx, year)
+	all, err := s.libFor(ctx).Goals(ctx, year)
 	if err != nil {
 		return gl, err
 	}
@@ -264,7 +264,7 @@ func (s *server) goalList(ctx context.Context, year int, keep func(library.Goal)
 	}
 	loc := s.location(ctx)
 	for _, g := range goals {
-		gl.Goals = append(gl.Goals, s.goalView(g, inputs, year, loc, !gl.TooMany))
+		gl.Goals = append(gl.Goals, s.goalView(ctx, g, inputs, year, loc, !gl.TooMany))
 	}
 	return gl, nil
 }
@@ -272,9 +272,9 @@ func (s *server) goalList(ctx context.Context, year int, keep func(library.Goal)
 // goalView is one goal of year with its controls' links and, with progress
 // set, its progress over inputs (which must hold every enabled kind the goal
 // covers, unfiltered).
-func (s *server) goalView(g library.Goal, inputs []stats.Input, year int, loc *time.Location, progress bool) goalView {
+func (s *server) goalView(ctx context.Context, g library.Goal, inputs []stats.Input, year int, loc *time.Location, progress bool) goalView {
 	id := strconv.FormatInt(g.ID, 10)
-	v := goalView{ID: g.ID, Title: goalTitle(g, s.deps.Library.GoalUnitLabel(g.PluginID), s.deps.Library.GoalUnitSingular(g.PluginID)), Scope: s.goalScope(g.PluginID),
+	v := goalView{ID: g.ID, Title: goalTitle(g, s.libFor(ctx).GoalUnitLabel(g.PluginID), s.libFor(ctx).GoalUnitSingular(g.PluginID)), Scope: s.goalScope(g.PluginID),
 		EditURL: goalsURL(year) + "&edit=" + id + "#goal-form", DeleteURL: "/goals/" + id + "/delete"}
 	if progress {
 		p, reached := stats.GoalProgress(g, inputs, year, loc)
@@ -301,7 +301,7 @@ func (s *server) renderGoals(w http.ResponseWriter, r *http.Request, status, yea
 	}
 	list.Controls = true
 	p := goalsPage{Year: year, List: list, EditID: f.id, FormYear: f.year, Target: f.target, FormLabel: f.label,
-		Groups: s.goalChoices(f.what), Error: f.err, CancelURL: goalsURL(year)}
+		Groups: s.goalChoices(r.Context(), f.what), Error: f.err, CancelURL: goalsURL(year)}
 	if year > 1 {
 		p.PrevURL = goalsURL(year - 1)
 	}
@@ -324,7 +324,7 @@ func (s *server) getGoals(w http.ResponseWriter, r *http.Request) {
 			s.goalNotFound(w, r)
 			return
 		}
-		g, err := s.deps.Library.Goal(r.Context(), id)
+		g, err := s.libFor(r.Context()).Goal(r.Context(), id)
 		switch {
 		case errors.Is(err, library.ErrNoGoal):
 			s.goalNotFound(w, r)
@@ -374,7 +374,7 @@ func (s *server) postGoal(w http.ResponseWriter, r *http.Request) {
 		refuse("Choose what the goal counts.")
 		return
 	}
-	g, err := s.deps.Library.SaveGoal(r.Context(), library.Goal{ID: f.id, Year: year, PluginID: pluginID, Metric: metric, Target: target, Label: f.label})
+	g, err := s.libFor(r.Context()).SaveGoal(r.Context(), library.Goal{ID: f.id, Year: year, PluginID: pluginID, Metric: metric, Target: target, Label: f.label})
 	switch {
 	case errors.Is(err, library.ErrNoGoal):
 		s.goalNotFound(w, r)
@@ -396,9 +396,9 @@ func (s *server) postGoalDelete(w http.ResponseWriter, r *http.Request) {
 		s.goalNotFound(w, r)
 		return
 	}
-	g, err := s.deps.Library.Goal(r.Context(), id)
+	g, err := s.libFor(r.Context()).Goal(r.Context(), id)
 	if err == nil {
-		err = s.deps.Library.DeleteGoal(r.Context(), id)
+		err = s.libFor(r.Context()).DeleteGoal(r.Context(), id)
 	}
 	switch {
 	case errors.Is(err, library.ErrNoGoal):

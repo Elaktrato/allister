@@ -88,8 +88,11 @@ type env struct {
 	srv *server
 	// reg is the plugin registry given to the server.
 	reg *plugin.Registry
-	// lib is the server's library (for seeding items of any plugin).
-	lib *library.Library
+	// lib is user 1's view of the server's library (for seeding items of
+	// any plugin); libStore and setStore are the roots the server gets.
+	lib      *library.Library
+	libStore *library.Store
+	setStore *settings.Store
 	// acc is the access store (password lock, sessions).
 	acc *auth.Store
 }
@@ -105,8 +108,9 @@ func newEnvWith(t *testing.T, mk func(es plugin.EnabledStore) *plugin.Registry) 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { d.Close() })
-	e := &env{fp: sampleAnimeProvider(), jobs: &fakeJobs{}, set: settings.New(d).For(1),
+	e := &env{fp: sampleAnimeProvider(), jobs: &fakeJobs{}, setStore: settings.New(d),
 		covers: filepath.Join(t.TempDir(), "covers"), d: d}
+	e.set = e.setStore.For(1)
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	e.now = &now
 	if mk != nil {
@@ -114,7 +118,8 @@ func newEnvWith(t *testing.T, mk func(es plugin.EnabledStore) *plugin.Registry) 
 	} else {
 		e.reg = animeRegistry(t, e.set, e.fp)
 	}
-	e.lib = library.New(d, e.reg).For(1)
+	e.libStore = library.New(d, e.reg)
+	e.lib = e.libStore.For(1)
 	fonts := appearance.NewFontStore(d, filepath.Join(filepath.Dir(e.covers), "fonts")).For(1)
 	e.acc = auth.NewStore(d, settings.New(d), func(id int64) auth.SettingsStore { return settings.New(d).For(id) }, func() time.Time { return *e.now })
 	trusted, err := auth.ParseTrustedProxies("10.0.0.0/8")
@@ -124,11 +129,11 @@ func newEnvWith(t *testing.T, mk func(es plugin.EnabledStore) *plugin.Registry) 
 	imports := importer.New(importer.Deps{DB: d, Library: library.New(d, e.reg), Registry: e.reg, Queue: e.jobs, SyncJobs: testSyncJobs()})
 	e.srv, e.h = newServer(Deps{
 		Imports:  imports,
-		Settings: e.set, Jobs: e.jobs, SyncJobs: testSyncJobs(), CoverJobs: testCoverJobs(), ScheduleJobs: testScheduleJobs(), RefreshJobs: jobs.RefreshJobFor, CoversDir: e.covers, DataDir: filepath.Dir(e.covers),
+		Settings: e.setStore, Jobs: e.jobs, SyncJobs: testSyncJobs(), CoverJobs: testCoverJobs(), ScheduleJobs: testScheduleJobs(), RefreshJobs: jobs.RefreshJobFor, CoversDir: e.covers, DataDir: filepath.Dir(e.covers),
 		ScheduleImport: func(userID int64, pluginID, importerID string) (string, any) {
 			return "scheduled_import", map[string]any{"user_id": userID, "plugin_id": pluginID, "importer_id": importerID}
 		},
-		Registry: e.reg, Library: e.lib, Appearance: appearance.NewService(e.set, fonts),
+		Registry: e.reg, Library: e.libStore, Appearance: appearance.NewService(e.set, fonts),
 		Access: e.acc, Throttle: auth.NewThrottle(5, 15*time.Minute, func() time.Time { return *e.now }), TrustedProxies: trusted,
 	}, func() time.Time { return *e.now })
 	return e

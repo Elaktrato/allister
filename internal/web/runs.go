@@ -79,7 +79,7 @@ func (s *server) postStartRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	_, err := s.deps.Library.StartRun(ctx, ref.ID, s.now().In(s.location(ctx)))
+	_, err := s.libFor(ctx).StartRun(ctx, ref.ID, s.now().In(s.location(ctx)))
 	switch {
 	case errors.Is(err, library.ErrNoEntry):
 		s.entryNotFound(w, r)
@@ -113,7 +113,7 @@ func (s *server) loadRun(w http.ResponseWriter, r *http.Request) (*runTarget, bo
 	if !ok {
 		return nil, false
 	}
-	runs, err := s.deps.Library.Runs(r.Context(), t.row.Item.ID)
+	runs, err := s.libFor(r.Context()).Runs(r.Context(), t.row.Item.ID)
 	if err != nil {
 		s.internalError(w, r, err)
 		return nil, false
@@ -193,7 +193,7 @@ func (s *server) postRunEdit(w http.ResponseWriter, r *http.Request) {
 	ret := t.runReturn(r.PostFormValue("return"))
 	u, msg := parseRunForm(status, d)
 	if msg == "" {
-		err := s.deps.Library.UpdateRun(r.Context(), t.run.ID, u)
+		err := s.libFor(r.Context()).UpdateRun(r.Context(), t.run.ID, u)
 		switch {
 		case err == nil:
 			s.done(w, r, ret)
@@ -247,7 +247,7 @@ func (s *server) postRunDelete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	err := s.deps.Library.DeleteRun(r.Context(), t.run.ID)
+	err := s.libFor(r.Context()).DeleteRun(r.Context(), t.run.ID)
 	switch {
 	case errors.Is(err, library.ErrNoRun):
 		s.runNotFound(w, r)
@@ -265,7 +265,7 @@ func (s *server) postRunDelete(w http.ResponseWriter, r *http.Request) {
 // runHistory builds the item page's run history of the listed item it
 // (newest first); overview is the page's own path, the forms' return.
 func (s *server) runHistory(ctx context.Context, k plugin.KindDef, it *library.Item, e *library.Entry, overview string) ([]runView, error) {
-	runs, err := s.deps.Library.Runs(ctx, it.ID)
+	runs, err := s.libFor(ctx).Runs(ctx, it.ID)
 	if err != nil {
 		return nil, err
 	}

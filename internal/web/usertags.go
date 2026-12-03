@@ -31,7 +31,7 @@ type tagRow struct {
 // tagsPage builds the page; failed names the tag whose refused rename
 // (typed) is shown in its input.
 func (s *server) tagsPage(r *http.Request, failed int64, typed, msg string) (settingsTagsPage, error) {
-	tags, err := s.deps.Library.UserTags(r.Context())
+	tags, err := s.libFor(r.Context()).UserTags(r.Context())
 	if err != nil {
 		return settingsTagsPage{}, err
 	}
@@ -81,7 +81,7 @@ func (s *server) postRenameTag(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PostFormValue("name")
-	switch err := s.deps.Library.RenameUserTag(r.Context(), id, name); {
+	switch err := s.libFor(r.Context()).RenameUserTag(r.Context(), id, name); {
 	case err == nil:
 		http.Redirect(w, r, "/settings/tags", http.StatusSeeOther)
 	case errors.Is(err, library.ErrNoUserTag):
@@ -103,7 +103,7 @@ func (s *server) postDeleteTag(w http.ResponseWriter, r *http.Request) {
 	if !ok || !parseForm(w, r) {
 		return
 	}
-	switch err := s.deps.Library.DeleteUserTag(r.Context(), id); {
+	switch err := s.libFor(r.Context()).DeleteUserTag(r.Context(), id); {
 	case err == nil:
 		s.done(w, r, "/settings/tags")
 	case errors.Is(err, library.ErrNoUserTag):

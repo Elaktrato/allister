@@ -64,7 +64,7 @@ func (s *server) withList(w http.ResponseWriter, r *http.Request, f func(http.Re
 		s.listNotFound(w, r)
 		return
 	}
-	ls, err := s.deps.Library.CustomList(r.Context(), id)
+	ls, err := s.libFor(r.Context()).CustomList(r.Context(), id)
 	switch {
 	case errors.Is(err, library.ErrNoList):
 		s.listNotFound(w, r)
@@ -94,7 +94,7 @@ type listsPage struct {
 type listSummary struct{ Name, Href, Progress string }
 
 func (s *server) renderLists(w http.ResponseWriter, r *http.Request, status int, name, msg string) {
-	ls, err := s.deps.Library.Lists(r.Context())
+	ls, err := s.libFor(r.Context()).Lists(r.Context())
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -127,7 +127,7 @@ func (s *server) postNewList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PostFormValue("name")
-	ls, err := s.deps.Library.CreateList(r.Context(), name)
+	ls, err := s.libFor(r.Context()).CreateList(r.Context(), name)
 	if err == nil {
 		http.Redirect(w, r, customListURL(ls.ID), http.StatusSeeOther)
 		return
@@ -212,7 +212,7 @@ func listReturn(raw string) bool {
 func (s *server) buildListPage(r *http.Request, ls library.List) (listPageView, []library.Row, error) {
 	ctx := r.Context()
 	sort, explicit := listSort(r, ls)
-	rows, err := s.deps.Library.ListRows(ctx, ls.ID, sort, s.titleLangs(r))
+	rows, err := s.libFor(ctx).ListRows(ctx, ls.ID, sort, s.titleLangs(r))
 	if err != nil {
 		return listPageView{}, nil, err
 	}
@@ -301,13 +301,13 @@ func (s *server) postList(w http.ResponseWriter, r *http.Request, ls library.Lis
 	ctx := r.Context()
 	var err error
 	if _, rename := r.PostForm["name"]; rename {
-		err = s.deps.Library.RenameList(ctx, ls.ID, r.PostFormValue("name"))
+		err = s.libFor(ctx).RenameList(ctx, ls.ID, r.PostFormValue("name"))
 	} else {
 		switch r.PostFormValue("order") {
 		case "manual":
-			err = s.deps.Library.SetListOrder(ctx, ls.ID, true)
+			err = s.libFor(ctx).SetListOrder(ctx, ls.ID, true)
 		case "sorted":
-			err = s.deps.Library.SetListOrder(ctx, ls.ID, false)
+			err = s.libFor(ctx).SetListOrder(ctx, ls.ID, false)
 		default:
 			s.errorPage(w, r, http.StatusUnprocessableEntity, "List", "Choose manual or sorted order.", "")
 			return
@@ -339,7 +339,7 @@ func (s *server) postListDelete(w http.ResponseWriter, r *http.Request, ls libra
 	if !parseForm(w, r) {
 		return
 	}
-	switch err := s.deps.Library.DeleteList(r.Context(), ls.ID); {
+	switch err := s.libFor(r.Context()).DeleteList(r.Context(), ls.ID); {
 	case errors.Is(err, library.ErrNoList):
 		s.listNotFound(w, r)
 	case err != nil:
@@ -356,7 +356,7 @@ func (s *server) visibleItem(r *http.Request, raw string) (int64, bool, error) {
 	if !ok {
 		return 0, false, nil
 	}
-	pluginID, err := s.deps.Library.ItemPluginID(r.Context(), id)
+	pluginID, err := s.libFor(r.Context()).ItemPluginID(r.Context(), id)
 	if errors.Is(err, library.ErrNoEntry) {
 		return 0, false, nil
 	}
@@ -380,7 +380,7 @@ func (s *server) postListAdd(w http.ResponseWriter, r *http.Request, ls library.
 		s.errorPage(w, r, http.StatusNotFound, "Not found", "There is no such entry.", "")
 		return
 	}
-	switch err := s.deps.Library.AddToCustomList(r.Context(), ls.ID, id); {
+	switch err := s.libFor(r.Context()).AddToCustomList(r.Context(), ls.ID, id); {
 	case errors.Is(err, library.ErrNoList):
 		s.listNotFound(w, r)
 	case errors.Is(err, library.ErrNoEntry):
@@ -401,7 +401,7 @@ func (s *server) postListRemove(w http.ResponseWriter, r *http.Request, ls libra
 		s.errorPage(w, r, http.StatusNotFound, "Not found", "There is no such entry in this list.", "")
 		return
 	}
-	switch err := s.deps.Library.RemoveFromCustomList(r.Context(), ls.ID, id); {
+	switch err := s.libFor(r.Context()).RemoveFromCustomList(r.Context(), ls.ID, id); {
 	case errors.Is(err, library.ErrNoList):
 		s.listNotFound(w, r)
 	case err != nil:
@@ -421,7 +421,7 @@ func (s *server) postListMove(w http.ResponseWriter, r *http.Request, ls library
 		s.errorPage(w, r, http.StatusNotFound, "Not found", "There is no such entry in this list.", "")
 		return
 	}
-	switch err := s.deps.Library.MoveInList(r.Context(), ls.ID, id, delta); {
+	switch err := s.libFor(r.Context()).MoveInList(r.Context(), ls.ID, id, delta); {
 	case errors.Is(err, library.ErrNoList):
 		s.errorPage(w, r, http.StatusNotFound, "Not found", "There is no such entry in this list.", "")
 	case errors.Is(err, library.ErrInvalid):
@@ -448,7 +448,7 @@ func moveDelta(dir string) int {
 // for htmx, else the list page with them.
 func (s *server) getListSearch(w http.ResponseWriter, r *http.Request, ls library.List) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	found, err := s.deps.Library.SearchLibrary(r.Context(), q, s.titleLangs(r), maxListResults)
+	found, err := s.libFor(r.Context()).SearchLibrary(r.Context(), q, s.titleLangs(r), maxListResults)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -498,11 +498,11 @@ type listChoice struct {
 // listPicker builds the picker of a listed item; return is its overview.
 func (s *server) listPicker(r *http.Request, itemID int64, ret string) (*listPickerView, error) {
 	ctx := r.Context()
-	all, err := s.deps.Library.Lists(ctx)
+	all, err := s.libFor(ctx).Lists(ctx)
 	if err != nil {
 		return nil, err
 	}
-	of, err := s.deps.Library.ListsOfItem(ctx, itemID)
+	of, err := s.libFor(ctx).ListsOfItem(ctx, itemID)
 	if err != nil {
 		return nil, err
 	}
@@ -540,7 +540,7 @@ func (s *server) postItemLists(w http.ResponseWriter, r *http.Request) {
 		s.listNotFound(w, r)
 		return
 	}
-	switch err := s.deps.Library.SetListsOfItem(r.Context(), ref.ID, shown, member); {
+	switch err := s.libFor(r.Context()).SetListsOfItem(r.Context(), ref.ID, shown, member); {
 	case errors.Is(err, library.ErrNoEntry):
 		s.entryNotFound(w, r)
 	case err != nil:
@@ -596,7 +596,7 @@ func (s *server) targetList(w http.ResponseWriter, r *http.Request) (*library.Li
 		s.listNotFound(w, r)
 		return nil, false
 	}
-	ls, err := s.deps.Library.CustomList(r.Context(), id)
+	ls, err := s.libFor(r.Context()).CustomList(r.Context(), id)
 	switch {
 	case errors.Is(err, library.ErrNoList):
 		s.listNotFound(w, r)
@@ -617,7 +617,7 @@ const noticeListAttach = "list"
 // saved by then, so that answers the overview with a notice. It returns
 // false when it has written the answer.
 func (s *server) joinAfterAdd(w http.ResponseWriter, r *http.Request, ls *library.List, item int64, overview string) bool {
-	switch err := s.deps.Library.AddToCustomList(r.Context(), ls.ID, item); {
+	switch err := s.libFor(r.Context()).AddToCustomList(r.Context(), ls.ID, item); {
 	case err == nil:
 		return true
 	case errors.Is(err, library.ErrNoList), errors.Is(err, library.ErrNoEntry):
@@ -632,7 +632,7 @@ func (s *server) joinAfterAdd(w http.ResponseWriter, r *http.Request, ls *librar
 // list (and the series, when the add targets one too).
 func (s *server) joinExisting(w http.ResponseWriter, r *http.Request, t *addTarget, ser *library.Series, ls *library.List) {
 	if ls != nil {
-		switch err := s.deps.Library.AddToCustomList(r.Context(), ls.ID, t.saved.ID); {
+		switch err := s.libFor(r.Context()).AddToCustomList(r.Context(), ls.ID, t.saved.ID); {
 		case errors.Is(err, library.ErrNoList):
 			s.listNotFound(w, r)
 			return

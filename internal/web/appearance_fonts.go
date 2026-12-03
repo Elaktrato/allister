@@ -24,8 +24,8 @@ func (s *server) mountFonts(mux *routeMux) {
 	}
 	mux.HandleFunc("GET /fonts", s.getFont)
 	mux.HandleFunc("GET /fonts/", s.getFont)
-	mux.HandleFunc("POST /settings/appearance/fonts", s.postFontUpload)
-	mux.HandleFunc("POST /settings/appearance/fonts/{id}/delete", s.postFontDelete)
+	mux.HandleFunc("POST /settings/appearance/fonts", s.ownerOnly(s.postFontUpload))
+	mux.HandleFunc("POST /settings/appearance/fonts/{id}/delete", s.ownerOnly(s.postFontDelete))
 }
 
 // uploadRow is one uploaded font in the list of the appearance page.

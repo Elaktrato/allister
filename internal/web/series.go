@@ -55,7 +55,7 @@ func (s *server) withSeries(w http.ResponseWriter, r *http.Request, pluginID str
 		s.seriesNotFound(w, r)
 		return
 	}
-	ser, err := s.deps.Library.SeriesByUID(r.Context(), pluginID, uid)
+	ser, err := s.libFor(r.Context()).SeriesByUID(r.Context(), pluginID, uid)
 	switch {
 	case errors.Is(err, library.ErrNoSeries):
 		s.seriesNotFound(w, r)
@@ -151,15 +151,15 @@ func (s *server) buildSeries(r *http.Request, m plugin.Manifest, ser *library.Se
 	ctx := r.Context()
 	lang := s.titleLang(ctx, m)
 	k, _ := kindDef(m, ser.Kind)
-	res, err := s.deps.Library.LoadResolvedSeries(ctx, ser, lang)
+	res, err := s.libFor(ctx).LoadResolvedSeries(ctx, ser, lang)
 	if err != nil {
 		return seriesView{}, err
 	}
-	order, err := s.deps.Library.SeriesPartsOrder(ctx, ser.ID)
+	order, err := s.libFor(ctx).SeriesPartsOrder(ctx, ser.ID)
 	if err != nil {
 		return seriesView{}, err
 	}
-	rows, err := s.deps.Library.SeriesParts(ctx, ser.ID, lang)
+	rows, err := s.libFor(ctx).SeriesParts(ctx, ser.ID, lang)
 	if err != nil {
 		return seriesView{}, err
 	}
@@ -202,19 +202,19 @@ func (s *server) buildSeries(r *http.Request, m plugin.Manifest, ser *library.Se
 	}
 	v.Status, v.StatusKey = statusLabel(k, res.Status), string(res.Status)
 	if ser.ParentID != 0 {
-		if p, err := s.deps.Library.SeriesByID(ctx, ser.ParentID); err == nil && p != nil {
+		if p, err := s.libFor(ctx).SeriesByID(ctx, ser.ParentID); err == nil && p != nil {
 			v.ParentTitle, v.ParentHref = p.Title, seriesURL(m.ID, p.UID)
 		} else if err != nil && !errors.Is(err, library.ErrNoSeries) {
 			return v, err
 		}
 	}
-	kids, err := s.deps.Library.SpinOffsOf(ctx, ser.ID)
+	kids, err := s.libFor(ctx).SpinOffsOf(ctx, ser.ID)
 	if err != nil {
 		return v, err
 	}
 	for i := range kids {
 		kk, _ := kindDef(m, kids[i].Kind)
-		cr, err := s.deps.Library.LoadResolvedSeries(ctx, &kids[i], lang)
+		cr, err := s.libFor(ctx).LoadResolvedSeries(ctx, &kids[i], lang)
 		if err != nil {
 			return v, err
 		}
@@ -263,7 +263,7 @@ func (s *server) postSeriesRename(w http.ResponseWriter, r *http.Request, m plug
 	if !parseForm(w, r) {
 		return
 	}
-	err := s.deps.Library.RenameSeries(r.Context(), ser.ID, r.PostFormValue("title"))
+	err := s.libFor(r.Context()).RenameSeries(r.Context(), ser.ID, r.PostFormValue("title"))
 	switch {
 	case errors.Is(err, library.ErrInvalid):
 		s.errorPage(w, r, http.StatusUnprocessableEntity, "Series", invalidMessage(err), "")
@@ -306,7 +306,7 @@ func partPositionField(m plugin.Manifest, ser *library.Series) string {
 // kind's hint position field when it has one). On failure it writes the error
 // page and returns false.
 func (s *server) addPart(w http.ResponseWriter, r *http.Request, m plugin.Manifest, ser *library.Series, item int64) bool {
-	err := s.deps.Library.AddPart(r.Context(), ser.ID, item, partPositionField(m, ser))
+	err := s.libFor(r.Context()).AddPart(r.Context(), ser.ID, item, partPositionField(m, ser))
 	switch {
 	case err == nil:
 		return true
@@ -362,7 +362,7 @@ func (s *server) targetSeries(w http.ResponseWriter, r *http.Request, pluginID s
 		s.seriesNotFound(w, r)
 		return nil, false
 	}
-	ser, err := s.deps.Library.SeriesByUID(r.Context(), pluginID, raw)
+	ser, err := s.libFor(r.Context()).SeriesByUID(r.Context(), pluginID, raw)
 	switch {
 	case errors.Is(err, library.ErrNoSeries):
 		s.seriesNotFound(w, r)
@@ -428,7 +428,7 @@ func (t *addTarget) overviewURL() string {
 // is in the list by then, so that is not an error page: the answer is the
 // item's overview with a notice that it could not be put into the series.
 func (s *server) attachAfterAdd(w http.ResponseWriter, r *http.Request, m plugin.Manifest, ser *library.Series, item int64, overview string) {
-	err := s.deps.Library.AddPart(r.Context(), ser.ID, item, partPositionField(m, ser))
+	err := s.libFor(r.Context()).AddPart(r.Context(), ser.ID, item, partPositionField(m, ser))
 	switch {
 	case err == nil:
 		s.redirectAfterAdd(w, r, seriesURL(m.ID, ser.UID))
@@ -459,7 +459,7 @@ func (s *server) postMakeSeries(w http.ResponseWriter, r *http.Request, pluginID
 		s.errorPage(w, r, http.StatusNotFound, "Not found", "There is no such entry.", "")
 		return
 	}
-	ser, err := s.deps.Library.CreateSeries(r.Context(), it.ID, r.PostFormValue("title"))
+	ser, err := s.libFor(r.Context()).CreateSeries(r.Context(), it.ID, r.PostFormValue("title"))
 	switch {
 	case errors.Is(err, library.ErrNoEntry):
 		s.errorPage(w, r, http.StatusNotFound, "Not found", "There is no such entry.", "")
@@ -493,7 +493,7 @@ func (s *server) postSeriesMove(w http.ResponseWriter, r *http.Request, m plugin
 		s.errorPage(w, r, http.StatusNotFound, "Not found", "There is no such part.", "")
 		return
 	}
-	switch err := s.deps.Library.MovePart(r.Context(), ser.ID, id, delta); {
+	switch err := s.libFor(r.Context()).MovePart(r.Context(), ser.ID, id, delta); {
 	case errors.Is(err, library.ErrNoSeries):
 		s.errorPage(w, r, http.StatusNotFound, "Not found", "There is no such part.", "")
 		return
@@ -513,7 +513,7 @@ func (s *server) postSeriesRemove(w http.ResponseWriter, r *http.Request, m plug
 		s.errorPage(w, r, http.StatusNotFound, "Not found", "There is no such part.", "")
 		return
 	}
-	switch err := s.deps.Library.RemovePart(r.Context(), ser.ID, id); {
+	switch err := s.libFor(r.Context()).RemovePart(r.Context(), ser.ID, id); {
 	case errors.Is(err, library.ErrNoSeries):
 		s.errorPage(w, r, http.StatusNotFound, "Not found", "There is no such part.", "")
 		return
@@ -522,7 +522,7 @@ func (s *server) postSeriesRemove(w http.ResponseWriter, r *http.Request, m plug
 		return
 	}
 	// the last part takes the series with it unless it holds own data
-	_, err := s.deps.Library.SeriesByUID(r.Context(), m.ID, ser.UID)
+	_, err := s.libFor(r.Context()).SeriesByUID(r.Context(), m.ID, ser.UID)
 	switch {
 	case errors.Is(err, library.ErrNoSeries):
 		http.Redirect(w, r, seriesTabURL(m.ID, "", "", "", "", 1), http.StatusSeeOther)
@@ -546,7 +546,7 @@ func (s *server) postSeriesDelete(w http.ResponseWriter, r *http.Request, m plug
 		s.errorPage(w, r, http.StatusUnprocessableEntity, "Series", "Choose whether to keep or remove the entries.", "")
 		return
 	}
-	switch err := s.deps.Library.DeleteSeries(r.Context(), ser.ID, remove); {
+	switch err := s.libFor(r.Context()).DeleteSeries(r.Context(), ser.ID, remove); {
 	case errors.Is(err, library.ErrNoSeries):
 		s.seriesNotFound(w, r)
 		return
@@ -568,7 +568,7 @@ func (s *server) seriesCandidates(r *http.Request, m plugin.Manifest, k plugin.K
 	if k.SeriesHint != nil {
 		hint = k.SeriesHint.TitleField
 	}
-	rows, err := s.deps.Library.SeriesCandidates(ctx, m.ID, ser.Kind, text, hint, ser.Title, s.titleLang(ctx, m), maxCandidates)
+	rows, err := s.libFor(ctx).SeriesCandidates(ctx, m.ID, ser.Kind, text, hint, ser.Title, s.titleLang(ctx, m), maxCandidates)
 	if err != nil {
 		return nil, err
 	}
@@ -597,13 +597,13 @@ func (s *server) getSeriesCandidates(w http.ResponseWriter, r *http.Request, m p
 // table rows that fit the tab's head, in position order.
 func (s *server) getSeriesParts(w http.ResponseWriter, r *http.Request, m plugin.Manifest, ser *library.Series) {
 	ctx := r.Context()
-	rows, err := s.deps.Library.SeriesParts(ctx, ser.ID, s.titleLang(ctx, m))
+	rows, err := s.libFor(ctx).SeriesParts(ctx, ser.ID, s.titleLang(ctx, m))
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
 	ret := seriesTabURL(m.ID, "", "", "", "", 1)
-	order, err := s.deps.Library.SeriesPartsOrder(ctx, ser.ID)
+	order, err := s.libFor(ctx).SeriesPartsOrder(ctx, ser.ID)
 	if err != nil {
 		s.internalError(w, r, err)
 		return

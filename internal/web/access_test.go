@@ -79,7 +79,11 @@ func withCookie(r *http.Request, c *http.Cookie) *http.Request {
 func TestOpenModeUnchanged(t *testing.T) {
 	e := newEnv(t)
 	e.post(okForm(), false) // one entry, so the list and home pages have data
-	raw := refuseCrossOrigin(e.srv.mux)
+	// the server without the guard, acting for the owner as the guard does in
+	// open mode (without a user the handlers see nothing: TestNoUserSeesNothing)
+	raw := refuseCrossOrigin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		e.srv.mux.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), auth.OwnerID)))
+	}))
 	reqs := []func() *http.Request{
 		func() *http.Request { return htmlReq("/") },
 		func() *http.Request { return htmlReq("/anime") },
@@ -539,15 +543,8 @@ func TestCalendarTokenGuard(t *testing.T) {
 	if err != nil || tok == "" {
 		t.Fatalf("token %q %v", tok, err)
 	}
-	// another user's token does not open the owner's feed
-	if _, err := e.d.Exec(`INSERT INTO users(id, created_at) VALUES(2, '2026-12-03T00:00:00Z')`); err != nil {
-		t.Fatal(err)
-	}
-	other, err := e.acc.NewCalendarToken(context.Background(), 2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, target := range []string{"/calendar.ics", "/calendar.ics?token=", "/calendar.ics?token=wrong", "/calendar.ics?token=" + url.QueryEscape(other)} {
+	// another user's token opens that user's feed (TestCalendarFeedIsTheTokensUser)
+	for _, target := range []string{"/calendar.ics", "/calendar.ics?token=", "/calendar.ics?token=wrong"} {
 		if rec := e.serve(httptest.NewRequest("GET", target, nil)); rec.Code != http.StatusUnauthorized {
 			t.Errorf("%s: %d", target, rec.Code)
 		}

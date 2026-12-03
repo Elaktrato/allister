@@ -462,7 +462,7 @@ func (s *server) listLibraryQuery(ctx context.Context, m plugin.Manifest, k plug
 func (s *server) buildList(r *http.Request, m plugin.Manifest, lq listQuery) (listView, error) {
 	ctx := r.Context()
 	k, _ := kindDef(m, lq.Kind)
-	has, err := s.deps.Library.HasSeries(ctx, m.ID)
+	has, err := s.libFor(ctx).HasSeries(ctx, m.ID)
 	if err != nil {
 		return listView{}, err
 	}
@@ -474,7 +474,7 @@ func (s *server) buildList(r *http.Request, m plugin.Manifest, lq listQuery) (li
 	}
 	f := lq.Filters
 	q := s.listLibraryQuery(ctx, m, k, lq)
-	counts, err := s.deps.Library.Counts(ctx, q)
+	counts, err := s.libFor(ctx).Counts(ctx, q)
 	if errors.Is(err, library.ErrInvalid) && f.active() {
 		// parseFilters checks every part against the schema, so this is a
 		// safety net: show the list without filters and say so
@@ -491,7 +491,7 @@ func (s *server) buildList(r *http.Request, m plugin.Manifest, lq listQuery) (li
 	}
 	anyEntries := all > 0
 	if !anyEntries && f.narrows() {
-		plain, err := s.deps.Library.Counts(ctx, library.Query{PluginID: m.ID, Kind: k.Key, HideField: q.HideField})
+		plain, err := s.libFor(ctx).Counts(ctx, library.Query{PluginID: m.ID, Kind: k.Key, HideField: q.HideField})
 		if err != nil {
 			return listView{}, err
 		}
@@ -499,30 +499,30 @@ func (s *server) buildList(r *http.Request, m plugin.Manifest, lq listQuery) (li
 			anyEntries = anyEntries || n > 0
 		}
 	}
-	pg, err := s.deps.Library.List(ctx, q, s.titleLang(ctx, m))
+	pg, err := s.libFor(ctx).List(ctx, q, s.titleLang(ctx, m))
 	if err != nil {
 		return listView{}, err
 	}
 	var genres, tags []library.TermCount
 	if anyEntries && k.Genres.Enabled && k.Genres.Filterable {
-		if genres, err = s.deps.Library.Terms(ctx, q, "genre"); err != nil {
+		if genres, err = s.libFor(ctx).Terms(ctx, q, "genre"); err != nil {
 			return listView{}, err
 		}
 	}
 	if anyEntries && k.Tags.Enabled && k.Tags.Filterable {
-		if tags, err = s.deps.Library.Terms(ctx, q, "tag"); err != nil {
+		if tags, err = s.libFor(ctx).Terms(ctx, q, "tag"); err != nil {
 			return listView{}, err
 		}
 	}
 	var userTags []library.TermCount
 	hasUserTags := false
 	if anyEntries {
-		if hasUserTags, err = s.deps.Library.HasUserTags(ctx); err != nil {
+		if hasUserTags, err = s.libFor(ctx).HasUserTags(ctx); err != nil {
 			return listView{}, err
 		}
 	}
 	if hasUserTags || len(f.UserTags) > 0 {
-		if userTags, err = s.deps.Library.UserTagTerms(ctx, q); err != nil {
+		if userTags, err = s.libFor(ctx).UserTagTerms(ctx, q); err != nil {
 			return listView{}, err
 		}
 	}
@@ -603,14 +603,14 @@ func (s *server) resolveView(ctx context.Context, m plugin.Manifest, view string
 	if view == "cards" {
 		return "cards"
 	}
-	return s.deps.Settings.HomeView(ctx, m.ID)
+	return s.setFor(ctx).HomeView(ctx, m.ID)
 }
 
 // homeStatus returns the status class the plugin's list opens with when the
 // URL names none ("" for every status); a stored value that is not a core
 // status counts as none.
 func (s *server) homeStatus(ctx context.Context, m plugin.Manifest) string {
-	st := s.deps.Settings.HomeStatuses(ctx, m.ID)
+	st := s.setFor(ctx).HomeStatuses(ctx, m.ID)
 	if st == "" || !slices.Contains(library.Statuses(), library.Status(st)) {
 		return ""
 	}
@@ -765,7 +765,7 @@ func (s *server) buildSeriesTab(r *http.Request, m plugin.Manifest, lq listQuery
 		sort = "title"
 	}
 	sq := library.SeriesQuery{PluginID: m.ID, Text: lq.Filters.Q, Sort: sort, Page: lq.Page, PageSize: listPageSize}
-	counts, err := s.deps.Library.SeriesCounts(ctx, sq)
+	counts, err := s.libFor(ctx).SeriesCounts(ctx, sq)
 	if err != nil {
 		return listView{}, err
 	}
@@ -776,7 +776,7 @@ func (s *server) buildSeriesTab(r *http.Request, m plugin.Manifest, lq listQuery
 	if lq.Status != "" && lq.Status != "all" {
 		sq.Status = library.Status(lq.Status)
 	}
-	pg, err := s.deps.Library.ListSeries(ctx, sq)
+	pg, err := s.libFor(ctx).ListSeries(ctx, sq)
 	if err != nil {
 		return listView{}, err
 	}
@@ -843,7 +843,7 @@ func (s *server) seriesParents(ctx context.Context, rows []library.SeriesRow) (m
 			ids = append(ids, row.ParentID)
 		}
 	}
-	return s.deps.Library.SeriesTitles(ctx, ids)
+	return s.libFor(ctx).SeriesTitles(ctx, ids)
 }
 
 // ignoredByTab names the entry parameters q carries that the Series tab does
@@ -875,7 +875,7 @@ func (s *server) markSeries(ctx context.Context, m plugin.Manifest, views []rowV
 	for _, row := range rows {
 		ids = append(ids, row.Item.ID)
 	}
-	member, err := s.deps.Library.SeriesOfItems(ctx, ids)
+	member, err := s.libFor(ctx).SeriesOfItems(ctx, ids)
 	if err != nil {
 		return err
 	}

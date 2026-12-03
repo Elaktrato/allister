@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/allister/allister/internal/auth"
 	"github.com/allister/allister/internal/importer"
 	"github.com/allister/allister/internal/plugin"
 )
@@ -134,7 +133,7 @@ func (s *server) loadImport(r *http.Request, p importPage) (importPage, error) {
 	if len(p.Importers) == 1 {
 		p.Single = &p.Importers[0]
 	}
-	rep, err := s.deps.Imports.Latest(r.Context(), auth.OwnerID)
+	rep, err := s.deps.Imports.Latest(r.Context(), requestUser(r.Context()))
 	if err != nil {
 		return p, err
 	}
@@ -258,7 +257,7 @@ func (s *server) postImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
-	_, err = s.deps.Imports.Submit(r.Context(), auth.OwnerID, pluginID, importerID, fh.Filename, f)
+	_, err = s.deps.Imports.Submit(r.Context(), requestUser(r.Context()), pluginID, importerID, fh.Filename, f)
 	var active *importer.ActiveError
 	var bad *importer.BadFileError
 	switch {
@@ -297,7 +296,7 @@ func (s *server) postImportCancel(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if err := s.deps.Imports.Cancel(r.Context(), auth.OwnerID); err != nil {
+	if err := s.deps.Imports.Cancel(r.Context(), requestUser(r.Context())); err != nil {
 		s.fail(w, r, err, "")
 		return
 	}
@@ -309,7 +308,7 @@ func (s *server) postImportResume(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	_, err := s.deps.Imports.Resume(r.Context(), auth.OwnerID)
+	_, err := s.deps.Imports.Resume(r.Context(), requestUser(r.Context()))
 	var active *importer.ActiveError
 	reject := func(status int, p importPage) {
 		p, lerr := s.loadImport(r, p)

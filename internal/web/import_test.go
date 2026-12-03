@@ -107,7 +107,7 @@ func newImpEnvWith(t *testing.T, mk func(plugin.EnabledStore) *plugin.Registry) 
 		SyncJobs: syncJobs,
 		Now:      func() time.Time { now = now.Add(time.Hour); return now },
 		Sleep:    func(ctx context.Context, _ time.Duration) error { return ctx.Err() }})
-	e.h = NewServer(Deps{Settings: e.set, Jobs: e.jobs, Imports: e.im, Registry: e.reg, Library: e.lib, SyncJobs: syncJobs})
+	e.h = NewServer(Deps{Settings: settings.New(d), Jobs: e.jobs, Imports: e.im, Registry: e.reg, Library: library.New(d, e.reg), SyncJobs: syncJobs})
 	return e
 }
 

@@ -493,7 +493,7 @@ func (s *server) cleanupCover(ctx context.Context, name string) {
 	if s.deps.CoversDir == "" || !isLocalCover(name) {
 		return
 	}
-	used, err := s.deps.Library.ImageReferenced(ctx, name)
+	used, err := s.libFor(ctx).ImageReferenced(ctx, name)
 	if err != nil {
 		log.Printf("cover cleanup %s: %v", name, err)
 		return

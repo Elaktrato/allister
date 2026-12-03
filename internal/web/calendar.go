@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/allister/allister/internal/auth"
 	"github.com/allister/allister/internal/library"
 	"github.com/allister/allister/internal/plugin"
 )
@@ -36,7 +35,7 @@ const icsLayout = "20060102T150405Z"
 // getCalendar serves the iCalendar feed.
 func (s *server) getCalendar(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	rows, err := s.deps.Library.ScheduleEntries(ctx)
+	rows, err := s.libFor(ctx).ScheduleEntries(ctx)
 	if err == nil {
 		rows, err = s.visibleSchedule(ctx, rows)
 	}
@@ -142,7 +141,7 @@ func progressLabel(k plugin.KindDef) string {
 // enqueueStaleSchedules asks the sync_schedule job to refresh active entries
 // whose schedule was never stored or is old (best effort, bounded).
 func (s *server) enqueueStaleSchedules(ctx context.Context, now time.Time) {
-	stale, err := s.deps.Library.StaleSchedules(ctx, now.Add(-calendarStaleAfter))
+	stale, err := s.libFor(ctx).StaleSchedules(ctx, now.Add(-calendarStaleAfter))
 	if err != nil {
 		log.Printf("calendar: stale schedules: %v", err)
 		return
@@ -160,7 +159,7 @@ func (s *server) enqueueStaleSchedules(ctx context.Context, now time.Time) {
 		if mk == nil {
 			return
 		}
-		kind, payload := mk(auth.OwnerID, st.ItemID)
+		kind, payload := mk(requestUser(ctx), st.ItemID)
 		if err := s.deps.Jobs.Enqueue(ctx, kind, payload); err != nil {
 			log.Printf("calendar: enqueue schedule for %d: %v", st.ItemID, err)
 			return

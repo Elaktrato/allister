@@ -50,7 +50,7 @@ func searchServer(t *testing.T, fp *fakeProvider) (http.Handler, *settings.User)
 	t.Cleanup(func() { d.Close() })
 	st := settings.New(d).For(1)
 	reg := animeRegistry(t, st, fp)
-	return NewServer(Deps{Settings: st, Registry: reg, Library: library.New(d, reg).For(1)}), st
+	return NewServer(Deps{Settings: settings.New(d), Registry: reg, Library: library.New(d, reg)}), st
 }
 
 func doSearch(h http.Handler, q string, htmx bool) *httptest.ResponseRecorder {

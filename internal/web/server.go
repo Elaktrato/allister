@@ -37,7 +37,9 @@ var templateFS embed.FS
 
 // Deps holds server dependencies; it grows in later tasks.
 type Deps struct {
-	Settings *settings.User
+	// Settings is the settings root; handlers reach the request user's
+	// settings only through setFor (the instance keys through the root).
+	Settings *settings.Store
 	// Jobs enqueues background jobs (see package jobs).
 	Jobs JobQueue
 	// SyncJobs maps a plugin id to the sync job of a user's newly saved item
@@ -73,11 +75,14 @@ type Deps struct {
 	// SafetyBackup writes a backup of the current library to the backup
 	// folder before a replace restore changes anything and returns its file
 	// name (cmd/allister: the automatic backups' WriteLocal with the suffix
-	// "-before-replace"). When nil a replace restore is refused.
+	// "-before-replace"). It is the backup runner's (Backups) user's, so
+	// only that user can replace; when nil a replace restore is refused.
 	SafetyBackup func(ctx context.Context) (string, error)
 	// Backups runs the automatic backups (Settings > Backup: schedule, "Back
 	// up now"); when nil the page says automatic backups are not available
-	// and their routes answer 404.
+	// and their routes answer 404. The runner backs up one user
+	// (BackupRunner.UserID); for every other user the section is absent and
+	// the routes answer 404 (phase-1 carry-over).
 	Backups BackupRunner
 	// RestoreLock is shared with the image sweeper: a restore and a sweep never
 	// overlap. When nil the server uses a lock of its own.
@@ -93,10 +98,11 @@ type Deps struct {
 	// in production (cmd/allister builds it and registers the plugins); when
 	// nil NewServer uses an empty registry over Settings (no plugin pages).
 	Registry *plugin.Registry
-	// Library is the generic library over the registry's manifests. Required
-	// for every page that reads or writes items (cmd/allister builds it over
-	// the database and Registry).
-	Library *library.Library
+	// Library is the root of the generic library over the registry's
+	// manifests. Required for every page that reads or writes items
+	// (cmd/allister builds it over the database and Registry); handlers reach
+	// the request user's library only through libFor.
+	Library *library.Store
 	// Appearance holds the appearance settings and renders /appearance.css;
 	// when nil NewServer uses one over Settings without uploaded fonts.
 	Appearance *appearance.Service
@@ -194,7 +200,7 @@ type server struct {
 	backupWrite func(ctx context.Context, w io.Writer, lib *library.Library, plugins []backup.PluginVersion, coversDir string, app *appearance.Service, general backup.Settings, now time.Time) error
 	// listedLookup tells which source ids are in the list (the library's
 	// ListedSourceIDs; tests replace it).
-	listedLookup func(ctx context.Context, pluginID, kind, source string, ids []string) (map[string]bool, error)
+	listedLookup func(ctx context.Context, userID int64, pluginID, kind, source string, ids []string) (map[string]bool, error)
 	// flashes hold the one-time notices of the automatic backup forms.
 	flashes flashStore
 	// backupSecret reads a stored backup secret (Settings.BackupSecret;
@@ -254,8 +260,8 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 	}
 	if deps.Appearance == nil {
 		var st appearance.Store
-		if deps.Settings != nil {
-			st = deps.Settings
+		if deps.Settings != nil { // the appearance is user 1's (phase-1 carry-over)
+			st = deps.Settings.For(auth.OwnerID)
 		}
 		deps.Appearance = appearance.NewService(st, nil)
 	}
@@ -263,7 +269,9 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 		recs: newRecCache(now, recCacheMaxEntries, cacheTTL), recTimeout: recTimeout, now: now, pickCap: defaultPickCap, rand: rand.IntN, maxBackupBody: maxBackupBody, backupWrite: backup.Write, restoreMu: deps.RestoreLock,
 		appearance: deps.Appearance}
 	if deps.Library != nil {
-		s.listedLookup = deps.Library.ListedSourceIDs
+		s.listedLookup = func(ctx context.Context, userID int64, pluginID, kind, source string, ids []string) (map[string]bool, error) {
+			return deps.Library.For(userID).ListedSourceIDs(ctx, pluginID, kind, source, ids)
+		}
 	}
 	if s.restoreMu == nil {
 		s.restoreMu = new(sync.Mutex)
@@ -297,8 +305,8 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 	mux.HandleFunc("POST /settings/import/cancel", s.postImportCancel)
 	mux.HandleFunc("POST /settings/import/resume", s.postImportResume)
 	mux.HandleFunc("GET /settings/plugins", s.getPlugins)
-	mux.HandleFunc("POST /settings/plugins/{id}", s.postPlugin)
-	mux.HandleFunc("POST /settings/plugins/{source}/key", s.postSourceKey)
+	mux.HandleFunc("POST /settings/plugins/{id}", s.ownerOnly(s.postPlugin))
+	mux.HandleFunc("POST /settings/plugins/{source}/key", s.ownerOnly(s.postSourceKey))
 	mux.HandleFunc("GET /settings/plugins/{id}", s.getPluginSettings)
 	mux.HandleFunc("POST /settings/plugins/{id}/title-language", s.postTitleLanguage)
 	mux.HandleFunc("POST /settings/plugins/{id}/home", s.postHomeSettings)
@@ -334,6 +342,46 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 	s.mountAccess(mux)
 	s.mountSecurity(mux)
 	return s, refuseCrossOrigin(s.guard(mux))
+}
+
+// requestUser is the user the request acts for (auth.UserID, which the
+// guard always sets), or 0 when there is none: a view of user 0 owns
+// nothing, so a request that bypassed the guard reads nothing and cannot
+// write (fail closed, never user 1 by default).
+func requestUser(ctx context.Context) int64 {
+	if id, ok := auth.UserID(ctx); ok && id > 0 {
+		return id
+	}
+	return 0
+}
+
+// libFor is the request user's library. Handlers and helpers reach the
+// library only through it (never through Deps.Library) and keep the view no
+// longer than the request.
+func (s *server) libFor(ctx context.Context) *library.Library {
+	return s.deps.Library.For(requestUser(ctx))
+}
+
+// setFor is the request user's settings, the only way handlers reach
+// per-user settings.
+func (s *server) setFor(ctx context.Context) *settings.User {
+	return s.deps.Settings.For(requestUser(ctx))
+}
+
+// ownerOnly wraps a route that changes what phase 1 still keeps for the
+// owner (user 1) alone and shares with every user: the appearance and its
+// fonts, the plugins' enabled flags and the source credentials the plugins
+// use (the image sweep is the owner's the same way: sweepAvailable). Any
+// other user gets the 404 page, so no request of another user changes the
+// owner's settings.
+func (s *server) ownerOnly(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if requestUser(r.Context()) != auth.OwnerID {
+			s.errorPage(w, r, http.StatusNotFound, "Not found", "This page does not exist.", "")
+			return
+		}
+		h(w, r)
+	}
 }
 
 // routeMux is the server's router. It records every pattern registered on it,

@@ -15,7 +15,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/allister/allister/internal/auth"
 	"github.com/allister/allister/internal/covers"
 	"github.com/allister/allister/internal/library"
 	"github.com/allister/allister/internal/plugin"
@@ -184,7 +183,7 @@ func (s *server) getRefresh(w http.ResponseWriter, r *http.Request, pluginID str
 		s.itemFail(w, r, t.man, t.item.Source, err, t.action)
 		return
 	}
-	changes, err := s.deps.Library.ItemChanges(r.Context(), t.item.ID, d, credits, withCredits)
+	changes, err := s.libFor(r.Context()).ItemChanges(r.Context(), t.item.ID, d, credits, withCredits)
 	if err != nil {
 		s.changesFail(w, r, t, err)
 		return
@@ -217,7 +216,7 @@ func (s *server) postRefresh(w http.ResponseWriter, r *http.Request, pluginID st
 		s.itemFail(w, r, t.man, t.item.Source, err, t.action)
 		return
 	}
-	changes, err := s.deps.Library.ItemChanges(ctx, t.item.ID, d, credits, withCredits)
+	changes, err := s.libFor(ctx).ItemChanges(ctx, t.item.ID, d, credits, withCredits)
 	if err != nil {
 		s.changesFail(w, r, t, err)
 		return
@@ -232,7 +231,7 @@ func (s *server) postRefresh(w http.ResponseWriter, r *http.Request, pluginID st
 			keys = append(keys, c.Key)
 		}
 	}
-	applied, err := s.deps.Library.ApplyChanges(ctx, t.item.ID, d, credits, withCredits, keys)
+	applied, err := s.libFor(ctx).ApplyChanges(ctx, t.item.ID, d, credits, withCredits, keys)
 	if err != nil {
 		s.changesFail(w, r, t, err)
 		return
@@ -270,7 +269,7 @@ func (s *server) enqueueCover(ctx context.Context, pluginID string, itemID int64
 	if job == nil || s.deps.Jobs == nil {
 		return
 	}
-	kind, payload := job(auth.OwnerID, itemID)
+	kind, payload := job(requestUser(ctx), itemID)
 	if err := s.deps.Jobs.Enqueue(ctx, kind, payload); err != nil {
 		log.Printf("enqueue cover for %s item %d: %v", pluginID, itemID, err)
 	}

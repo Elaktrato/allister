@@ -82,7 +82,7 @@ func (s *server) mergeSideOf(r *http.Request, m plugin.Manifest, raw string) (*m
 	if err != nil || id <= 0 {
 		return nil, plugin.KindDef{}, nil
 	}
-	it, err := s.deps.Library.Item(r.Context(), id)
+	it, err := s.libFor(r.Context()).Item(r.Context(), id)
 	if err != nil || it == nil || it.PluginID != m.ID {
 		return nil, plugin.KindDef{}, err
 	}
@@ -154,34 +154,34 @@ func (s *server) mergeMoves(r *http.Request, t *mergeTarget) (string, error) {
 			parts = append(parts, strconv.Itoa(n)+" "+many)
 		}
 	}
-	runs, err := s.deps.Library.Runs(ctx, id)
+	runs, err := s.libFor(ctx).Runs(ctx, id)
 	if err != nil {
 		return "", err
 	}
 	plural(len(runs), "run", "runs")
-	e, err := s.deps.Library.Entry(ctx, id)
+	e, err := s.libFor(ctx).Entry(ctx, id)
 	if err != nil {
 		return "", err
 	}
 	if e != nil && e.Notes != "" {
 		parts = append(parts, "notes")
 	}
-	tags, err := s.deps.Library.EntryTags(ctx, []int64{id})
+	tags, err := s.libFor(ctx).EntryTags(ctx, []int64{id})
 	if err != nil {
 		return "", err
 	}
 	plural(len(tags[id]), "own tag", "own tags")
-	lists, err := s.deps.Library.ListsOfItem(ctx, id)
+	lists, err := s.libFor(ctx).ListsOfItem(ctx, id)
 	if err != nil {
 		return "", err
 	}
 	plural(len(lists), "custom list", "custom lists")
-	ser, _, _, err := s.deps.Library.SeriesOfItem(ctx, id)
+	ser, _, _, err := s.libFor(ctx).SeriesOfItem(ctx, id)
 	if err != nil {
 		return "", err
 	}
 	if ser != nil {
-		own, _, _, err := s.deps.Library.SeriesOfItem(ctx, t.keep.item.ID)
+		own, _, _, err := s.libFor(ctx).SeriesOfItem(ctx, t.keep.item.ID)
 		if err != nil {
 			return "", err
 		}
@@ -198,7 +198,7 @@ func (s *server) mergeMoves(r *http.Request, t *mergeTarget) (string, error) {
 // mergePage builds the comparison page of the pair; ticked, when not nil,
 // replaces the default ticks (a refused POST shows the posted ones).
 func (s *server) mergePage(r *http.Request, t *mergeTarget, ticked map[string]bool, msg string) (changesView, error) {
-	changes, err := s.deps.Library.MergeChanges(r.Context(), t.keep.item.ID, t.other.item.ID)
+	changes, err := s.libFor(r.Context()).MergeChanges(r.Context(), t.keep.item.ID, t.other.item.ID)
 	if err != nil {
 		return changesView{}, err
 	}
@@ -249,7 +249,7 @@ func (s *server) afterMerge(ctx context.Context, t *mergeTarget) {
 		s.enqueueSync(ctx, t.man.ID, keep.ID)
 		return
 	}
-	it, err := s.deps.Library.Item(ctx, keep.ID)
+	it, err := s.libFor(ctx).Item(ctx, keep.ID)
 	if err != nil || it == nil {
 		log.Printf("merge %s item %d: %v", logSafe(t.man.ID), keep.ID, err)
 		return
@@ -279,7 +279,7 @@ func (s *server) postMerge(w http.ResponseWriter, r *http.Request, pluginID stri
 		return
 	}
 	keys := r.PostForm["key"]
-	err := s.deps.Library.MergeItems(r.Context(), t.keep.item.ID, t.other.item.ID, keys)
+	err := s.libFor(r.Context()).MergeItems(r.Context(), t.keep.item.ID, t.other.item.ID, keys)
 	switch {
 	case err == nil:
 		s.afterMerge(r.Context(), t)
@@ -330,7 +330,7 @@ func (s *server) getMergePick(w http.ResponseWriter, r *http.Request, pluginID s
 		return
 	}
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	found, err := s.deps.Library.MergeCandidates(r.Context(), m.ID, keep.item.Kind, keep.item.ID, q, s.titleLangs(r), maxListResults)
+	found, err := s.libFor(r.Context()).MergeCandidates(r.Context(), m.ID, keep.item.Kind, keep.item.ID, q, s.titleLangs(r), maxListResults)
 	if err != nil {
 		s.internalError(w, r, err)
 		return

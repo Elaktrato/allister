@@ -36,8 +36,8 @@ func newE2EEnv(t *testing.T) *env {
 	e := newEnv(t)
 	reg := animeRegistry(t, e.set, searchProvider{e.fp})
 	_, e.h = newServer(Deps{
-		Settings: e.set, Jobs: e.jobs, SyncJobs: testSyncJobs(), CoversDir: e.covers,
-		Registry: reg, Library: library.New(e.d, reg).For(1),
+		Settings: e.setStore, Jobs: e.jobs, SyncJobs: testSyncJobs(), CoversDir: e.covers,
+		Registry: reg, Library: library.New(e.d, reg),
 	}, func() time.Time { return *e.now })
 	return e
 }

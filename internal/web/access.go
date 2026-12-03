@@ -114,15 +114,21 @@ func accessUnavailable(w http.ResponseWriter) {
 // static files or the icons (the login and logout handlers read the mode
 // themselves). Whether a route is public is decided by the pattern the
 // router itself would pick for the request, so a path that the router cleans
-// or redirects cannot slip through a public prefix. Otherwise in open mode
-// the guard only passes the request on; in password mode the calendar feed
-// needs its token and everything else needs a session; the user id goes
-// into the request context (auth.UserID). When the mode cannot be read
-// nothing protected is served (503). Protected responses are marked private
-// and vary by cookie (privateWriter).
+// or redirects cannot slip through a public prefix. Every other request
+// gets its user in the context (auth.WithUser, read by requestUser): in open
+// mode (and without an access store) the owner, in password mode the
+// session's user, or on the calendar feed the user of its token; without a
+// session or token nothing is served. When the mode cannot be read nothing
+// protected is served (503). Protected responses in password mode are
+// marked private and vary by cookie (privateWriter).
 func (s *server) guard(next http.Handler) http.Handler {
+	// asOwner serves r as the owner: no access store (tests of other
+	// features) and open mode act for user 1, as before there were users.
+	asOwner := func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), auth.OwnerID)))
+	}
 	if s.deps.Access == nil {
-		return next
+		return http.HandlerFunc(asOwner)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, pattern := s.mux.Handler(r)
@@ -136,22 +142,23 @@ func (s *server) guard(next http.Handler) http.Handler {
 			return
 		}
 		if !locked {
-			next.ServeHTTP(w, r)
+			asOwner(w, r)
 			return
 		}
 		if pattern == calendarPattern {
-			// the token travels in the query; it is never logged. Until the
-			// feed is served per user, only the owner's token opens it.
-			if uid, ok := s.deps.Access.CheckCalendarToken(r.Context(), r.URL.Query().Get("token")); !ok || uid != auth.OwnerID {
+			// the token travels in the query; it is never logged. The feed
+			// is the token's user's.
+			uid, ok := s.deps.Access.CheckCalendarToken(r.Context(), r.URL.Query().Get("token"))
+			if !ok || uid <= 0 {
 				w.Header().Set("Cache-Control", "no-store")
 				http.Error(w, "calendar link required", http.StatusUnauthorized)
 				return
 			}
-			next.ServeHTTP(&privateWriter{ResponseWriter: w}, r)
+			next.ServeHTTP(&privateWriter{ResponseWriter: w}, r.WithContext(auth.WithUser(r.Context(), uid)))
 			return
 		}
 		uid, token, ok := s.session(r)
-		if !ok {
+		if !ok || uid <= 0 {
 			s.unauthenticated(w, r)
 			return
 		}
@@ -159,8 +166,19 @@ func (s *server) guard(next http.Handler) http.Handler {
 			// the cookie slides with the session: every page renews it
 			http.SetCookie(w, s.sessionCookie(r, token, int(auth.SessionLifetime/time.Second)))
 		}
-		next.ServeHTTP(&privateWriter{ResponseWriter: w}, r.WithContext(auth.WithUser(r.Context(), uid)))
+		ctx := context.WithValue(auth.WithUser(r.Context(), uid), sessionCtxKey{}, true)
+		next.ServeHTTP(&privateWriter{ResponseWriter: w}, r.WithContext(ctx))
 	})
+}
+
+// sessionCtxKey marks a request the guard let through on a session cookie
+// (password mode): only such a request can log out.
+type sessionCtxKey struct{}
+
+// hasSession reports whether r came in on a session (password mode).
+func hasSession(r *http.Request) bool {
+	v, _ := r.Context().Value(sessionCtxKey{}).(bool)
+	return v
 }
 
 // session resolves the session cookie of r.

@@ -131,7 +131,7 @@ func (s *server) bulkBar(ctx context.Context, m plugin.Manifest, k plugin.KindDe
 	for _, st := range library.Statuses() {
 		b.Statuses = append(b.Statuses, statusOpt{Value: string(st), Label: statusLabel(k, st)})
 	}
-	lists, err := s.deps.Library.Lists(ctx)
+	lists, err := s.libFor(ctx).Lists(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +139,7 @@ func (s *server) bulkBar(ctx context.Context, m plugin.Manifest, k plugin.KindDe
 		b.Lists = append(b.Lists, statusOpt{Value: strconv.FormatInt(l.ID, 10), Label: l.Name})
 	}
 	for p, pages := 1, 1; p <= pages; p++ {
-		pg, err := s.deps.Library.ListSeries(ctx, library.SeriesQuery{PluginID: m.ID, Sort: "title", Page: p, PageSize: listPageSize})
+		pg, err := s.libFor(ctx).ListSeries(ctx, library.SeriesQuery{PluginID: m.ID, Sort: "title", Page: p, PageSize: listPageSize})
 		if err != nil {
 			return nil, err
 		}
@@ -213,7 +213,7 @@ func (s *server) parseBulkOp(r *http.Request, k plugin.KindDef, b *bulkBar) (op 
 	if choose(b.Actions, act) == "" {
 		return op, "Choose an action."
 	}
-	lib := s.deps.Library
+	lib := s.libFor(r.Context())
 	op.values = []bulkParam{{"action", act}}
 	switch act {
 	case "status":
@@ -289,7 +289,7 @@ func upperFirst(s string) string {
 func (s *server) bulkSelection(w http.ResponseWriter, r *http.Request, m plugin.Manifest, k plugin.KindDef, lq listQuery) ([]int64, bool) {
 	ctx := r.Context()
 	if r.PostForm.Get("scope") == "filter" {
-		ids, err := s.deps.Library.MatchingIDs(ctx, s.listLibraryQuery(ctx, m, k, lq), s.titleLang(ctx, m))
+		ids, err := s.libFor(ctx).MatchingIDs(ctx, s.listLibraryQuery(ctx, m, k, lq), s.titleLang(ctx, m))
 		if err != nil {
 			s.internalError(w, r, err)
 			return nil, false
@@ -337,13 +337,13 @@ func (s *server) bulkKeep(ctx context.Context, m plugin.Manifest, ids []int64, k
 	for _, id := range ids {
 		pluginID, itemKind := "", ""
 		if kind == "" {
-			p, err := s.deps.Library.ItemPluginID(ctx, id)
+			p, err := s.libFor(ctx).ItemPluginID(ctx, id)
 			if err != nil && !errors.Is(err, library.ErrNoEntry) {
 				return nil, nil, err
 			}
 			pluginID = p
 		} else {
-			it, err := s.deps.Library.Item(ctx, id)
+			it, err := s.libFor(ctx).Item(ctx, id)
 			if err != nil && !errors.Is(err, library.ErrNoEntry) {
 				return nil, nil, err
 			}

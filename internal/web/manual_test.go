@@ -395,7 +395,7 @@ func TestManualCoverSavedAndShown(t *testing.T) {
 func TestManualCoverWithoutCoversDir(t *testing.T) {
 	e := newEnv(t)
 	e.covers = ""
-	_, e.h = newServer(Deps{Settings: e.set, Jobs: e.jobs, Registry: e.reg, Library: e.lib}, time.Now)
+	_, e.h = newServer(Deps{Settings: e.setStore, Jobs: e.jobs, Registry: e.reg, Library: e.libStore}, time.Now)
 	rec := e.postManual(t, validManualValues(), &upload{"cover", "c.png", "image/png", png1("")})
 	if rec.Code != 422 {
 		t.Fatalf("status %d", rec.Code)
@@ -505,7 +505,7 @@ func TestListEmptyStateLinksToManual(t *testing.T) {
 
 func TestCleanupCoverKeepsSharedFiles(t *testing.T) {
 	e := newEnv(t)
-	s := &server{deps: Deps{Library: e.lib, CoversDir: e.covers}}
+	s := &server{deps: Deps{Library: e.libStore, CoversDir: e.covers}}
 	os.MkdirAll(e.covers, 0o755)
 	shared, orphan := "shared.png", "orphan.png"
 	for _, n := range []string{shared, orphan} {

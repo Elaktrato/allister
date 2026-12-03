@@ -43,7 +43,7 @@ func (s *server) getTimeline(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	entries, err := s.deps.Library.Timeline(r.Context(), t.run.ID)
+	entries, err := s.libFor(r.Context()).Timeline(r.Context(), t.run.ID)
 	if err != nil {
 		s.internalError(w, r, err)
 		return

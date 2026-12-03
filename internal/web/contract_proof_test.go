@@ -64,7 +64,8 @@ func newProofEnv(t *testing.T, mod ...func(book, tv *plugintest.Plugin, bc, tc *
 	if err := os.MkdirAll(filepath.Join(dataDir, "covers"), 0o755); err != nil { // as cmd/allister does
 		t.Fatal(err)
 	}
-	e := &env{fp: sampleAnimeProvider(), jobs: &fakeJobs{}, set: settings.New(d).For(1), covers: filepath.Join(dataDir, "covers"), d: d}
+	e := &env{fp: sampleAnimeProvider(), jobs: &fakeJobs{}, setStore: settings.New(d), covers: filepath.Join(dataDir, "covers"), d: d}
+	e.set = e.setStore.For(1)
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	e.now = &now
 	e.fp.anime.CoverURL = imgs.URL + "/anime.jpg"
@@ -89,7 +90,7 @@ func newProofEnv(t *testing.T, mod ...func(book, tv *plugintest.Plugin, bc, tc *
 		}
 	}
 	store := library.New(d, e.reg)
-	e.lib = store.For(1)
+	e.libStore, e.lib = store, store.For(1)
 
 	// cmd/allister's wiring, with a fast poll and no pacing or backoff
 	pe.queue = jobs.NewQueue(d, jobs.WithPollInterval(time.Millisecond), jobs.WithPluginGate(func(_ int64, id string) bool { return e.reg.IsEnabled(id) }),
@@ -104,8 +105,8 @@ func newProofEnv(t *testing.T, mod ...func(book, tv *plugintest.Plugin, bc, tc *
 		Sleep: func(ctx context.Context, _ time.Duration) error { return ctx.Err() }, Logf: t.Logf})
 	pe.queue.Register(importer.KindRun, pe.imports.Handler())
 	e.srv, e.h = newServer(Deps{
-		Settings: e.set, Jobs: q, SyncJobs: syncJobs, CoversDir: e.covers, DataDir: dataDir,
-		Imports: pe.imports, Registry: e.reg, Library: e.lib,
+		Settings: e.setStore, Jobs: q, SyncJobs: syncJobs, CoversDir: e.covers, DataDir: dataDir,
+		Imports: pe.imports, Registry: e.reg, Library: e.libStore,
 	}, func() time.Time { return *e.now })
 	return pe
 }

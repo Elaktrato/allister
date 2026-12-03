@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/allister/allister/internal/auth"
 	"github.com/allister/allister/internal/covers"
 	"github.com/allister/allister/internal/settings"
 )
@@ -48,9 +49,18 @@ func SweepImages(ctx context.Context, lock *sync.Mutex, refs ImageRefs, st *sett
 	return res, err
 }
 
-// sweepAvailable reports whether Settings > Backup can clean up images.
-func (s *server) sweepAvailable() bool {
-	return s.deps.CoversDir != "" && s.deps.Library != nil && s.deps.Settings != nil
+// sweepAvailable reports whether Settings > Backup can clean up images for
+// the request user: the sweep and its state are the owner's (phase-1
+// carry-over, see ownerOnly), so other users see no section and get 404.
+func (s *server) sweepAvailable(ctx context.Context) bool {
+	return s.deps.CoversDir != "" && s.deps.Library != nil && s.deps.Settings != nil && requestUser(ctx) == auth.OwnerID
+}
+
+// sweepSettings holds the image sweep's state. The sweep is instance-wide
+// (it counts the references of every user, through the library root), and
+// its state is the owner's like the sweep loop's (phase-1 carry-over).
+func (s *server) sweepSettings() *settings.User {
+	return s.deps.Settings.For(auth.OwnerID)
 }
 
 // cleanupView is the image cleanup section of the backup page.
@@ -63,16 +73,17 @@ type cleanupView struct {
 }
 
 func (s *server) fillCleanup(ctx context.Context, p *backupPage) error {
-	if !s.sweepAvailable() {
+	if !s.sweepAvailable(ctx) {
 		return nil
 	}
 	p.Cleanup.Available = true
-	st, err := s.deps.Settings.CoverSweep(ctx)
+	set := s.sweepSettings()
+	st, err := set.CoverSweep(ctx)
 	if err != nil || st.At.IsZero() {
 		return err
 	}
 	p.Cleanup.HasRun = true
-	p.Cleanup.LastRun = st.At.In(s.deps.Settings.TimeLocation(ctx)).Format(backupTimeLayout)
+	p.Cleanup.LastRun = st.At.In(set.TimeLocation(ctx)).Format(backupTimeLayout)
 	p.Cleanup.Last = sweepSummary(covers.SweepResult{Removed: st.Removed, Bytes: st.Bytes})
 	p.Cleanup.LastError = st.Error
 	return nil
@@ -92,11 +103,11 @@ func sweepSummary(res covers.SweepResult) string {
 // postBackupCleanup removes the unused images at once (POST
 // /settings/backup/cleanup).
 func (s *server) postBackupCleanup(w http.ResponseWriter, r *http.Request) {
-	if !s.sweepAvailable() {
+	if !s.sweepAvailable(r.Context()) {
 		http.NotFound(w, r)
 		return
 	}
-	res, err := SweepImages(context.WithoutCancel(r.Context()), s.restoreMu, s.deps.Library, s.deps.Settings, s.deps.CoversDir, s.now())
+	res, err := SweepImages(context.WithoutCancel(r.Context()), s.restoreMu, s.deps.Library, s.sweepSettings(), s.deps.CoversDir, s.now())
 	switch {
 	case errors.Is(err, ErrSweepBusy):
 		s.redirectBackup(w, r, "", "A restore is running. Try again when it has finished.")

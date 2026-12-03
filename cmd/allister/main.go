@@ -139,10 +139,9 @@ func run() error {
 	// enabled again.
 	queue := jobs.NewQueue(database, jobs.WithMinInterval(2*time.Second),
 		jobs.WithPluginGate(pluginGate(registry, settingsRoot)))
-	// Everything works on the owner's library for now (user 1); the web layer
-	// and the jobs take the user explicitly in later steps.
+	// The library root: the web layer, the jobs and the checkers reach each
+	// user's library through libStore.For.
 	libStore := library.New(database, registry)
-	lib := libStore.For(auth.OwnerID)
 	// Plugins that now track more by default switch existing items once.
 	// A failed upgrade is logged and tried again at the next start.
 	n, err := libStore.ApplyProgressUpgrades(workerCtx)
@@ -293,7 +292,7 @@ func run() error {
 	srv := &http.Server{
 		Addr: ":" + cfg.Port,
 		Handler: web.NewServer(accessDeps(web.Deps{
-			Settings: settingsStore,
+			Settings: settingsRoot,
 			Registry: registry,
 			Jobs:     queue,
 			SyncJobs: syncJobsByPlugin,
@@ -314,7 +313,7 @@ func run() error {
 			Backups:      backupRunner,
 			BackupTarget: backupTarget,
 			Imports:      imports,
-			Library:      lib,
+			Library:      libStore,
 			// the same resolver the plugins use: stored key, else the environment
 			SourceKey: sourceKey,
 			// named credential fields (IGDB's Client ID/Secret) resolve the same way

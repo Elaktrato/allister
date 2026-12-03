@@ -274,13 +274,13 @@ func TestStatsPagePeriodBoundsUseUTCDays(t *testing.T) {
 		t.Errorf("this year entries = %q, want 3 (UTC 2025)", got)
 	}
 
-	scope := e.srv.statsScope(context.Background())
+	scope := e.srv.statsScope(ownerCtx())
 	for period, want := range map[string][2]string{
 		"year": {"2025-01-01", "2025-12-31"},
 		// the first day of the month 11 months ago through the month's last day
 		"12m": {"2025-01-01", "2025-12-31"},
 	} {
-		q := e.srv.parseStatsQuery(httptestRequest("/stats?period="+period), *e.now, scope)
+		q := e.srv.parseStatsQuery(asOwner(httptestRequest("/stats?period="+period)), *e.now, scope)
 		if q.From == nil || q.To == nil {
 			t.Fatalf("%s bounds = %v..%v", period, q.From, q.To)
 		}
@@ -593,9 +593,9 @@ func TestStatsOverflowPage(t *testing.T) {
 	a.Genres = []string{"Action"}
 	e.addStatsAnime(t, a, listEntry{Status: library.Completed, Progress: 1, FinishedOn: day(2025, 12, 1)})
 
-	scope := e.srv.statsScope(context.Background())
-	q := e.srv.parseStatsQuery(httptestRequest("/stats?genre=Action"), *e.now, scope)
-	v := e.srv.statsOverflowPage(context.Background(), scope, q)
+	scope := e.srv.statsScope(ownerCtx())
+	q := e.srv.parseStatsQuery(asOwner(httptestRequest("/stats?genre=Action")), *e.now, scope)
+	v := e.srv.statsOverflowPage(ownerCtx(), scope, q)
 	if !v.TooMany {
 		t.Fatal("the overflow page is not marked as too many")
 	}
@@ -603,7 +603,7 @@ func TestStatsOverflowPage(t *testing.T) {
 		t.Fatalf("no genre options on the overflow page: %+v", v.Genres)
 	}
 	rec := httptest.NewRecorder()
-	e.srv.render(rec, httptestRequest("/stats?genre=Action"), "stats", v)
+	e.srv.render(rec, asOwner(httptestRequest("/stats?genre=Action")), "stats", v)
 	if rec.Code != 200 {
 		t.Fatalf("render: %d", rec.Code)
 	}

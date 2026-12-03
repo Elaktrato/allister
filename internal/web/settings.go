@@ -148,7 +148,7 @@ func (s *server) storedSourceKeyField(ctx context.Context, id, field string) (st
 	if s.deps.Settings == nil {
 		return "", nil
 	}
-	return s.deps.Settings.SourceKeyField(ctx, id, field)
+	return s.setFor(ctx).SourceKeyField(ctx, id, field)
 }
 
 // sourceConfigured reports whether si has everything it needs: a source that
@@ -276,9 +276,9 @@ func (s *server) postSourceKey(w http.ResponseWriter, r *http.Request) {
 	if r.PostForm.Get("remove") == "1" {
 		var err error
 		if len(si.KeyFields) > 0 {
-			err = s.deps.Settings.ClearSourceKeys(ctx, id)
+			err = s.setFor(ctx).ClearSourceKeys(ctx, id)
 		} else {
-			err = s.deps.Settings.ClearSourceKey(ctx, id)
+			err = s.setFor(ctx).ClearSourceKey(ctx, id)
 		}
 		if err != nil {
 			s.internalError(w, r, err)
@@ -296,7 +296,7 @@ func (s *server) postSourceKey(w http.ResponseWriter, r *http.Request) {
 		s.renderPlugins(w, r, http.StatusBadRequest, problem)
 		return
 	}
-	if err := s.deps.Settings.SetSourceKey(ctx, id, key); err != nil {
+	if err := s.setFor(ctx).SetSourceKey(ctx, id, key); err != nil {
 		s.internalError(w, r, err)
 		return
 	}
@@ -317,7 +317,7 @@ func (s *server) storeSourceKeyFields(w http.ResponseWriter, r *http.Request, si
 		}
 		values[f.Name] = value
 	}
-	if err := s.deps.Settings.SetSourceKeyFields(r.Context(), si.ID, values); err != nil {
+	if err := s.setFor(r.Context()).SetSourceKeyFields(r.Context(), si.ID, values); err != nil {
 		s.internalError(w, r, err)
 		return
 	}

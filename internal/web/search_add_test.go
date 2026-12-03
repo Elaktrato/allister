@@ -129,7 +129,7 @@ func TestSearchAddConflictMarksTheResult(t *testing.T) {
 // as not in the list.
 func TestSearchSurvivesAFailingListedLookup(t *testing.T) {
 	e := searchAddEnv(t)
-	e.srv.listedLookup = func(context.Context, string, string, string, []string) (map[string]bool, error) {
+	e.srv.listedLookup = func(context.Context, int64, string, string, string, []string) (map[string]bool, error) {
 		return nil, errors.New("database is locked")
 	}
 	rec := e.get("/book/search?q=wizard")

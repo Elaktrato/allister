@@ -20,10 +20,11 @@ const appearanceMarker = "<!--allister-appearance-->"
 func (s *server) mountAppearance(mux *routeMux) {
 	mux.HandleFunc("GET /appearance.css", s.getAppearanceCSS)
 	mux.HandleFunc("GET /settings/appearance", s.getAppearance)
-	mux.HandleFunc("POST /settings/appearance/preset", s.postAppearancePreset)
-	mux.HandleFunc("POST /settings/appearance/palette", s.postAppearancePalette)
-	mux.HandleFunc("POST /settings/appearance/palette/reset", s.postAppearancePaletteReset)
-	mux.HandleFunc("POST /settings/appearance/font", s.postAppearanceFont)
+	// the appearance is the owner's (phase-1 carry-over, see ownerOnly)
+	mux.HandleFunc("POST /settings/appearance/preset", s.ownerOnly(s.postAppearancePreset))
+	mux.HandleFunc("POST /settings/appearance/palette", s.ownerOnly(s.postAppearancePalette))
+	mux.HandleFunc("POST /settings/appearance/palette/reset", s.ownerOnly(s.postAppearancePaletteReset))
+	mux.HandleFunc("POST /settings/appearance/font", s.ownerOnly(s.postAppearanceFont))
 	s.mountFonts(mux)
 	s.mountIcons(mux)
 }

@@ -78,7 +78,7 @@ func (s *server) securityPageFor(r *http.Request, p securityPage) (securityPage,
 	if !p.Locked {
 		return p, nil
 	}
-	tok, err := s.deps.Access.CalendarToken(ctx, auth.OwnerID)
+	tok, err := s.deps.Access.CalendarToken(ctx, requestUser(ctx))
 	if err != nil {
 		return p, err
 	}
@@ -92,7 +92,7 @@ func (s *server) securityPageFor(r *http.Request, p securityPage) (securityPage,
 	}
 	loc := time.UTC
 	if s.deps.Settings != nil {
-		loc = s.deps.Settings.TimeLocation(ctx)
+		loc = s.setFor(ctx).TimeLocation(ctx)
 	}
 	mine := ""
 	if c, err := r.Cookie(sessionCookieName); err == nil {
@@ -240,7 +240,7 @@ func (s *server) postSecurityEnable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, s.sessionCookie(r, token, int(auth.SessionLifetime/time.Second)))
-	cal, err := s.deps.Access.CalendarToken(r.Context(), auth.OwnerID)
+	cal, err := s.deps.Access.CalendarToken(r.Context(), requestUser(r.Context()))
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -336,7 +336,7 @@ func (s *server) postSecurityCalendar(w http.ResponseWriter, r *http.Request) {
 	if !s.requireLocked(w, r) {
 		return
 	}
-	tok, err := s.deps.Access.NewCalendarToken(r.Context(), auth.OwnerID)
+	tok, err := s.deps.Access.NewCalendarToken(r.Context(), requestUser(r.Context()))
 	if err != nil {
 		s.internalError(w, r, err)
 		return

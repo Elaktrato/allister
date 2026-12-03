@@ -114,7 +114,7 @@ func (s *server) itemPluginGuard(h http.HandlerFunc) http.Handler {
 			s.entryNotFound(w, r)
 			return
 		}
-		pluginID, err := s.deps.Library.ItemPluginID(r.Context(), id)
+		pluginID, err := s.libFor(r.Context()).ItemPluginID(r.Context(), id)
 		if errors.Is(err, library.ErrNoEntry) {
 			s.entryNotFound(w, r)
 			return
@@ -171,8 +171,8 @@ func (s *server) mountPlugins(mux *routeMux) {
 // enabled flags in the settings store (when there is one).
 func emptyRegistry(deps Deps) *plugin.Registry {
 	var store plugin.EnabledStore = defaultEnabled{}
-	if deps.Settings != nil {
-		store = deps.Settings
+	if deps.Settings != nil { // the enabled flags are user 1's (phase-1 carry-over)
+		store = deps.Settings.For(auth.OwnerID)
 	}
 	return plugin.NewRegistry(store)
 }
@@ -247,7 +247,7 @@ func (s *server) navItems(r *http.Request) navView {
 	}
 	v.Lists = navItem{Label: "Lists", Href: "/lists", Icon: "list_alt", Active: r.URL.Path == "/lists"}
 	v.NewList = navItem{Label: "New list", Href: "/lists#new-list", Icon: "playlist_add", Sub: true}
-	lists, err := s.deps.Library.Lists(r.Context())
+	lists, err := s.libFor(r.Context()).Lists(r.Context())
 	if err != nil { // the sidebar is drawn without the lists
 		log.Printf("nav lists: %s", logSafe(err))
 	}
@@ -258,7 +258,7 @@ func (s *server) navItems(r *http.Request) navView {
 	v.Stats = navItem{Label: "Statistics", Href: "/stats", Icon: "bar_chart", Active: underPrefix(r.URL.Path, "/stats")}
 	v.Calendar = navItem{Label: "Calendar", Href: "/calendar", Active: underPrefix(r.URL.Path, "/calendar")}
 	v.Settings = navItem{Label: "Settings", Href: "/settings", Active: underPrefix(r.URL.Path, "/settings")}
-	_, v.LogOut = auth.UserID(r.Context())
+	v.LogOut = hasSession(r)
 	return v
 }
 
