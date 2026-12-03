@@ -53,13 +53,16 @@ type StaleSchedule struct {
 // SaveSchedule replaces the stored airing schedule of itemID and records
 // when it was fetched. An empty schedule is recorded too (the marker says the
 // item was asked), so an item without upcoming releases is not fetched on
-// every calendar poll.
+// every calendar poll. ErrNoEntry for an item the view does not own.
 func (l *Library) SaveSchedule(ctx context.Context, itemID int64, airings []Airing, syncedAt time.Time) error {
 	tx, err := l.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("save schedule: %w", err)
 	}
 	defer tx.Rollback()
+	if err := ownedItem(ctx, tx, l.userID, itemID); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM airings WHERE item_id = ?`, itemID); err != nil {
 		return fmt.Errorf("save schedule: %w", err)
 	}
@@ -112,10 +115,10 @@ func (l *Library) scheduleQuery(ctx context.Context, extra string, args []any, l
 	//nolint:gosec // G202: constant SQL fragments; values are bound
 	rows, err := l.db.QueryContext(ctx, `SELECT a.item_id, i.plugin_id, i.kind, i.source, i.source_id, a.season, a.number, a.airs_at, e.run_number, i.progress_keys
 		FROM airings a
-		JOIN items i ON i.id = a.item_id
+		JOIN items i ON i.id = a.item_id AND i.user_id = ?
 		JOIN `+viewEntryState+` e ON e.item_id = a.item_id
 		WHERE e.status = ?`+extra+`
-		ORDER BY a.airs_at, a.item_id, a.season, a.number LIMIT ?`, append(append([]any{string(Active)}, args...), limit)...)
+		ORDER BY a.airs_at, a.item_id, a.season, a.number LIMIT ?`, append(append([]any{l.userID, string(Active)}, args...), limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("schedule entries: %w", err)
 	}
@@ -291,8 +294,8 @@ func (l *Library) AiredCounts(ctx context.Context, itemIDs []int64, now time.Tim
 	//nolint:gosec // G202: constant SQL and placeholders; values are bound
 	rows, err := l.db.QueryContext(ctx, `SELECT i.id, i.plugin_id, i.kind, i.progress_keys
 		FROM items i JOIN `+viewEntryState+` e ON e.item_id = i.id
-		WHERE e.status = ? AND e.run_number = 1 AND i.id IN (`+placeholders(len(list))+`)`,
-		append([]any{string(Active)}, list...)...)
+		WHERE i.user_id = ? AND e.status = ? AND e.run_number = 1 AND i.id IN (`+placeholders(len(list))+`)`,
+		append([]any{l.userID, string(Active)}, list...)...)
 	if err != nil {
 		return nil, fmt.Errorf("aired counts: %w", err)
 	}
@@ -372,10 +375,10 @@ func (l *Library) AiredCounts(ctx context.Context, itemIDs []int64, now time.Tim
 func (l *Library) StaleSchedules(ctx context.Context, olderThan time.Time) ([]StaleSchedule, error) {
 	rows, err := l.db.QueryContext(ctx, `SELECT e.item_id, i.plugin_id, i.source
 		FROM `+viewEntryState+` e
-		JOIN items i ON i.id = e.item_id
+		JOIN items i ON i.id = e.item_id AND i.user_id = ?
 		LEFT JOIN item_schedules s ON s.item_id = e.item_id
 		WHERE e.status = ? AND (s.synced_at IS NULL OR s.synced_at < ?)
-		ORDER BY e.item_id`, string(Active), olderThan.UTC().Format(scheduleLayout))
+		ORDER BY e.item_id`, l.userID, string(Active), olderThan.UTC().Format(scheduleLayout))
 	if err != nil {
 		return nil, fmt.Errorf("stale schedules: %w", err)
 	}

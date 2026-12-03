@@ -561,7 +561,8 @@ func (l *Library) searchLibrary(ctx context.Context, text string, langs map[stri
 		return nil, nil
 	}
 	vis, visArgs := l.visiblePlugins("items.plugin_id")
-	args := append(append(append([]any{containsPattern(text)}, visArgs...), condArgs...), plugin.AltTitleLang, limit)
+	args := append(append(l.userArgs(containsPattern(text)), visArgs...), condArgs...)
+	args = append(args, plugin.AltTitleLang, limit)
 	// the matches up to the limit by the first stored title that is not an
 	// alternative one (then the first stored title)
 	//nolint:gosec // G202: constant SQL and placeholders; values are bound

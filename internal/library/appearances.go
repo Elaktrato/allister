@@ -27,8 +27,8 @@ type Appearance struct {
 
 // Appearances returns the person's appearances ordered by the lower-cased
 // first stored title that is not an alternative one (any first title when
-// there is none), then item id, then credit position. An unknown person
-// has none.
+// there is none), then item id, then credit position. An unknown person,
+// or another user's, has none.
 func (l *Library) Appearances(ctx context.Context, personID int64) ([]Appearance, error) {
 	rows, err := l.db.QueryContext(ctx, `SELECT i.id, i.plugin_id, i.kind, i.source, i.source_id, i.cover_path, a.role, a.with_role, a.mirror,
 		w.id, w.plugin_id, w.source, w.source_id, w.name, w.image_path, w.external_url
@@ -39,10 +39,10 @@ func (l *Library) Appearances(ctx context.Context, personID int64) ([]Appearance
 		  SELECT c.item_id, c.seq, c.counterpart_role, c.role, c.person_id, 1
 		    FROM credits c WHERE c.counterpart_person_id = ?1
 		) a
-		JOIN items i ON i.id = a.item_id
-		LEFT JOIN `+tablePeople+` w ON w.id = a.other
+		JOIN items i ON i.id = a.item_id AND i.user_id = ?3
+		LEFT JOIN `+tablePeople+` w ON w.id = a.other AND w.user_id = ?3
 		ORDER BY lower(COALESCE((SELECT t.text FROM item_titles t WHERE t.item_id = i.id AND t.lang <> ?2 ORDER BY t.rowid LIMIT 1),
-		  (SELECT t.text FROM item_titles t WHERE t.item_id = i.id ORDER BY t.rowid LIMIT 1), '')), i.id, a.seq`, personID, plugin.AltTitleLang)
+		  (SELECT t.text FROM item_titles t WHERE t.item_id = i.id ORDER BY t.rowid LIMIT 1), '')), i.id, a.seq`, personID, plugin.AltTitleLang, l.userID)
 	if err != nil {
 		return nil, fmt.Errorf("appearances: %w", err)
 	}

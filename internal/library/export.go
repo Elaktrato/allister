@@ -33,12 +33,12 @@ func (l *Library) ExportEntries(ctx context.Context, pluginID, kind string) ([]p
 		return nil, invalid("unknown plugin %q", pluginID)
 	}
 	where := `i.plugin_id = ?`
-	args := []any{pluginID}
+	args := []any{l.userID, pluginID}
 	if kind != "" {
 		where += ` AND i.kind = ?`
 		args = append(args, kind)
 	}
-	from := ` FROM items i JOIN ` + viewEntryState + ` e ON e.item_id = i.id WHERE ` + where
+	from := ` FROM items i JOIN ` + viewEntryState + ` e ON e.item_id = i.id AND i.user_id = ? WHERE ` + where
 
 	var out []plugin.ExportEntry
 	byID := map[int64]int{}
@@ -128,14 +128,14 @@ func (l *Library) ExportEntries(ctx context.Context, pluginID, kind string) ([]p
 		sql string
 		add func(x *plugin.ExportEntry, name string)
 	}{
-		{`SELECT x.item_id, u.name, u.name_key FROM entry_user_tags x JOIN user_tags u ON u.id = x.tag_id
+		{`SELECT x.item_id, u.name, u.name_key FROM entry_user_tags x JOIN user_tags u ON u.id = x.tag_id AND u.user_id = ?
 			WHERE x.item_id IN (SELECT i.id` + from + `) ORDER BY x.item_id, u.name_key`,
 			func(x *plugin.ExportEntry, name string) { x.UserTags = append(x.UserTags, name) }},
-		{`SELECT li.item_id, c.name, c.name_key FROM list_items li JOIN lists c ON c.id = li.list_id
+		{`SELECT li.item_id, c.name, c.name_key FROM list_items li JOIN lists c ON c.id = li.list_id AND c.user_id = ?
 			WHERE li.item_id IN (SELECT i.id` + from + `) ORDER BY li.item_id, c.name_key, c.id`,
 			func(x *plugin.ExportEntry, name string) { x.Lists = append(x.Lists, name) }},
 	} {
-		if err := l.exportParts(ctx, q.sql, args, func(id int64, name, _ string) {
+		if err := l.exportParts(ctx, q.sql, l.userArgs(args...), func(id int64, name, _ string) {
 			if i, ok := byID[id]; ok {
 				q.add(&out[i], name)
 			}

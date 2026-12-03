@@ -63,9 +63,9 @@ const activityPredicate = `e.origin = 'manual' AND (
 // exclusive; an empty scope means every kind.
 func (l *Library) ActivityDays(ctx context.Context, from, to time.Time, scope []KindRef) (map[string]int, error) {
 	q := `SELECT substr(e.occurred_at,1,10), COUNT(*) FROM ` + tableEntryEvents + ` e
-		JOIN items i ON i.id = e.item_id
+		JOIN items i ON i.id = e.item_id AND i.user_id = ?
 		WHERE ` + activityPredicate + ` AND e.occurred_at >= ? AND e.occurred_at < ?`
-	args := []any{from.UTC().Format(activityStampLayout), to.UTC().Format(activityStampLayout)}
+	args := []any{l.userID, from.UTC().Format(activityStampLayout), to.UTC().Format(activityStampLayout)}
 	if len(scope) > 0 {
 		parts := make([]string, 0, len(scope))
 		for _, k := range scope {
@@ -99,7 +99,8 @@ func (l *Library) ActivityDays(ctx context.Context, from, to time.Time, scope []
 // false when there is none.
 func (l *Library) FirstActivityDay(ctx context.Context) (string, bool, error) {
 	var first sql.NullString
-	if err := l.db.QueryRowContext(ctx, `SELECT MIN(substr(occurred_at,1,10)) FROM `+tableEntryEvents+` WHERE origin = 'manual'`).Scan(&first); err != nil {
+	if err := l.db.QueryRowContext(ctx, `SELECT MIN(substr(e.occurred_at,1,10)) FROM `+tableEntryEvents+` e
+		JOIN items i ON i.id = e.item_id AND i.user_id = ? WHERE e.origin = 'manual'`, l.userID).Scan(&first); err != nil {
 		return "", false, fmt.Errorf("query first activity day: %w", err)
 	}
 	return first.String, first.Valid, nil

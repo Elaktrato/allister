@@ -50,7 +50,7 @@ func (l *Library) MatchingIDs(ctx context.Context, q Query, lang string) ([]int6
 		return nil, err
 	}
 	//nolint:gosec // G202: the query builder joins constant SQL and placeholders; values are bound
-	rows, err := l.db.QueryContext(ctx, `SELECT items.id`+fromSQL+whereSQL+order, append(whereArgs, orderArgs...)...)
+	rows, err := l.db.QueryContext(ctx, `SELECT items.id`+fromSQL+whereSQL+order, l.userArgs(append(whereArgs, orderArgs...)...)...)
 	if err != nil {
 		return nil, fmt.Errorf("matching ids: %w", err)
 	}

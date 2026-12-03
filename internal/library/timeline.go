@@ -27,7 +27,8 @@ type TimelineEntry struct {
 // oldest first. A unit note appears right after the latest progress event
 // of its track that reached its unit (from < unit <= to), at that event's
 // time; a note without such an event appears at its creation time. A run
-// without events or notes (or an unknown run) has an empty timeline.
+// without events or notes (or an unknown run, or another user's) has an
+// empty timeline.
 func (l *Library) Timeline(ctx context.Context, runID int64) ([]TimelineEntry, error) {
 	events, err := l.timelineEvents(ctx, runID)
 	if err != nil {
@@ -88,10 +89,12 @@ func reaches(e TimelineEntry, n *UnitNote) bool {
 	return from < u && u <= *e.To
 }
 
-// timelineEvents reads the change log of run runID, oldest first.
+// timelineEvents reads the change log of run runID of the view user's
+// items, oldest first.
 func (l *Library) timelineEvents(ctx context.Context, runID int64) ([]TimelineEntry, error) {
-	rows, err := l.db.QueryContext(ctx, `SELECT occurred_at, event_type, progress_key, old_num, new_num, old_text, new_text, origin
-		FROM `+tableEntryEvents+` WHERE run_id = ? ORDER BY occurred_at, id`, runID)
+	rows, err := l.db.QueryContext(ctx, `SELECT ev.occurred_at, ev.event_type, ev.progress_key, ev.old_num, ev.new_num, ev.old_text, ev.new_text, ev.origin
+		FROM `+tableEntryEvents+` ev JOIN items i ON i.id = ev.item_id AND i.user_id = ?
+		WHERE ev.run_id = ? ORDER BY ev.occurred_at, ev.id`, l.userID, runID)
 	if err != nil {
 		return nil, fmt.Errorf("query timeline: %w", err)
 	}

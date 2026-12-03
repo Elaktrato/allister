@@ -260,7 +260,12 @@ type compiled struct {
 	unmatched      clause
 }
 
-const fromSQL = ` FROM items JOIN ` + viewEntryState + ` e ON e.item_id = items.id`
+// fromSQL is the base of every query over the view user's entries. Its one
+// placeholder is the user: callers bind l.userID first (userArgs).
+const fromSQL = ` FROM items JOIN ` + viewEntryState + ` e ON e.item_id = items.id AND items.user_id = ?`
+
+// userArgs is args behind the view's user, for SQL that starts with fromSQL.
+func (l *Library) userArgs(args ...any) []any { return append([]any{l.userID}, args...) }
 
 // where renders the conditions, skipping the named clauses.
 func (c *compiled) where(skip ...string) (string, []any) {
@@ -811,7 +816,7 @@ func (l *Library) List(ctx context.Context, q Query, lang string) (Page, error) 
 		return Page{}, err
 	}
 	var total int
-	if err := l.db.QueryRowContext(ctx, `SELECT COUNT(*)`+fromSQL+whereSQL, whereArgs...).Scan(&total); err != nil {
+	if err := l.db.QueryRowContext(ctx, `SELECT COUNT(*)`+fromSQL+whereSQL, l.userArgs(whereArgs...)...).Scan(&total); err != nil {
 		return Page{}, fmt.Errorf("list: %w", err)
 	}
 	size := q.PageSize
@@ -887,7 +892,7 @@ func (l *Library) loadAddedAt(ctx context.Context, rows []Row) error {
 		}
 		//nolint:gosec // G202: constant SQL and placeholders; values are bound
 		q, err := l.db.QueryContext(ctx, `SELECT e.item_id, e.added_at, i.created_at FROM `+tableEntries+` e
-			JOIN items i ON i.id = e.item_id WHERE e.item_id IN (`+placeholders(len(ids))+`)`, ids...)
+			JOIN items i ON i.id = e.item_id AND i.user_id = ? WHERE e.item_id IN (`+placeholders(len(ids))+`)`, l.userArgs(ids...)...)
 		if err != nil {
 			return fmt.Errorf("load added: %w", err)
 		}
@@ -937,7 +942,7 @@ func (l *Library) statsRows(ctx context.Context, q Query, lang string, limit int
 	}
 	whereSQL, whereArgs := c.where()
 	var total int
-	if err := l.db.QueryRowContext(ctx, `SELECT COUNT(*)`+fromSQL+whereSQL, whereArgs...).Scan(&total); err != nil {
+	if err := l.db.QueryRowContext(ctx, `SELECT COUNT(*)`+fromSQL+whereSQL, l.userArgs(whereArgs...)...).Scan(&total); err != nil {
 		return nil, fmt.Errorf("stats rows: %w", err)
 	}
 	if total > limit {
@@ -976,7 +981,7 @@ func (l *Library) loadRows(ctx context.Context, unmatched clause, whereSQL strin
 	//nolint:gosec // G202: the query builder joins constant SQL and placeholders; values are bound
 	rows, err := l.db.QueryContext(ctx, `SELECT items.id, items.plugin_id, items.kind, items.source, items.source_id, items.cover_path,
 		items.external_url, items.sync_state, items.progress_keys, `+stateCols+`,
-		(`+unmatched.sql+`), (items.sync_state <> 'done')`+fromSQL+` AND items.user_id = ?`+whereSQL+order+` LIMIT ? OFFSET ?`, args...)
+		(`+unmatched.sql+`), (items.sync_state <> 'done')`+fromSQL+whereSQL+order+` LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list: %w", err)
 	}
@@ -1029,8 +1034,9 @@ func (l *Library) loadRows(ctx context.Context, unmatched clause, whereSQL strin
 // with one query each.
 func (l *Library) loadRowParts(ctx context.Context, ids []any, byID map[int64]*Row) error {
 	in := ` WHERE item_id IN (` + placeholders(len(ids)) + `)`
-	query := func(what, q string, each func(*sql.Rows) error) error {
-		rows, err := l.db.QueryContext(ctx, q, ids...)
+	// extra are bound after the ids
+	query := func(what, q string, each func(*sql.Rows) error, extra ...any) error {
+		rows, err := l.db.QueryContext(ctx, q, append(slices.Clone(ids), extra...)...)
 		if err != nil {
 			return fmt.Errorf("load %s: %w", what, err)
 		}
@@ -1127,7 +1133,7 @@ func (l *Library) loadRowParts(ctx context.Context, ids []any, byID map[int64]*R
 		return err
 	}
 	if err := query("own tags", `SELECT x.item_id, u.name FROM entry_user_tags x JOIN user_tags u ON u.id = x.tag_id
-		WHERE x.item_id IN (`+placeholders(len(ids))+`) ORDER BY x.item_id, u.name_key`, func(r *sql.Rows) error {
+		WHERE x.item_id IN (`+placeholders(len(ids))+`) AND u.user_id = ? ORDER BY x.item_id, u.name_key`, func(r *sql.Rows) error {
 		var id int64
 		var name string
 		if err := r.Scan(&id, &name); err != nil {
@@ -1135,7 +1141,7 @@ func (l *Library) loadRowParts(ctx context.Context, ids []any, byID map[int64]*R
 		}
 		byID[id].UserTags = append(byID[id].UserTags, name)
 		return nil
-	}); err != nil {
+	}, l.userID); err != nil {
 		return err
 	}
 	return query("progress", `SELECT item_id, key, value FROM `+viewDisplayProgress+in, func(r *sql.Rows) error {
@@ -1161,7 +1167,7 @@ func (l *Library) Counts(ctx context.Context, q Query) (map[Status]int, error) {
 		return nil, err
 	}
 	whereSQL, args := c.where("status")
-	rows, err := l.db.QueryContext(ctx, `SELECT e.status, COUNT(*)`+fromSQL+whereSQL+` GROUP BY e.status`, args...) //nolint:gosec // G202: constant SQL and placeholders; values are bound
+	rows, err := l.db.QueryContext(ctx, `SELECT e.status, COUNT(*)`+fromSQL+whereSQL+` GROUP BY e.status`, l.userArgs(args...)...) //nolint:gosec // G202: constant SQL and placeholders; values are bound
 	if err != nil {
 		return nil, fmt.Errorf("counts: %w", err)
 	}
@@ -1210,8 +1216,8 @@ func (l *Library) Terms(ctx context.Context, q Query, kind string) ([]TermCount,
 		return nil, nil
 	}
 	whereSQL, whereArgs := c.where(skip)
-	args := append([]any{kind}, whereArgs...)
-	args = append(args, maxTermsListed)
+	args := l.userArgs(kind)
+	args = append(append(args, whereArgs...), maxTermsListed)
 	//nolint:gosec // G202: the query builder joins constant SQL and placeholders; values are bound
 	rows, err := l.db.QueryContext(ctx, `SELECT MIN(t.term), COUNT(DISTINCT items.id) AS n`+fromSQL+
 		` JOIN item_terms t ON t.item_id = items.id AND t.kind = ?`+whereSQL+
@@ -1246,7 +1252,7 @@ func (l *Library) FlaggedSources(ctx context.Context, pluginID string, fields ma
 	out := map[SourceKey]bool{}
 	var (
 		conds []string
-		args  = []any{pluginID}
+		args  = []any{l.userID, pluginID}
 	)
 	for kind, key := range fields {
 		if key != "" {
@@ -1260,7 +1266,7 @@ func (l *Library) FlaggedSources(ctx context.Context, pluginID string, fields ma
 	//nolint:gosec // G202: constant SQL conditions and placeholders; values are bound
 	rows, err := l.db.QueryContext(ctx, `SELECT DISTINCT items.source, items.source_id FROM items
 		JOIN item_fields f ON f.item_id = items.id
-		WHERE items.plugin_id = ? AND f.text = 'yes' AND (`+strings.Join(conds, " OR ")+`)`, args...)
+		WHERE items.user_id = ? AND items.plugin_id = ? AND f.text = 'yes' AND (`+strings.Join(conds, " OR ")+`)`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("flagged sources: %w", err)
 	}
@@ -1287,7 +1293,7 @@ func (l *Library) FlaggedItems(ctx context.Context, pluginID, kind, key string) 
 		return out, nil
 	}
 	rows, err := l.db.QueryContext(ctx, `SELECT DISTINCT items.id FROM items JOIN item_fields f ON f.item_id = items.id
-		WHERE items.plugin_id = ? AND items.kind = ? AND f.key = ? AND f.text = 'yes'`, pluginID, kind, key)
+		WHERE items.user_id = ? AND items.plugin_id = ? AND items.kind = ? AND f.key = ? AND f.text = 'yes'`, l.userID, pluginID, kind, key)
 	if err != nil {
 		return nil, fmt.Errorf("flagged items: %w", err)
 	}
@@ -1315,19 +1321,19 @@ func (l *Library) ListedSourceIDs(ctx context.Context, pluginID, kind, source st
 		return out, nil
 	}
 	marks := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
-	args := []any{pluginID, kind, source}
+	args := []any{l.userID, pluginID, kind, source}
 	for _, id := range ids {
 		args = append(args, id)
 	}
-	args = append(args, pluginID, kind, source)
+	args = append(args, l.userID, pluginID, kind, source)
 	for _, id := range ids {
 		args = append(args, id)
 	}
 	//nolint:gosec // G202: only placeholders are joined into the SQL; values are bound
 	rows, err := l.db.QueryContext(ctx, `SELECT i.source_id FROM items i JOIN entries e ON e.item_id = i.id
-		WHERE i.plugin_id = ? AND i.kind = ? AND i.source = ? AND i.source_id IN (`+marks+`)
+		WHERE i.user_id = ? AND i.plugin_id = ? AND i.kind = ? AND i.source = ? AND i.source_id IN (`+marks+`)
 		UNION SELECT a.source_id FROM item_aliases a JOIN entries e ON e.item_id = a.item_id
-		WHERE a.plugin_id = ? AND a.kind = ? AND a.source = ? AND a.source_id IN (`+marks+`)`, args...)
+		WHERE a.user_id = ? AND a.plugin_id = ? AND a.kind = ? AND a.source = ? AND a.source_id IN (`+marks+`)`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("listed source ids: %w", err)
 	}

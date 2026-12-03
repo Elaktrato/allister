@@ -261,7 +261,7 @@ func (l *Library) UserTagTerms(ctx context.Context, q Query) ([]TermCount, error
 		return nil, err
 	}
 	whereSQL, whereArgs := c.where("user_tags")
-	args := append(slices.Clone(whereArgs), maxTermsListed)
+	args := append(l.userArgs(whereArgs...), maxTermsListed)
 	//nolint:gosec // G202: the query builder joins constant SQL and placeholders; values are bound
 	rows, err := l.db.QueryContext(ctx, `SELECT u.name, COUNT(DISTINCT items.id) AS n`+fromSQL+
 		` JOIN entry_user_tags x ON x.item_id = items.id JOIN user_tags u ON u.id = x.tag_id`+whereSQL+

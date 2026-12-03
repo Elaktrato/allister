@@ -14,14 +14,15 @@ func (l *Library) FinishedYears(ctx context.Context, scope []KindRef) ([]int, er
 		return nil, nil
 	}
 	parts := make([]string, 0, len(scope))
-	args := make([]any, 0, 2*len(scope))
+	args := make([]any, 0, 1+2*len(scope))
+	args = append(args, l.userID)
 	for _, k := range scope {
 		parts = append(parts, "(i.plugin_id = ? AND i.kind = ?)")
 		args = append(args, k.PluginID, k.Kind)
 	}
 	//nolint:gosec // G202: constant SQL and placeholders; values are bound
 	rows, err := l.db.QueryContext(ctx, `SELECT DISTINCT CAST(substr(r.finished_on, 1, 4) AS INTEGER) AS y FROM `+tableRuns+` r
-		JOIN items i ON i.id = r.item_id
+		JOIN items i ON i.id = r.item_id AND i.user_id = ?
 		WHERE r.status = 'completed' AND r.finished_on IS NOT NULL AND (`+strings.Join(parts, " OR ")+`)
 		ORDER BY y DESC`, args...)
 	if err != nil {
