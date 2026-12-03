@@ -25,11 +25,13 @@ import (
 	"github.com/allister/allister/internal/auth"
 	"github.com/allister/allister/internal/library"
 	"github.com/allister/allister/internal/plugin"
+	"github.com/allister/allister/internal/settings"
 )
 
-// The user scope tests: a second user (phase 2 creates them; here a row and a
-// session inserted directly) walks the routes against user 1's data and must
-// see and change nothing of it.
+// The user scope tests: a second user (made through the real Accounts and
+// invite flow, see userTwoEnv; a few older tests insert a row and a session
+// directly with addUser) walks the routes against user 1's data and must see
+// and change nothing of it.
 
 // secretMark is in every name of user 1's fixture (titles, list, tag,
 // series, goal, person, import file, cover); no response to user 2 may
@@ -225,7 +227,13 @@ func userOneDump(t *testing.T, d *sql.DB) string {
 // assertUserOneUnchanged compares user 1's rows with before.
 func assertUserOneUnchanged(t *testing.T, d *sql.DB, before, what string) {
 	t.Helper()
-	if got := userOneDump(t, d); got != before {
+	assertDumpsEqual(t, before, userOneDump(t, d), what)
+}
+
+// assertDumpsEqual fails with the lines that differ between two dumps.
+func assertDumpsEqual(t *testing.T, before, got, what string) {
+	t.Helper()
+	if got != before {
 		a, b := strings.Split(before, "\n"), strings.Split(got, "\n")
 		in := map[string]bool{}
 		for _, l := range b {
@@ -343,15 +351,13 @@ func TestCalendarFeedIsTheTokensUser(t *testing.T) {
 	mustNotContain(t, b, "Second Show")
 }
 
-// userTwoEnv is a password-mode fixture env with user 1's data and a session
-// of user 2.
+// userTwoEnv is an Accounts-mode fixture env with user 1's data (the admin)
+// and a session of user 2, made through the real flow: the owner switches
+// Accounts on and invites user 2, who accepts the invite.
 func userTwoEnv(t *testing.T) (*env, *userOneFixture, *http.Cookie) {
 	t.Helper()
-	e := newFixtureEnv(t).env
-	f := seedUserOne(t, e)
-	e.lock(t)
-	e.addUser(t, 2)
-	return e, f, e.sessionOf(t, 2)
+	fe, f, c1 := accountsEnv(t)
+	return fe.env, f, inviteUser(t, fe.env, c1, "Second")
 }
 
 // TestUserTwoSessionSeesNothingOfUserOne: user 2's pages show none of user
@@ -516,7 +522,9 @@ func TestNoUserSeesNothing(t *testing.T) {
 	}
 }
 
-// routeTarget fills a route pattern with user 1's ids.
+// routeTarget fills a route pattern with user 1's ids. Settings > Users ids
+// become "1" (the admin's own user and invite) and an invite {token} "x", so
+// user 2's walk aims at the admin.
 func routeTarget(pattern string, f *userOneFixture) (method, path string) {
 	method, path, _ = strings.Cut(pattern, " ")
 	seg := strings.Split(strings.TrimPrefix(path, "/"), "/")
@@ -793,11 +801,21 @@ func TestBackupRoutesAreTheRunnersUser(t *testing.T) {
 }
 
 // TestOwnerOnlyRoutes: the settings phase 1 shares from the owner (the
-// appearance and fonts, the plugins' enabled flags, the source
-// credentials) cannot be changed by another user.
+// appearance and fonts, the plugins' enabled flags, the source credentials,
+// the image cleanup and the automatic backups) and Settings > Users cannot be
+// reached by another user in Accounts mode: 404, nothing changes.
 func TestOwnerOnlyRoutes(t *testing.T) {
-	e, _, c2 := userTwoEnv(t)
+	fe, _, c1 := accountsEnv(t)
+	e := fe.env
+	if rec := e.uploadFont("Mine", "m.woff2", testWoff2(t), "Cookie", c1.String()); rec.Code != 303 {
+		t.Fatalf("the admin's font upload: %d", rec.Code)
+	}
+	font := itoa64(e.fonts(t)[0].ID)
+	c2 := inviteUser(t, e, c1, "Second")
 	before := userOneDump(t, e.d)
+	if rec := e.uploadFont("Theirs", "t.woff2", testWoff2(t), "Cookie", c2.String()); rec.Code != http.StatusNotFound {
+		t.Errorf("font upload as user 2: %d, want 404", rec.Code)
+	}
 	for _, tc := range []struct {
 		target string
 		form   url.Values
@@ -806,19 +824,33 @@ func TestOwnerOnlyRoutes(t *testing.T) {
 		{"/settings/appearance/palette", url.Values{}},
 		{"/settings/appearance/palette/reset", url.Values{}},
 		{"/settings/appearance/font", url.Values{"font": {"serif"}}},
+		{"/settings/appearance/fonts/" + font + "/delete", url.Values{}},
 		{"/settings/plugins/book", url.Values{"enabled": {"0"}}},
 		{"/settings/plugins/tvdata/key", url.Values{"key": {"stolen"}}},
+		{"/settings/backup/cleanup", url.Values{}},
+		{"/settings/backup/now", url.Values{}},
+		{"/settings/users", url.Values{"username": {"Third"}, "password": {annaPassword}, "confirm": {annaPassword}}},
+		{"/settings/users/1/password", url.Values{"password": {annaPassword}, "confirm": {annaPassword}}},
+		{"/settings/users/1/delete", url.Values{"confirm": {"Owner"}}},
+		{"/settings/users/invites", url.Values{}},
+		{"/settings/users/invites/1/cancel", url.Values{}},
 	} {
 		if rec := e.as(c2, "POST", tc.target, tc.form); rec.Code != http.StatusNotFound {
 			t.Errorf("POST %s as user 2: %d, want 404", tc.target, rec.Code)
 		}
 	}
+	if rec := e.as(c2, "GET", "/settings/users", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("GET /settings/users as user 2: %d, want 404", rec.Code)
+	}
 	assertUserOneUnchanged(t, e.d, before, "user 2's owner-only requests")
-	if !e.reg.IsEnabled("book") {
-		t.Fatal("user 2 disabled the owner's plugin")
+	if !e.reg.IsEnabled("book") || len(e.fonts(t)) != 1 || e.userCount(t) != 2 {
+		t.Fatalf("user 2 changed the owner's: book %v, fonts %d, users %d", e.reg.IsEnabled("book"), len(e.fonts(t)), e.userCount(t))
+	}
+	if _, err := e.acc.Login(context.Background(), "owner", testPassword); err != nil {
+		t.Fatalf("the admin's password: %v", err)
 	}
 	// the owner still can
-	if rec := e.as(e.sessionOf(t, 1), "POST", "/settings/plugins/book", url.Values{"enabled": {"0"}}); rec.Code >= 400 || e.reg.IsEnabled("book") {
+	if rec := e.as(c1, "POST", "/settings/plugins/book", url.Values{"enabled": {"0"}}); rec.Code >= 400 || e.reg.IsEnabled("book") {
 		t.Fatalf("owner's toggle: %d, enabled %v", rec.Code, e.reg.IsEnabled("book"))
 	}
 }
@@ -933,4 +965,250 @@ func TestSourceKeyStatusIsTheOwners(t *testing.T) {
 	b := e.as(e.sessionOf(t, 2), "GET", "/settings/plugins", nil).Body.String()
 	mustContain(t, b, "A key is configured.", `name="remove" value="1"`)
 	mustNotContain(t, b, "abc")
+}
+
+// accountsEnv is a fixture env with user 1's data, switched to Accounts mode
+// through Settings > Security from Open (admin "Owner" with testPassword). It
+// returns the admin's session from that switch.
+func accountsEnv(t *testing.T) (*fixtureEnv, *userOneFixture, *http.Cookie) {
+	t.Helper()
+	fe := newFixtureEnv(t)
+	f := seedUserOne(t, fe.env)
+	rec := fe.secDo("POST", "/settings/security/accounts", url.Values{"username": {"Owner"}, "password": {testPassword}, "confirm": {testPassword}}, nil)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("switching Accounts on: %d %s", rec.Code, rec.Body.String())
+	}
+	if fe.mode(t) != auth.ModeAccounts {
+		t.Fatal("not in Accounts mode")
+	}
+	return fe, f, sessionCookie(t, rec)
+}
+
+// inviteUser makes a user through the invite flow: the admin creates an
+// invite on Settings > Users, an anonymous browser accepts it with username
+// and annaPassword. It returns the new user's session.
+func inviteUser(t *testing.T, e *env, admin *http.Cookie, username string) *http.Cookie {
+	t.Helper()
+	tok := e.invite(t, admin)
+	rec := e.serve(formReq("POST", "/invite/"+tok, inviteForm(username, annaPassword)))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
+		t.Fatalf("accepting the invite: %d %s", rec.Code, rec.Body.String())
+	}
+	c := sessionCookie(t, rec)
+	if uid, ok, err := e.acc.Session(context.Background(), c.Value); err != nil || !ok || uid == auth.OwnerID {
+		t.Fatalf("the invited user's session: %d %v %v", uid, ok, err)
+	}
+	return c
+}
+
+// TestInvitedUserIsUserTwo: the walks' user 2 is a real account made
+// through the invite, with id 2, not an admin.
+func TestInvitedUserIsUserTwo(t *testing.T) {
+	e, _, c2 := userTwoEnv(t)
+	uid, ok, err := e.acc.Session(context.Background(), c2.Value)
+	if err != nil || !ok || uid != 2 {
+		t.Fatalf("session of %d (%v %v), want user 2", uid, ok, err)
+	}
+	users, err := e.acc.Users(context.Background())
+	if err != nil || len(users) != 2 || users[1].ID != 2 || users[1].Username != "Second" || users[1].IsAdmin {
+		t.Fatalf("users %+v %v", users, err)
+	}
+}
+
+// TestAdminSeesCountsOnly: the admin sees how many entries user 2 has on
+// Settings > Users and nothing else of user 2's: every GET route, with user
+// 2's ids in the path and the query, shows none of user 2's names.
+func TestAdminSeesCountsOnly(t *testing.T) {
+	fe, f1, c1 := accountsEnv(t)
+	e := fe.env
+	c2 := inviteUser(t, e, c1, "Second")
+	fe.tv.Data = tvShow("u2s", "u2secret Show")
+	if rec := e.as(c2, "POST", "/tv/tvdata/u2s/add", url.Values{"status": {"active"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("user 2's add: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.as(c2, "POST", "/lists", url.Values{"name": {"u2secret List"}}); rec.Code >= 400 {
+		t.Fatalf("user 2's list: %d %s", rec.Code, rec.Body.String())
+	}
+	// the source's own pages show what the source answers, not user 2's
+	// stored item
+	fe.tv.Data = tvShow("u2s", "Source Show")
+	f2 := &userOneFixture{showSID: "u2s", bookSID: "u2s", seriesUID: "x"}
+	if err := e.d.QueryRow(`SELECT id FROM items WHERE user_id = 2`).Scan(&f2.show); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.d.QueryRow(`SELECT id FROM lists WHERE user_id = 2 AND name = 'u2secret List'`).Scan(&f2.list); err != nil {
+		t.Fatal(err)
+	}
+	f2.book, f2.goal, f2.tag, f2.person, f2.run = f2.show, f1.goal, f1.tag, f1.person, f1.run
+	ids := url.Values{}
+	for _, k := range []string{"id", "item", "ids", "a", "b", "list", "lists", "q"} {
+		ids[k] = []string{idStr(f2.show), idStr(f2.list), "u2secret"}
+	}
+	walked := 0
+	for _, p := range e.srv.mux.patterns {
+		method, path := routeTarget(p, f2)
+		if method != http.MethodGet {
+			continue
+		}
+		rec := e.as(c1, method, path+"?"+ids.Encode(), nil)
+		walked++
+		if rec.Code >= 500 {
+			t.Errorf("%s as the admin: %d", p, rec.Code)
+		}
+		if strings.Contains(strings.ToLower(rec.Body.String()), "u2secret") {
+			t.Errorf("%s as the admin shows user 2's data", p)
+		}
+	}
+	if walked < 40 {
+		t.Fatalf("walked only %d GET routes", walked)
+	}
+	page := e.as(c1, "GET", "/settings/users", nil).Body.String()
+	row := userSection(t, page, "2")
+	mustContain(t, row, "Second", ">1<")
+	mustNotContain(t, page, "u2secret")
+}
+
+// TestNewUserStartsEmpty: an invited user starts with an empty library and
+// default settings, whatever the admin has.
+func TestNewUserStartsEmpty(t *testing.T) {
+	e, _, c2 := userTwoEnv(t)
+	ctx := context.Background()
+	if err := e.setStore.For(auth.OwnerID).SetTimeZone(ctx, "Europe/Berlin"); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"/", "/settings", "/settings/plugins/book", "/book", "/lists", "/goals", "/settings/tags"} {
+		rec := e.as(c2, "GET", target, nil)
+		if rec.Code != http.StatusOK {
+			t.Errorf("GET %s as the new user: %d", target, rec.Code)
+		}
+		if strings.Contains(strings.ToLower(rec.Body.String()), secretMark) {
+			t.Errorf("GET %s as the new user shows user 1's data", target)
+		}
+	}
+	mustContain(t, e.as(c2, "GET", "/settings", nil).Body.String(),
+		`name="time_zone" value="" placeholder="`+settings.DefaultTimeZone()+`"`)
+	rows, err := e.d.Query(`SELECT key FROM settings WHERE key GLOB 'u.2.*'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, k)
+	}
+	if err := rows.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(keys, []string{"u.2.access.calendar_token"}) {
+		t.Errorf("the new user's settings: %v, want only the calendar token", keys)
+	}
+	if counts, err := e.libStore.EntryCounts(ctx); err != nil || counts[2] != 0 {
+		t.Errorf("entries %v %v", counts, err)
+	}
+	u2 := e.libStore.For(2)
+	if ls, err := u2.Lists(ctx); err != nil || len(ls) != 0 {
+		t.Errorf("lists %v %v", ls, err)
+	}
+	if tags, err := u2.UserTags(ctx); err != nil || len(tags) != 0 {
+		t.Errorf("tags %v %v", tags, err)
+	}
+	if gs, err := u2.Goals(ctx, 2026); err != nil || len(gs) != 0 {
+		t.Errorf("goals %v %v", gs, err)
+	}
+}
+
+// TestDeletedUserWalkIsLoggedOut: once the admin deletes user 2 through
+// Settings > Users, user 2's old session reaches nothing (every guarded GET
+// lands on the login page), no row of user 2's is left and the admin's rows
+// are as they were.
+func TestDeletedUserWalkIsLoggedOut(t *testing.T) {
+	fe, f, c1 := accountsEnv(t)
+	e := fe.env
+	c2 := inviteUser(t, e, c1, "Second")
+	fe.tv.Data = tvShow("u2s", "Second Show")
+	if rec := e.as(c2, "POST", "/tv/tvdata/u2s/add", url.Values{"status": {"active"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("user 2's add: %d", rec.Code)
+	}
+	for _, tc := range []struct {
+		target string
+		form   url.Values
+	}{
+		{"/lists", url.Values{"name": {"Second List"}}},
+		{"/settings/time-zone", url.Values{"time_zone": {"Europe/Berlin"}}},
+		{"/settings/users/invites", url.Values{}}, // refused: not the admin
+	} {
+		if rec := e.as(c2, "POST", tc.target, tc.form); rec.Code >= 500 {
+			t.Fatalf("POST %s as user 2: %d", tc.target, rec.Code)
+		}
+	}
+	// the admin's rows, without user 2's users row and the used invite
+	// (its used_by goes with user 2)
+	strip := func(dump string) string {
+		var kept []string
+		for _, line := range strings.Split(dump, "\n") {
+			if !strings.HasPrefix(line, "users: id=2 ") && !strings.HasPrefix(line, "invites: ") {
+				kept = append(kept, line)
+			}
+		}
+		return strings.Join(kept, "\n")
+	}
+	before := strip(userOneDump(t, e.d))
+	rec := e.as(c1, "POST", "/settings/users/2/delete", url.Values{"confirm": {"Second"}})
+	mustContain(t, e.usersFollow(t, rec, c1).Body.String(), "Second and all their data were deleted.")
+	walked := 0
+	for _, p := range e.srv.mux.patterns {
+		method, path := routeTarget(p, f)
+		if method != http.MethodGet || publicPatterns[p] || p == calendarPattern {
+			continue
+		}
+		rec := e.as(c2, method, path, nil)
+		walked++
+		if rec.Code != http.StatusSeeOther || !strings.HasPrefix(rec.Header().Get("Location"), "/login") {
+			t.Errorf("%s with the deleted user's session: %d %q", p, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+	if walked < 40 {
+		t.Fatalf("walked only %d GET routes", walked)
+	}
+	assertDumpsEqual(t, before, strip(userOneDump(t, e.d)), "deleting user 2")
+	tables, err := e.d.Query(`SELECT m.name FROM sqlite_master m JOIN pragma_table_info(m.name) p
+		WHERE m.type = 'table' AND p.name = 'user_id' ORDER BY m.name`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for tables.Next() {
+		var n string
+		if err := tables.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, n)
+	}
+	if err := tables.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if len(names) < 5 {
+		t.Fatalf("only %v carry a user_id", names)
+	}
+	for _, n := range names {
+		var c int
+		if err := e.d.QueryRow(`SELECT COUNT(*) FROM "` + n + `" WHERE user_id = 2`).Scan(&c); err != nil || c != 0 {
+			t.Errorf("%s: %d rows of user 2 left (%v)", n, c, err)
+		}
+	}
+	// the invite user 2 came through stays used, without its user
+	var used, usedBy int
+	if err := e.d.QueryRow(`SELECT COUNT(used_at), COUNT(used_by) FROM invites`).Scan(&used, &usedBy); err != nil || used != 1 || usedBy != 0 {
+		t.Errorf("invites: %d used, %d with a user (%v), want 1 and 0", used, usedBy, err)
+	}
+	for _, q := range []string{`SELECT COUNT(*) FROM users WHERE id = 2`, `SELECT COUNT(*) FROM settings WHERE key GLOB 'u.2.*'`,
+		`SELECT COUNT(*) FROM sessions WHERE user_id = 2`, `SELECT COUNT(*) FROM jobs WHERE json_extract(payload_json, '$.user_id') = 2`} {
+		var c int
+		if err := e.d.QueryRow(q).Scan(&c); err != nil || c != 0 {
+			t.Errorf("%s: %d (%v)", q, c, err)
+		}
+	}
 }
