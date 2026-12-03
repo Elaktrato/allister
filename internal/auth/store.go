@@ -15,6 +15,7 @@ import (
 const (
 	ModeOpen     = "open"
 	ModePassword = "password"
+	ModeAccounts = "accounts"
 )
 
 const (
@@ -72,7 +73,9 @@ func NewStore(db *sql.DB, st SettingsStore, perUser func(userID int64) SettingsS
 
 func (s *Store) stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
-// Mode returns "open" (the default) or "password".
+// Mode returns "open" (the default), "password" or "accounts". Any other
+// stored value is an error, which the web guard answers with 503 (fail
+// closed).
 func (s *Store) Mode(ctx context.Context) (string, error) {
 	v, ok, err := s.set.Get(ctx, keyMode)
 	if err != nil {
@@ -83,6 +86,8 @@ func (s *Store) Mode(ctx context.Context) (string, error) {
 		return ModeOpen, nil
 	case v == ModePassword:
 		return ModePassword, nil
+	case v == ModeAccounts:
+		return ModeAccounts, nil
 	}
 	return "", fmt.Errorf("auth: unknown access mode %q", v)
 }
@@ -114,15 +119,22 @@ func (s *Store) CheckUser(ctx context.Context, userID int64, pw string) bool {
 
 // EnablePassword stores the password on the owner and switches to password
 // mode with a new calendar token. It refuses while the lock is already on
-// (use ChangePassword).
+// (use ChangePassword) and in Accounts mode (ErrAlreadyEnabled), and while
+// users other than the owner exist (ErrOtherUsers, left over from a reset in
+// Accounts mode): the password lock is single-user.
 func (s *Store) EnablePassword(ctx context.Context, pw string) error {
 	if err := CheckNewPassword(pw); err != nil {
 		return err
 	}
 	if m, err := s.Mode(ctx); err != nil {
 		return err
-	} else if m == ModePassword {
+	} else if m == ModePassword || m == ModeAccounts {
 		return ErrAlreadyEnabled
+	}
+	if n, err := s.UserCount(ctx); err != nil {
+		return err
+	} else if n > 1 {
+		return ErrOtherUsers
 	}
 	enc, err := HashPassword(pw)
 	if err != nil {
@@ -182,17 +194,29 @@ func (s *Store) ChangePassword(ctx context.Context, userID int64, current, next,
 	return tx.Commit()
 }
 
-// Disable switches back to open mode after checking current.
+// Disable switches back to open mode after checking current. In Accounts
+// mode it is DisableAccounts to Open, with its rules (only while the admin is
+// the only user).
 func (s *Store) Disable(ctx context.Context, current string) error {
+	if m, err := s.Mode(ctx); err != nil {
+		return err
+	} else if m == ModeAccounts {
+		return s.DisableAccounts(ctx, current, ModeOpen, "")
+	}
 	if !s.Check(ctx, current) {
 		return ErrWrongPassword
 	}
 	return s.Reset(ctx)
 }
 
-// Reset switches to open mode without a password check (the reset variable):
-// the password, all sessions and every user's calendar token are gone. An
-// error means the reset is incomplete: the instance may already be open.
+// Reset switches to open mode without a password check (the reset variable,
+// in any mode): the owner's password, all sessions and every user's calendar
+// token are gone and pending invites are cancelled. Other users (Accounts
+// mode) keep their accounts, data and passwords; their data is unreachable
+// in Open mode and they can log in again once Accounts mode is switched on.
+// The mode is written first, so a stop part-way leaves the instance open (the
+// reset's purpose); a later switch ends the sessions left. An error means the
+// reset is incomplete: the instance may already be open.
 func (s *Store) Reset(ctx context.Context) error {
 	if err := s.set.Set(ctx, keyMode, ModeOpen); err != nil {
 		return err
@@ -202,7 +226,10 @@ func (s *Store) Reset(ctx context.Context) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = NULL`); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = NULL WHERE id = ?`, OwnerID); err != nil {
+		return err
+	}
+	if err := s.cancelInvites(ctx, tx); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions`); err != nil {

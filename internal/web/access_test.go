@@ -458,6 +458,30 @@ func TestUnknownModeFailsClosed(t *testing.T) {
 	}
 }
 
+// TestAccountsModeIsLocked: the Accounts mode is a locked mode for the
+// guard (fail closed): nothing protected is served without a session or a
+// calendar token; a session is served as its user.
+func TestAccountsModeIsLocked(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if err := settings.New(e.d).Set(ctx, "access.mode", auth.ModeAccounts); err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.serve(htmlReq("/anime")); rec.Code != http.StatusSeeOther || !strings.HasPrefix(rec.Header().Get("Location"), "/login") {
+		t.Errorf("no session: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if rec := e.serve(httptest.NewRequest("GET", "/calendar.ics", nil)); rec.Code != http.StatusUnauthorized {
+		t.Errorf("calendar without token: %d", rec.Code)
+	}
+	tok, err := e.acc.CreateSession(ctx, auth.OwnerID, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.serve(withCookie(htmlReq("/anime"), &http.Cookie{Name: sessionCookieName, Value: tok})); rec.Code != http.StatusOK {
+		t.Errorf("with session: %d", rec.Code)
+	}
+}
+
 func TestLoginThrottle(t *testing.T) {
 	e := newEnv(t)
 	e.lock(t)
