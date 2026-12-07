@@ -362,3 +362,33 @@ func TestAppearanceForWithoutUserFailsClosed(t *testing.T) {
 		t.Fatalf("a public page's link %q, want the admin's version %s", link, v)
 	}
 }
+
+// TestAppearanceStylesheetFallsBackToTheAdmins: a request whose session
+// cookie is invalid, expired (the user is gone) or stale in Open mode gets
+// the admin's stylesheet, never a 5xx.
+func TestAppearanceStylesheetFallsBackToTheAdmins(t *testing.T) {
+	e := newEnv(t)
+	if err := e.srv.appearances.For(1).SetPreset(context.Background(), "sand"); err != nil {
+		t.Fatal(err)
+	}
+	adminCSS := string(appearance.CSS(appearance.Config{Preset: "sand"}, nil))
+	check := func(name string, c *http.Cookie) {
+		t.Helper()
+		r := httptest.NewRequest("GET", "/appearance.css", nil)
+		r.AddCookie(c)
+		rec := e.serve(r)
+		if rec.Code != 200 || rec.Body.String() != adminCSS {
+			t.Errorf("%s: %d, admin's stylesheet %v", name, rec.Code, rec.Body.String() == adminCSS)
+		}
+	}
+	// Open mode with a stale cookie
+	check("open mode, stale cookie", &http.Cookie{Name: sessionCookieName, Value: "stale"})
+	// a locked instance: an invalid cookie and one of a deleted user
+	e.accounts(t)
+	id, anna := e.anna(t)
+	check("locked, invalid cookie", &http.Cookie{Name: sessionCookieName, Value: "invalid"})
+	if err := e.acc.DeleteUser(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	check("locked, deleted user's cookie", anna)
+}
