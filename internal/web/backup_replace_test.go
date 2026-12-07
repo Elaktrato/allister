@@ -275,3 +275,44 @@ func TestRestoreReplaceHoldsTheBackups(t *testing.T) {
 		t.Fatalf("rescheduled %d times after the replace, want 1", f.rescheds)
 	}
 }
+
+// A runner stopped between the confirmation and the replace (the user is
+// being deleted) leaves no pending upload on disk.
+func TestRestoreReplaceStoppedRunnerRemovesThePendingUpload(t *testing.T) {
+	e, data := replaceFixture(t)
+	f := &fakeBackups{set: e.set, holdErr: autobackup.ErrStopped}
+	e.srv.deps.Backups = runnersOf(f)
+	var safety safetyFake
+	safety.install(t, e)
+	token := confirmToken(t, e.replaceUpload(t, data).Body.String())
+	rec := e.do("POST", "/settings/backup/restore/replace", url.Values{"token": {token}}, false)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	if left := e.tmpFiles(t); len(left) != 0 {
+		t.Fatalf("temp files left: %v", left)
+	}
+	if safety.calls != 0 {
+		t.Fatalf("safety backup written %d times", safety.calls)
+	}
+}
+
+// dropPendingReplaces of user 1 never matches user 11's files.
+func TestDropPendingReplacesKeepsOtherUsersFiles(t *testing.T) {
+	e := newEnv(t)
+	tok := strings.Repeat("a", 32)
+	tmp := filepath.Join(e.srv.deps.DataDir, "tmp")
+	if err := os.MkdirAll(tmp, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{1, 11} {
+		if err := os.WriteFile(e.srv.pendingReplace(id, tok), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.srv.dropPendingReplaces(1)
+	left := e.tmpFiles(t)
+	if want := filepath.Base(e.srv.pendingReplace(11, tok)); len(left) != 1 || left[0] != want {
+		t.Fatalf("left %v, want only %s", left, want)
+	}
+}

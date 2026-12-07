@@ -287,12 +287,17 @@ func (s *server) postUserDelete(w http.ResponseWriter, r *http.Request) {
 		s.deps.UserDeleting(context.WithoutCancel(r.Context()), u.ID)
 	}
 	err := s.deps.Access.DeleteUser(r.Context(), u.ID)
+	if err != nil && s.deps.UserDeleting != nil {
+		// the user stays, but their runner is stopped already
+		log.Printf("users: deleting user %d failed after their backup runner stopped: %v", u.ID, err)
+	}
 	switch {
 	case errors.Is(err, auth.ErrNoUser), errors.Is(err, auth.ErrAdminUser):
 		s.usersNotFound(w, r)
 	case err != nil:
 		s.internalError(w, r, err)
 	default:
+		s.dropPendingReplaces(u.ID)
 		if s.deps.UserDeleted != nil {
 			// the clean-up outside the database finishes even if the
 			// admin's browser goes away

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -430,5 +431,29 @@ func TestUserDeletedHookRuns(t *testing.T) {
 	want := []string{fmt.Sprintf("deleting %d (row true, live true)", id), fmt.Sprintf("deleted %d (row false)", id)}
 	if !slices.Equal(order, want) {
 		t.Fatalf("hooks ran %q, want %q", order, want)
+	}
+}
+
+// A deleted user's pending replace upload goes with them; another user's
+// stays.
+func TestUserDeleteDropsThePendingReplace(t *testing.T) {
+	e := newEnv(t)
+	a := e.accounts(t)
+	id, _ := e.anna(t)
+	tok := strings.Repeat("b", 32)
+	if err := os.MkdirAll(filepath.Join(e.srv.deps.DataDir, "tmp"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, uid := range []int64{id, 1} {
+		if err := os.WriteFile(e.srv.pendingReplace(uid, tok), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rec := e.secDo("POST", "/settings/users/2/delete", url.Values{"confirm": {"Anna"}}, a); rec.Code != http.StatusSeeOther {
+		t.Fatalf("delete: %d", rec.Code)
+	}
+	left := e.tmpFiles(t)
+	if want := filepath.Base(e.srv.pendingReplace(1, tok)); len(left) != 1 || left[0] != want {
+		t.Fatalf("left %v, want only %s", left, want)
 	}
 }

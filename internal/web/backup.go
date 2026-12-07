@@ -538,7 +538,9 @@ func (s *server) postBackupReplace(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := b.Hold(); errors.Is(err, autobackup.ErrStopped) {
+			// the user is being deleted: nothing will confirm this upload
 			_ = f.Close()
+			_ = os.Remove(path)
 			refuse(http.StatusUnprocessableEntity, noSafetyBackup)
 			return
 		} else if err != nil {
