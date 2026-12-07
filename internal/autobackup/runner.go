@@ -93,6 +93,7 @@ type Runner struct {
 	parts   map[string]int  // .part files WriteLocal is writing now
 	upBusy  bool            // an upload runs
 	upNext  string          // the newest backup waiting for the upload
+	upName  string          // the backup uploading now
 
 	stateMu sync.Mutex // serialises read-modify-write of the stored state
 	uploads sync.WaitGroup
@@ -472,15 +473,19 @@ func (r *Runner) uploadContext(ctx context.Context) context.Context {
 
 // queueUpload uploads name, one upload at a time: while one runs, name waits
 // and replaces an older backup that is still waiting (only the newest
-// matters).
+// matters). A name that is uploading now or already waiting is ignored.
 func (r *Runner) queueUpload(ctx context.Context, name string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if name == r.upName || name == r.upNext {
+		return
+	}
 	if r.upBusy {
 		r.upNext = name
 		return
 	}
 	r.upBusy = true
+	r.upName = name
 	r.uploads.Add(1)
 	go r.uploadLoop(ctx, name)
 }
@@ -496,9 +501,11 @@ func (r *Runner) uploadLoop(ctx context.Context, name string) {
 		r.upNext = ""
 		if next == "" || ctx.Err() != nil {
 			r.upBusy = false
+			r.upName = ""
 			r.mu.Unlock()
 			return
 		}
+		r.upName = next
 		r.mu.Unlock()
 		name = next
 	}

@@ -581,3 +581,27 @@ func TestRunKeepsPartFilesBeingWritten(t *testing.T) {
 		t.Fatalf("WriteLocal = %q, %v", res.name, res.err)
 	}
 }
+
+// Run's resumeUpload may see the pending upload of a backup BackupNow has
+// already queued: the same file must not upload twice.
+func TestResumeUploadAfterBackupNowDoesNotUploadTwice(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	store := newStore(t)
+	up := &fakeUploader{release: make(chan struct{})}
+	clk := &clock{t: time.Date(2026, 11, 30, 3, 30, 0, 0, time.UTC)}
+	r := New(Deps{UserID: 1, Dir: t.TempDir(), Settings: store, Write: writeBytes, Upload: up, Now: clk.Now})
+	if err := r.BackupNow(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.resumeUpload(ctx) // the state still names the file as pending
+	r.queueUpload(ctx, "allister-backup-20261130-033000.zip")
+	close(up.release)
+	waitFor(t, func() bool { st, _ := store.BackupState(ctx); return st.Upload == settings.BackupUploadOK })
+	r.uploads.Wait()
+	up.mu.Lock()
+	defer up.mu.Unlock()
+	if !slices.Equal(up.got, []string{"allister-backup-20261130-033000.zip"}) {
+		t.Fatalf("uploaded %v", up.got)
+	}
+}
