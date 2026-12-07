@@ -90,11 +90,12 @@ func inviteGone(st auth.InviteStatus) (string, int) {
 // unknown token keeps its count (a failed attempt, so tokens cannot be
 // guessed faster than passwords) and the not-valid page, an expired, used
 // or cancelled one its own page; then ok is false. A usable invite takes its
-// count back. The count is taken before the read (Throttle.Attempt), so
+// count back. The count is taken before the read (Throttle.AttemptAt), so
 // parallel guesses cannot exceed the limit.
 func (s *server) inviteCheck(w http.ResponseWriter, r *http.Request, token string) (ok bool) {
 	addr := auth.ClientAddr(r, s.deps.TrustedProxies)
-	if wait := s.throttle.Attempt(addr); wait > 0 {
+	wait, attemptAt := s.throttle.AttemptAt(addr)
+	if wait > 0 {
 		if s.refusals.first(addr, s.now(), wait) {
 			log.Printf("invite: refused from %s: too many failed attempts", logSafe(addr))
 		}
@@ -104,14 +105,14 @@ func (s *server) inviteCheck(w http.ResponseWriter, r *http.Request, token strin
 	}
 	st, err := s.inviteState(r.Context(), token)
 	if err != nil {
-		s.throttle.Forgive(addr)
+		s.throttle.ForgiveAt(addr, attemptAt)
 		inviteFailed(w, err)
 		return false
 	}
 	if st == auth.InviteUnknown {
 		log.Printf("invite: unknown invite link from %s", logSafe(addr))
 	} else {
-		s.throttle.Forgive(addr)
+		s.throttle.ForgiveAt(addr, attemptAt)
 	}
 	if st != auth.InviteValid {
 		msg, code := inviteGone(st)

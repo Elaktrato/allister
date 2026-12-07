@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/allister/allister/internal/settings"
 )
@@ -474,4 +475,50 @@ func TestAccountsSwitchesWriteTheModeLast(t *testing.T) {
 			t.Error("current session ended")
 		}
 	})
+}
+
+// TestEnableAccountsWaitsForModeMu: EnableAccounts holds modeMu for its whole
+// run, like DisableAccounts, so it cannot interleave with another switch. In
+// Accounts mode its answer (ErrAlreadyEnabled) is fast, so any delay is the
+// lock.
+func TestEnableAccountsWaitsForModeMu(t *testing.T) {
+	s, _, _ := newStore(t)
+	toAccounts(t, s)
+	s.modeMu.Lock()
+	done := make(chan error, 1)
+	go func() { done <- s.EnableAccounts(bg, "Admin", adminPW, "") }()
+	select {
+	case err := <-done:
+		t.Fatalf("EnableAccounts returned while modeMu was held: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	s.modeMu.Unlock()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrAlreadyEnabled) {
+			t.Fatalf("EnableAccounts = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("EnableAccounts did not finish after modeMu was released")
+	}
+}
+
+// TestEnableAccountsCancelsLeftoverInvites: an invite left pending from
+// before a reset is cancelled when Accounts mode is switched on again.
+func TestEnableAccountsCancelsLeftoverInvites(t *testing.T) {
+	s, _, d := newStore(t)
+	addInvite(t, d, 7, "2099-01-01T00:00:00Z", nil, nil)
+	toAccounts(t, s)
+	if used, cancelled := inviteStamps(t, d, 7); used != "" || cancelled == "" {
+		t.Fatalf("used %q cancelled %q: the leftover invite is not cancelled", used, cancelled)
+	}
+	plain := string(rune('a' + 7))
+	if st := stateOf(t, s, plain); st != InviteCancelled {
+		t.Fatalf("state = %v, want cancelled", st)
+	}
+	_, err := s.AcceptInvite(bg, plain, "Anna", "a long enough password")
+	var ie *InviteError
+	if !errors.As(err, &ie) || ie.Status != InviteCancelled {
+		t.Fatalf("AcceptInvite = %v, want the cancelled answer", err)
+	}
 }

@@ -5,44 +5,72 @@ import (
 	"time"
 )
 
-// TestThrottleForgive: Forgive removes exactly the most recent recorded
-// attempt of a key (normalised like Attempt, IPv6 per /64) and is a no-op
-// without one; a wait lifts once the count is below the limit (the
-// throttle keeps at most the limit's number of attempts per key).
+// TestThrottleForgive: ForgiveAt removes exactly the recorded attempt of a
+// key (normalised like Attempt, IPv6 per /64) and is a no-op without one; a
+// wait lifts once the count is below the limit.
 func TestThrottleForgive(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	th := NewThrottle(3, time.Hour, func() time.Time { return now })
-	th.Forgive("192.0.2.1") // nothing recorded: no-op
+	th.ForgiveAt("192.0.2.1", now) // nothing recorded: no-op
+	var ats []time.Time
 	for i := 0; i < 3; i++ {
-		if w := th.Attempt("192.0.2.1"); w != 0 {
+		w, at := th.AttemptAt("192.0.2.1")
+		if w != 0 {
 			t.Fatalf("attempt %d waits %v", i, w)
 		}
+		ats = append(ats, at)
 		now = now.Add(time.Minute)
 	}
 	if th.Wait("192.0.2.1") == 0 {
 		t.Fatal("not waiting at the limit")
 	}
-	th.Forgive("192.0.2.1")
+	th.ForgiveAt("192.0.2.1", ats[2])
 	if th.Wait("192.0.2.1") != 0 {
 		t.Fatal("still waiting below the limit")
 	}
-	if n := len(th.fails[key("192.0.2.1")]); n != 2 {
-		t.Fatalf("%d attempts left, want 2", n)
-	}
-	// the most recent one went: the oldest still expires first
-	if got := th.fails[key("192.0.2.1")]; !got[0].Equal(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)) || !got[1].Equal(got[0].Add(time.Minute)) {
+	if got := th.fails[key("192.0.2.1")]; len(got) != 2 || !got[0].Equal(ats[0]) || !got[1].Equal(ats[1]) {
 		t.Fatalf("kept %v", got)
 	}
-	// keys are normalised: another address of the same /64
+	// others are untouched
+	th.ForgiveAt("192.0.2.2", ats[0])
+	if n := len(th.fails[key("192.0.2.1")]); n != 2 {
+		t.Fatalf("another key's ForgiveAt changed this one: %d", n)
+	}
+}
+
+// TestForgiveAtRemovesOwnAttempt: ForgiveAt removes the attempt AttemptAt
+// recorded, not whichever is most recent, so concurrent requests of one
+// address cannot take each other's counts back; a pruned stamp is a no-op.
+func TestForgiveAtRemovesOwnAttempt(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	th := NewThrottle(5, time.Hour, func() time.Time { return now })
+	wait, at0 := th.AttemptAt("192.0.2.1")
+	if wait != 0 || !at0.Equal(now) {
+		t.Fatalf("first attempt: wait %v at %v", wait, at0)
+	}
+	now = now.Add(time.Minute)
+	_, at1 := th.AttemptAt("192.0.2.1")
+	th.ForgiveAt("192.0.2.1", at0)
+	if got := th.fails[key("192.0.2.1")]; len(got) != 1 || !got[0].Equal(at1) {
+		t.Fatalf("kept %v, want only %v", got, at1)
+	}
+	// a stamp that is no longer there changes nothing
+	th.ForgiveAt("192.0.2.1", at0)
+	th.ForgiveAt("192.0.2.9", at1)
+	if got := th.fails[key("192.0.2.1")]; len(got) != 1 {
+		t.Fatalf("no-op forgive changed %v", got)
+	}
+	// a waiting attempt records nothing and returns the zero time
+	small := NewThrottle(1, time.Hour, func() time.Time { return now })
+	small.AttemptAt("192.0.2.2")
+	if w, at := small.AttemptAt("192.0.2.2"); w == 0 || !at.IsZero() {
+		t.Fatalf("waiting attempt: %v %v", w, at)
+	}
+	// IPv6 keys are normalised
 	th6 := NewThrottle(5, time.Hour, func() time.Time { return now })
-	th6.Fail("2001:db8:1:2::1")
-	th6.Forgive("2001:db8:1:2::ff")
+	_, at6 := th6.AttemptAt("2001:db8:1:2::1")
+	th6.ForgiveAt("2001:db8:1:2::ff", at6)
 	if len(th6.fails) != 0 {
 		t.Fatalf("IPv6 /64 not forgiven: %v", th6.fails)
-	}
-	// others are untouched
-	th.Forgive("192.0.2.2")
-	if n := len(th.fails[key("192.0.2.1")]); n != 2 {
-		t.Fatalf("another key's Forgive changed this one: %d", n)
 	}
 }

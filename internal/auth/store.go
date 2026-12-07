@@ -55,7 +55,7 @@ type Store struct {
 	perUser func(userID int64) SettingsStore
 	now     func() time.Time
 	// modeMu serialises DisableAccounts (from its check that the admin is
-	// alone to its mode write) with creating users.
+	// alone to its mode write) and EnableAccounts with creating users.
 	modeMu sync.Mutex
 }
 

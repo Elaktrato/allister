@@ -27,11 +27,15 @@ var (
 // is fixed: username must be the same in any case (ErrBadUsername) and the
 // stored spelling stays; otherwise username is stored as typed
 // (ErrUsernameTaken when a left-over user has it). Users left over from a
-// reset may exist; they can log in again once the mode is on.
+// reset may exist; they can log in again once the mode is on, and invites
+// left pending from before are cancelled in the same transaction as the
+// username. It holds modeMu for its whole run, like DisableAccounts.
 func (s *Store) EnableAccounts(ctx context.Context, username, password, keepToken string) error {
 	if err := ValidUsername(username); err != nil {
 		return err
 	}
+	s.modeMu.Lock()
+	defer s.modeMu.Unlock()
 	mode, err := s.Mode(ctx)
 	if err != nil {
 		return err
@@ -79,7 +83,8 @@ func (s *Store) EnableAccounts(ctx context.Context, username, password, keepToke
 	return s.set.Set(ctx, keyMode, ModeAccounts)
 }
 
-// adminTx runs change and stores the admin's username in one transaction.
+// adminTx runs change, cancels pending invites and stores the admin's
+// username in one transaction.
 func (s *Store) adminTx(ctx context.Context, username string, change func(tx *sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -87,6 +92,9 @@ func (s *Store) adminTx(ctx context.Context, username string, change func(tx *sq
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err := change(tx); err != nil {
+		return err
+	}
+	if err := s.cancelInvites(ctx, tx); err != nil {
 		return err
 	}
 	var stored sql.NullString

@@ -92,9 +92,9 @@ func TestUsernameUniqueIgnoresCase(t *testing.T) {
 // is purged explicitly when a user is deleted), each with its reason.
 var instanceTables = map[string]string{
 	"users":             "the root",
-	"settings":          "keys are u.<id>.<key>; the purge deletes them by prefix",
-	"jobs":              "user is in the payload; the purge deletes them",
-	"progress_upgrades": "instance-wide upgrade bookkeeping",
+	"settings":          "user keys are u.<id>.<key> and PurgeUserTx deletes them by prefix; the only instance key is access.mode",
+	"jobs":              "the user is in the payload, not a column; PurgeUserTx deletes the user's jobs by payload user_id",
+	"progress_upgrades": "records which plugin progress upgrades ran on this database, for every user; a deleted user leaves it unchanged",
 	"user_ids":          "the highest user id ever given out; it must outlive deleted users",
 	"goose_db_version":  "migration bookkeeping",
 	"sqlite_sequence":   "SQLite internals",
@@ -165,4 +165,30 @@ func queryStrings(t *testing.T, d *sql.DB, q string, args ...any) []string {
 		t.Fatal(err)
 	}
 	return out
+}
+
+// TestInstanceTablesAreReasoned: every listed instance table exists in the
+// latest schema, has no user_id column and carries a reason.
+func TestInstanceTablesAreReasoned(t *testing.T) {
+	d, err := Open(tempPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	existing := map[string]bool{}
+	for _, n := range queryStrings(t, d, `SELECT name FROM sqlite_master WHERE type = 'table'`) {
+		existing[n] = true
+	}
+	for tbl, reason := range instanceTables {
+		if strings.TrimSpace(reason) == "" {
+			t.Errorf("instance table %s has no reason", tbl)
+		}
+		if !existing[tbl] {
+			t.Errorf("instance table %s is not in the latest schema: remove it from instanceTables", tbl)
+			continue
+		}
+		if cols := queryStrings(t, d, `SELECT name FROM pragma_table_info(?) WHERE name = 'user_id'`, tbl); len(cols) > 0 {
+			t.Errorf("instance table %s has a user_id column: it is scoped, not instance-wide", tbl)
+		}
+	}
 }

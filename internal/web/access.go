@@ -341,13 +341,13 @@ func (s *server) getLogin(w http.ResponseWriter, r *http.Request) {
 // password (Accounts mode: every refusal reads the same, whether the
 // username exists or not). The client address may try loginMaxFailures
 // times per loginWindow; while it waits even the right password is refused.
-// Each attempt is checked and counted in one step (Throttle.Attempt) before
+// Each attempt is checked and counted in one step (Throttle.AttemptAt) before
 // the slow check, so parallel guesses cannot exceed the limit; a success
 // clears the count and replaces the session the browser presented. A failed
 // attempt is logged with the address, never with the password; a throttled
 // address once per wait. The throttle counts by address only, so trying
 // many usernames from one address is limited too; in Accounts mode a
-// success takes back only its own attempt (Throttle.Forgive).
+// success takes back only its own attempt (Throttle.ForgiveAt).
 func (s *server) postLogin(w http.ResponseWriter, r *http.Request) {
 	if locked, ok := s.publicLocked(w, r); !ok {
 		return
@@ -375,7 +375,8 @@ func (s *server) postLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	accounts := mode == auth.ModeAccounts
 	addr := auth.ClientAddr(r, s.deps.TrustedProxies)
-	if wait := s.throttle.Attempt(addr); wait > 0 {
+	wait, attemptAt := s.throttle.AttemptAt(addr)
+	if wait > 0 {
 		if s.refusals.first(addr, s.now(), wait) {
 			log.Printf("login: refused from %s: too many failed attempts", logSafe(addr))
 		}
@@ -408,7 +409,7 @@ func (s *server) postLogin(w http.ResponseWriter, r *http.Request) {
 		// own attempt, while earlier failures stay counted (a user could
 		// otherwise guess at another account, log in as themselves and
 		// start over)
-		s.throttle.Forgive(addr)
+		s.throttle.ForgiveAt(addr, attemptAt)
 	} else {
 		// the one password is the owner's: knowing it ends the wait
 		s.throttle.Reset(addr)
