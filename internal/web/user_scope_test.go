@@ -20,6 +20,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1666,4 +1667,174 @@ func TestFlashIsTheUsers(t *testing.T) {
 	loc, _, _ = strings.Cut(loc, "#")
 	mustNotContain(t, e.as(c2, "GET", loc, nil).Body.String(), "Backup written", "data-notice")
 	mustContain(t, e.as(c1, "GET", loc, nil).Body.String(), "Backup written")
+}
+
+// userOneDumpWithout is userOneDump without user uid's own row in users (a
+// password change rewrites that row; it is not user 1's).
+func userOneDumpWithout(t *testing.T, d *sql.DB, uid int64) string {
+	t.Helper()
+	prefix := "users: id=" + strconv.FormatInt(uid, 10) + " "
+	var keep []string
+	for _, l := range strings.Split(userOneDump(t, d), "\n") {
+		if !strings.HasPrefix(l, prefix) {
+			keep = append(keep, l)
+		}
+	}
+	return strings.Join(keep, "\n")
+}
+
+// userOnePages are the pages user 1 looks at; each must render the same
+// before and after user 2 changes their own settings.
+var userOnePages = []string{
+	"/", "/book", "/tv", "/calendar", "/stats", "/settings", "/settings/plugins", "/settings/plugins/book",
+	"/settings/plugins/tv", "/settings/appearance", "/settings/notify", "/settings/backup", "/settings/security",
+	"/appearance.css", "/manifest.webmanifest",
+}
+
+func (e *env) pagesOf(t *testing.T, c *http.Cookie, paths []string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, p := range paths {
+		rec := e.as(c, "GET", p, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d", p, rec.Code)
+		}
+		out[p] = rec.Body.String()
+	}
+	return out
+}
+
+// TestUserTwoOwnsTheirSettings: user 2, made through the real invite flow,
+// changes every one of their own settings through the real forms. After
+// each change user 1's rows and pages are exactly as before, and the change
+// took effect for user 2.
+func TestUserTwoOwnsTheirSettings(t *testing.T) {
+	e, runners, _, c1, c2 := backupUsersEnv(t)
+	ctx := context.Background()
+	// user 1 has settings of their own that user 2's changes must not touch
+	for _, s := range []struct {
+		path string
+		form url.Values
+	}{
+		{"/settings/plugins/tvdata/key", url.Values{"key": {"u1-key"}}},
+		{"/settings/appearance/preset", url.Values{"preset": {"paper"}}},
+		{"/settings/time-zone", url.Values{"time_zone": {"Europe/Berlin"}}},
+	} {
+		if rec := e.as(c1, "POST", s.path, s.form); rec.Code != http.StatusSeeOther {
+			t.Fatalf("user 1's %s: %d %s", s.path, rec.Code, rec.Body.String())
+		}
+	}
+	before := userOneDumpWithout(t, e.d, 2)
+	pages := e.pagesOf(t, c1, userOnePages)
+	runners.asked = nil
+	r1rescheds, r1now := runners.get(1).rescheds, runners.get(1).now
+	after := func(what string) {
+		t.Helper()
+		runners.mu.Lock()
+		asked := runners.asked
+		runners.mu.Unlock()
+		if slices.Contains(asked, 1) {
+			t.Fatalf("user 2's %s asked for the admin's backup runner: %v", what, asked)
+		}
+		assertDumpsEqual(t, before, userOneDumpWithout(t, e.d, 2), what)
+		for p, got := range e.pagesOf(t, c1, userOnePages) {
+			if got != pages[p] {
+				t.Fatalf("after %s user 1's %s changed", what, p)
+			}
+		}
+		runners.mu.Lock()
+		runners.asked = nil
+		runners.mu.Unlock()
+	}
+	post := func(what, path string, form url.Values) {
+		t.Helper()
+		if rec := e.as(c2, "POST", path, form); rec.Code != http.StatusSeeOther {
+			t.Fatalf("user 2's %s: %d %s", what, rec.Code, rec.Body.String())
+		}
+		after(what)
+	}
+
+	post("plugin switch", "/settings/plugins/book", url.Values{"enabled": {"0"}})
+	post("API key", "/settings/plugins/tvdata/key", url.Values{"key": {"u2-key"}})
+	post("theme", "/settings/appearance/preset", url.Values{"preset": {"sand"}})
+	if rec := e.uploadFont("Theirs", "t.woff2", testWoff2(t), "Cookie", c2.String()); rec.Code != http.StatusSeeOther {
+		t.Fatalf("user 2's font upload: %d %s", rec.Code, rec.Body.String())
+	}
+	after("font upload")
+	fonts2, err := e.srv.appearances.For(2).Fonts().List(ctx)
+	if err != nil || len(fonts2) != 1 {
+		t.Fatalf("user 2's fonts %v %v", fonts2, err)
+	}
+	post("font choice", "/settings/appearance/font", url.Values{"font": {"upload-" + itoa64(fonts2[0].ID)}, "scale": {"large"}})
+	post("notification target", "/settings/notify/target", gotifyForm("https://push.example.com", "u2-push-token"))
+	post("notification switches", "/settings/notify/types", url.Values{"import": {"1"}, "backup": {"1"}})
+	post("backup schedule", "/settings/backup/schedule", url.Values{"enabled": {"1"}, "frequency": {"daily"}, "weekday": {"0"}, "time": {"04:00"}, "keep": {"3"}})
+	post("backup target", "/settings/backup/target", davTargetForm("https://dav.example.com", "u2-dav-secret"))
+	post("time zone", "/settings/time-zone", url.Values{"time_zone": {"Asia/Tokyo"}})
+	post("list paging", "/settings/list-paging", url.Values{"list_paging": {"pages"}})
+	post("title language", "/settings/plugins/tv/title-language", url.Values{"title_lang": {"original"}})
+	post("calendar link", "/settings/security/calendar", url.Values{})
+	next := "second's brand new password"
+	post("password", "/settings/security/password", url.Values{"current": {annaPassword}, "new": {next}, "confirm": {next}})
+
+	// every change is user 2's own
+	if e.reg.For(2).IsEnabled("book") || !e.reg.For(1).IsEnabled("book") {
+		t.Fatal("the book switch is not user 2's own")
+	}
+	mustNotContain(t, e.as(c2, "GET", "/", nil).Body.String(), `href="/book"`)
+	if rec := e.as(c2, "GET", "/book", nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("user 2's /book: %d", rec.Code)
+	}
+	mustContain(t, pages["/"], `href="/book"`)
+	s2 := e.setStore.For(2)
+	if k, _ := s2.SourceKey(ctx, "tvdata"); k != "u2-key" {
+		t.Fatalf("user 2's key %q", k)
+	}
+	_, v1 := e.srv.appearances.For(1).Stylesheet(ctx)
+	if _, v2 := e.srv.appearances.For(2).Stylesheet(ctx); v1 == v2 {
+		t.Fatal("user 2's appearance is user 1's")
+	}
+	css2 := e.as(c2, "GET", "/appearance.css", nil).Body.String()
+	mustContain(t, css2, "/fonts/"+fonts2[0].File)
+	mustNotContain(t, pages["/appearance.css"], "/fonts/"+fonts2[0].File)
+	mustNotContain(t, pages["/settings/appearance"], "Theirs")
+	if nc, err := s2.NotifyConfig(ctx); err != nil || nc.Target != "gotify" || !nc.Import || !nc.Backup || nc.Release {
+		t.Fatalf("user 2's notifications %+v %v", nc, err)
+	}
+	if bc, err := s2.BackupConfig(ctx); err != nil || !bc.Enabled || bc.Hour != 4 || bc.Keep != 3 || bc.Target != settings.BackupTargetWebDAV {
+		t.Fatalf("user 2's backups %+v %v", bc, err)
+	}
+	if tz := s2.TimeZoneName(ctx); tz != "Asia/Tokyo" {
+		t.Fatalf("user 2's time zone %q", tz)
+	}
+	if lp := s2.ListPaging(ctx); lp != "pages" {
+		t.Fatalf("user 2's list paging %q", lp)
+	}
+	if tl := s2.TitleLang(ctx, "tv"); tl != "original" {
+		t.Fatalf("user 2's title language %q", tl)
+	}
+	if r2 := runners.get(2); r2.rescheds == 0 {
+		t.Fatal("user 2's runner was not rescheduled")
+	}
+	if got := runners.get(1); got.rescheds != r1rescheds || got.now != r1now {
+		t.Fatalf("user 2's forms reached the admin's runner: %d reschedules, was %d", got.rescheds, r1rescheds)
+	}
+	var token string
+	if err := e.d.QueryRow(`SELECT value FROM settings WHERE key = 'u.2.access.calendar_token'`).Scan(&token); err != nil {
+		t.Fatal(err)
+	}
+	if uid, ok := e.acc.CheckCalendarToken(ctx, token); !ok || uid != 2 {
+		t.Fatalf("user 2's calendar link is user %d's (%v)", uid, ok)
+	}
+	if got, err := e.acc.Login(ctx, "Second", next); err != nil || got != 2 {
+		t.Fatalf("user 2's login with the new password: %d %v", got, err)
+	}
+	if !e.acc.CheckUser(ctx, auth.OwnerID, testPassword) {
+		t.Fatal("the admin's password changed")
+	}
+	// nothing user 2 did wrote outside u.2.*: user 1's dump holds every other key
+	var stray int
+	if err := e.d.QueryRow(`SELECT COUNT(*) FROM settings WHERE key GLOB 'u.*' AND key NOT GLOB 'u.1.*' AND key NOT GLOB 'u.2.*'`).Scan(&stray); err != nil || stray != 0 {
+		t.Fatalf("settings of other users: %d (%v)", stray, err)
+	}
 }
