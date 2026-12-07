@@ -25,6 +25,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/allister/allister/internal/appearance"
 	"github.com/allister/allister/internal/auth"
 	"github.com/allister/allister/internal/library"
 	"github.com/allister/allister/internal/plugin"
@@ -851,7 +852,7 @@ func TestBackupRoutesAreTheRunnersUser(t *testing.T) {
 }
 
 // TestOwnerOnlyRoutes: the settings phase 1 shares from the owner (the
-// appearance and fonts, the image cleanup and the automatic backups) and
+// image cleanup and the automatic backups) and
 // Settings > Users cannot be
 // reached by another user in Accounts mode: 404, nothing changes.
 func TestOwnerOnlyRoutes(t *testing.T) {
@@ -860,17 +861,12 @@ func TestOwnerOnlyRoutes(t *testing.T) {
 	if rec := e.uploadFont("Mine", "m.woff2", testWoff2(t), "Cookie", c1.String()); rec.Code != 303 {
 		t.Fatalf("the admin's font upload: %d", rec.Code)
 	}
-	font := itoa64(e.fonts(t)[0].ID)
 	c2 := inviteUser(t, e, c1, "Second")
 	before := userOneDump(t, e.d)
-	if rec := e.uploadFont("Theirs", "t.woff2", testWoff2(t), "Cookie", c2.String()); rec.Code != http.StatusNotFound {
-		t.Errorf("font upload as user 2: %d, want 404", rec.Code)
-	}
 	for _, tc := range []struct {
 		target string
 		form   url.Values
 	}{
-		{"/settings/appearance/fonts/" + font + "/delete", url.Values{}},
 		{"/settings/backup/cleanup", url.Values{}},
 		{"/settings/backup/now", url.Values{}},
 		{"/settings/users", url.Values{"username": {"Third"}, "password": {annaPassword}, "confirm": {annaPassword}}},
@@ -899,50 +895,84 @@ func TestOwnerOnlyRoutes(t *testing.T) {
 	}
 }
 
-// TestBackupAppearanceIsTheOwners: the appearance and the uploaded fonts
-// are the owner's (phase-1 carry-over), so another user's download leaves
-// them out and that user's merge restore does not write them.
-func TestBackupAppearanceIsTheOwners(t *testing.T) {
-	e := newEnv(t)
-	if rec := e.uploadFont("Mine", "m.woff2", testWoff2(t)); rec.Code != 303 {
+// TestBackupAppearanceIsTheUsers: each user's backup carries their own
+// appearance and fonts, and a merge restore writes them into the restoring
+// user's account only.
+func TestBackupAppearanceIsTheUsers(t *testing.T) {
+	fe, _, c1 := accountsEnv(t)
+	e := fe.env
+	if rec := e.uploadFont("Mine", "m.woff2", testWoff2(t), "Cookie", c1.String()); rec.Code != 303 {
 		t.Fatal(rec.Code)
 	}
-	if rec := e.do("POST", "/settings/appearance/preset", url.Values{"preset": {"sand"}}, false); rec.Code != 303 {
+	if rec := e.as(c1, "POST", "/settings/appearance/preset", url.Values{"preset": {"sand"}}); rec.Code != 303 {
 		t.Fatal(rec.Code)
 	}
-	owners := e.download(t) // carries the appearance member and the font
-	if head, _, names := backupJSON(t, owners); head["appearance"] == nil || !strings.Contains(strings.Join(names, " "), "fonts/") {
-		t.Fatalf("the owner's backup lacks the appearance: %v", names)
+	c2 := inviteUser(t, e, c1, "Second")
+	if rec := e.as(c2, "POST", "/settings/appearance/preset", url.Values{"preset": {"paper"}}); rec.Code != 303 {
+		t.Fatal(rec.Code)
 	}
-	e.lock(t)
-	e.addUser(t, 2)
-	c2 := e.sessionOf(t, 2)
-	rec := e.as(c2, "GET", "/settings/backup/download", nil)
-	if rec.Code != 200 {
-		t.Fatalf("download as user 2: %d", rec.Code)
+	download := func(c *http.Cookie) []byte {
+		t.Helper()
+		rec := e.as(c, "GET", "/settings/backup/download", nil)
+		if rec.Code != 200 {
+			t.Fatalf("download: %d", rec.Code)
+		}
+		return rec.Body.Bytes()
 	}
-	if head, _, names := backupJSON(t, rec.Body.Bytes()); head["appearance"] != nil || strings.Contains(strings.Join(names, " "), "fonts/") {
-		t.Errorf("user 2's backup holds the owner's appearance: %v %v", head["appearance"], names)
+	owners := download(c1)
+	if head, _, names := backupJSON(t, owners); fmt.Sprint(head["appearance"].(map[string]any)["preset"]) != "sand" || !strings.Contains(strings.Join(names, " "), "fonts/") {
+		t.Fatalf("the admin's backup: %v %v", head["appearance"], names)
 	}
-	// user 2 restores the owner's backup on an installation whose owner has
-	// no appearance of its own: nothing of it lands in the owner's settings
-	// or fonts
-	o := newEnv(t)
-	o.lock(t)
-	o.addUser(t, 2)
-	o2 := o.sessionOf(t, 2) // before the dump: a new session records user 2's last activity
-	before := userOneDump(t, o.d)
-	body, ct := multipartBody(t, nil, &upload{field: "file", filename: "b.zip", ctype: "application/zip", data: owners})
-	req := httptest.NewRequest("POST", "/settings/backup/restore", body)
-	req.Header.Set("Content-Type", ct)
-	req.AddCookie(o2)
-	if rec := o.serve(req); rec.Code != 200 {
-		t.Fatalf("merge restore as user 2: %d %s", rec.Code, rec.Body.String())
+	head, _, names := backupJSON(t, download(c2))
+	app, _ := head["appearance"].(map[string]any)
+	if fs, _ := app["fonts"].([]any); app == nil || app["preset"] != "paper" || len(fs) != 0 || strings.Contains(strings.Join(names, " "), "fonts/") {
+		t.Errorf("user 2's backup: %v %v", head["appearance"], names)
 	}
-	assertUserOneUnchanged(t, o.d, before, "user 2's restore")
-	var n int
-	if err := o.d.QueryRow(`SELECT COUNT(*) FROM fonts`).Scan(&n); err != nil || n != 0 {
-		t.Fatalf("%d fonts after user 2's restore (%v)", n, err)
+	restore := func(c *http.Cookie, data []byte) {
+		t.Helper()
+		body, ct := multipartBody(t, nil, &upload{field: "file", filename: "b.zip", ctype: "application/zip", data: data})
+		req := httptest.NewRequest("POST", "/settings/backup/restore", body)
+		req.Header.Set("Content-Type", ct)
+		req.AddCookie(c)
+		if rec := e.serve(req); rec.Code != 200 {
+			t.Fatalf("merge restore: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	// user 3 has no appearance of their own: the admin's backup gives them
+	// sand and the font; user 2 keeps paper and gets the font
+	c3 := inviteUser(t, e, c1, "Third")
+	// user 1's rows and the instance's, without user 3's settings (the dump
+	// leaves out only user 2's)
+	dump := func() string {
+		var kept []string
+		for _, line := range strings.Split(userOneDump(t, e.d), "\n") {
+			if !strings.HasPrefix(line, "settings: key=u.3.") {
+				kept = append(kept, line)
+			}
+		}
+		return strings.Join(kept, "\n")
+	}
+	before := dump()
+	restore(c3, owners)
+	restore(c2, owners)
+	if after := dump(); after != before {
+		t.Fatalf("users 2 and 3 restoring the admin's backup changed user 1's rows:\n%s\n---\n%s", before, after)
+	}
+	ctx := context.Background()
+	for uid, want := range map[int64]string{2: "paper", 3: "sand"} {
+		if p, _, err := e.setStore.For(uid).Get(ctx, appearance.KeyPreset); err != nil || p != want {
+			t.Errorf("user %d's preset %q (%v), want %q", uid, p, err, want)
+		}
+		fs, err := e.srv.appearances.For(uid).Fonts().List(ctx)
+		if err != nil || len(fs) != 1 || fs[0].Name != "Mine" {
+			t.Errorf("user %d's fonts %+v (%v)", uid, fs, err)
+		}
+		if res := e.srv.appearances.For(uid).Resolved(ctx); res.Preset != want {
+			t.Errorf("user %d's resolved preset %q, want %q", uid, res.Preset, want)
+		}
+	}
+	if fs := e.fonts(t); len(fs) != 1 {
+		t.Fatalf("the admin's fonts: %+v", fs)
 	}
 }
 
@@ -968,31 +998,6 @@ func TestRestoreReschedulesOnlyTheRunnersUser(t *testing.T) {
 		if f.rescheds != tc.want {
 			t.Fatalf("reschedules %d, want %d", f.rescheds, tc.want)
 		}
-	}
-}
-
-// TestFontRoutesAreTheOwners: another user can neither upload nor delete
-// fonts (the appearance is the owner's).
-func TestFontRoutesAreTheOwners(t *testing.T) {
-	e := newEnv(t)
-	if rec := e.uploadFont("Mine", "m.woff2", testWoff2(t)); rec.Code != 303 {
-		t.Fatal(rec.Code)
-	}
-	id := e.fonts(t)[0].ID
-	e.lock(t)
-	e.addUser(t, 2)
-	c2 := e.sessionOf(t, 2)
-	before := userOneDump(t, e.d)
-	if rec := e.uploadFont("Theirs", "t.woff2", testWoff2(t), "Cookie", c2.String()); rec.Code != http.StatusNotFound {
-		t.Errorf("upload as user 2: %d, want 404", rec.Code)
-	}
-	if rec := e.as(c2, "POST", "/settings/appearance/fonts/"+itoa64(id)+"/delete", url.Values{}); rec.Code != http.StatusNotFound {
-		t.Errorf("delete as user 2: %d, want 404", rec.Code)
-	}
-	assertUserOneUnchanged(t, e.d, before, "user 2's font requests")
-	var n int
-	if err := e.d.QueryRow(`SELECT COUNT(*) FROM fonts`).Scan(&n); err != nil || n != 1 {
-		t.Fatalf("%d fonts (%v)", n, err)
 	}
 }
 
@@ -1366,11 +1371,10 @@ func TestDeletedUserWalkIsLoggedOut(t *testing.T) {
 }
 
 // ownerOnlyRoutes are the routes that change what is still the admin's
-// (owner's) alone: the uploaded fonts, the automatic backups, the
-// replace restore and the image cleanup.
+// (owner's) alone: the automatic backups, the replace restore and the
+// image cleanup.
 // With adminRoutes they answer 404 to every other user.
 var ownerOnlyRoutes = map[string]bool{
-	"POST /settings/appearance/fonts": true, "POST /settings/appearance/fonts/{id}/delete": true,
 	"POST /settings/backup/cleanup": true, "POST /settings/backup/now": true, "POST /settings/backup/schedule": true,
 	"POST /settings/backup/target": true, "POST /settings/backup/password": true, "POST /settings/backup/test": true,
 	"POST /settings/backup/restore/replace": true,
@@ -1439,7 +1443,7 @@ func TestNonAdminSeesNoOwnerForms(t *testing.T) {
 	mustNotContain(t, appear, "Your admin manages these settings.", "data-appearance-current")
 	targets = slices.Collect(maps.Values(postTargets(t, e, appear)))
 	for _, p := range []string{"POST /settings/appearance/preset", "POST /settings/appearance/palette",
-		"POST /settings/appearance/palette/reset", "POST /settings/appearance/font"} {
+		"POST /settings/appearance/palette/reset", "POST /settings/appearance/font", "POST /settings/appearance/fonts"} {
 		if !slices.Contains(targets, p) {
 			t.Errorf("user 2's appearance page offers no form to %s (%v)", p, targets)
 		}

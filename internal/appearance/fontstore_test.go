@@ -290,3 +290,56 @@ func TestFontsPerUser(t *testing.T) {
 		t.Errorf("file kept after the last reference went: %v", err)
 	}
 }
+
+// TestSweepFilesKeepsReferenced: the sweep removes only the stored font
+// files no user's row names any more; a file two users share stays, and
+// other names and directories in the fonts dir are left alone.
+func TestSweepFilesKeepsReferenced(t *testing.T) {
+	u1, d, dir := newFontStore(t)
+	ctx := context.Background()
+	if n, err := u1.SweepFiles(ctx); err != nil || n != 0 {
+		t.Fatalf("sweep without a fonts dir: %d %v", n, err)
+	}
+	for _, id := range []int{2, 3} {
+		if _, err := d.Exec(`INSERT INTO users(id, created_at) VALUES(?, '2026-12-03T00:00:00Z')`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shared := woff2File(t)
+	f1, _, err := u1.Add(ctx, "One", bytes.NewReader(shared))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := u1.For(2).Add(ctx, "Two", bytes.NewReader(shared)); err != nil {
+		t.Fatal(err)
+	}
+	f3, _, err := u1.For(3).Add(ctx, "Three", bytes.NewReader(fakeFont("OTTO", 128)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// user 3 goes behind the store's back (the users row's cascade)
+	if _, err := d.Exec(`DELETE FROM fonts WHERE user_id = 3`); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, strings.Repeat("a", 64)+".ttf"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	n, err := NewFontStore(d, dir).SweepFiles(ctx)
+	if err != nil || n != 1 {
+		t.Fatalf("sweep: %d %v, want 1", n, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, f3.File)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("user 3's unreferenced file kept: %v", err)
+	}
+	for _, name := range []string{f1.File, "notes.txt", strings.Repeat("a", 64) + ".ttf"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("%s removed: %v", name, err)
+		}
+	}
+	if n, err := u1.SweepFiles(ctx); err != nil || n != 0 {
+		t.Fatalf("second sweep: %d %v", n, err)
+	}
+}

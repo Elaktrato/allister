@@ -107,6 +107,11 @@ type Deps struct {
 	// /appearance.css (one cached service per user); when nil NewServer uses
 	// one over Settings without uploaded fonts.
 	Appearance *appearance.Services
+	// UserDeleted runs after Settings > Users deleted a user (never for a
+	// refused delete), with a context that outlives the request: it removes
+	// what the database cascade cannot (cmd/allister: the cached appearance
+	// and the font files no other user references). Optional.
+	UserDeleted func(ctx context.Context, userID int64, username string)
 	// SourceKey resolves the API key to use for a source id: the stored key
 	// of the user in ctx, or one the environment supplies. When nil, the
 	// request user's stored key answers.
@@ -385,20 +390,9 @@ func (s *server) pluginsFor(ctx context.Context) *plugin.Switches {
 }
 
 // ownerSettings is the owner's settings, for what phase 1 keeps for the
-// owner alone (see ownerOnly): the image sweep's state.
+// owner alone: the image sweep's state (see sweepAvailable).
 func (s *server) ownerSettings() *settings.User {
 	return s.deps.Settings.For(auth.OwnerID)
-}
-
-// ownerAppearance is the appearance service for a backup or restore of the
-// request user: until the uploaded fonts are every user's (they are still
-// the owner's), another user's backup leaves the appearance out and that
-// user's restore does not write it (nil: not available).
-func (s *server) ownerAppearance(ctx context.Context) *appearance.Service {
-	if requestUser(ctx) != auth.OwnerID {
-		return nil
-	}
-	return s.appearanceFor(ctx)
 }
 
 // appearanceFor is the request user's appearance. A request without a user
@@ -430,29 +424,6 @@ func (s *server) viewerAppearance(r *http.Request) *appearance.Service {
 	return s.appearances.For(auth.OwnerID)
 }
 
-// managesShared reports whether the request user changes what phase 1
-// still keeps for the owner alone (see ownerOnly). Pages show those
-// settings to every other user read only, without the forms ownerOnly
-// would refuse.
-func (s *server) managesShared(ctx context.Context) bool {
-	return requestUser(ctx) == auth.OwnerID
-}
-
-// ownerOnly wraps a route that changes what phase 1 still keeps for the
-// owner (user 1) alone and shares with every user: the appearance and its
-// fonts (the image sweep is the owner's the same way: sweepAvailable). Any
-// other user gets the 404 page, so no request of another user changes the
-// owner's settings.
-func (s *server) ownerOnly(h http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.managesShared(r.Context()) {
-			s.errorPage(w, r, http.StatusNotFound, "Not found", "This page does not exist.", "")
-			return
-		}
-		h(w, r)
-	}
-}
-
 // isAdmin reports whether the request user is the admin: the owner without
 // an access store, else the user's stored admin flag (user 1 is the admin
 // from migration 00032 on). A read error counts as not the admin.
@@ -470,8 +441,7 @@ func (s *server) isAdmin(ctx context.Context) bool {
 }
 
 // adminOnly wraps a route that changes the instance for everyone (the
-// access mode and its switches): anyone but the admin gets the same 404
-// page as ownerOnly gives.
+// access mode and its switches): anyone but the admin gets the 404 page.
 func (s *server) adminOnly(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !s.isAdmin(r.Context()) {

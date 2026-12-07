@@ -141,7 +141,7 @@ func (s *server) getBackupDownload(w http.ResponseWriter, r *http.Request) {
 		general.TimeZone, _ = s.setFor(r.Context()).StoredTimeZone(r.Context())
 		general.ListPaging, _ = s.setFor(r.Context()).StoredListPaging(r.Context())
 	}
-	err := s.backupWrite(r.Context(), cw, s.libFor(r.Context()), plugins, s.deps.CoversDir, s.ownerAppearance(r.Context()), general, now)
+	err := s.backupWrite(r.Context(), cw, s.libFor(r.Context()), plugins, s.deps.CoversDir, s.appearanceFor(r.Context()), general, now)
 	if err == nil {
 		return
 	}
@@ -251,7 +251,7 @@ func (s *server) postBackupRestore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	opts := backup.Options{
-		Library: s.libFor(r.Context()), CoversDir: s.deps.CoversDir, Appearance: s.ownerAppearance(r.Context()),
+		Library: s.libFor(r.Context()), CoversDir: s.deps.CoversDir, Appearance: s.appearanceFor(r.Context()),
 		// disabled plugins' jobs wait at the queue's gate
 		Enqueue: func(ctx context.Context, itemID int64, pluginID string) { s.enqueueSync(ctx, pluginID, itemID) },
 	}
@@ -260,6 +260,9 @@ func (s *server) postBackupRestore(w http.ResponseWriter, r *http.Request) {
 		opts.ListPaging = s.setFor(r.Context())
 	}
 	rep, err := backup.Restore(r.Context(), f, fi.Size(), opts)
+	// the restore may have added the user's fonts and settings: their
+	// stylesheet is built again on the next request
+	opts.Appearance.Invalidate()
 	if s.deps.Backups != nil && s.backupsUser(r.Context()) {
 		// the restore may have set the time zone the backup schedule is in
 		// (the runner's user's only)

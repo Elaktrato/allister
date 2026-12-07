@@ -13,6 +13,7 @@ package web
 // and never logged.
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
@@ -287,6 +288,11 @@ func (s *server) postUserDelete(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		s.internalError(w, r, err)
 	default:
+		if s.deps.UserDeleted != nil {
+			// the clean-up outside the database finishes even if the
+			// admin's browser goes away
+			s.deps.UserDeleted(context.WithoutCancel(r.Context()), u.ID, u.Username)
+		}
 		s.redirectUsers(w, r, flash{notice: u.Username + " and all their data were deleted."})
 	}
 }

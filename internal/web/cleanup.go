@@ -51,7 +51,7 @@ func SweepImages(ctx context.Context, lock *sync.Mutex, refs ImageRefs, st *sett
 
 // sweepAvailable reports whether Settings > Backup can clean up images for
 // the request user: the sweep and its state are the owner's (phase-1
-// carry-over, see ownerOnly), so other users see no section and get 404.
+// carry-over), so other users see no section and get 404.
 func (s *server) sweepAvailable(ctx context.Context) bool {
 	return s.deps.CoversDir != "" && s.deps.Library != nil && s.deps.Settings != nil && requestUser(ctx) == auth.OwnerID
 }

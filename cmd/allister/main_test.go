@@ -644,3 +644,64 @@ func TestJobUsesItsUsersKey(t *testing.T) {
 		t.Fatalf("keys used %v, want [two one env]", got)
 	}
 }
+
+// TestUserDeletedRemovesTheirFontFiles: after a user is deleted, the hook
+// drops their cached appearance and removes the font files only they used;
+// a file another user shares stays.
+func TestUserDeletedRemovesTheirFontFiles(t *testing.T) {
+	ctx := context.Background()
+	database, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	if _, err := database.Exec(`INSERT INTO users(id, created_at) VALUES (2, '2026-12-03T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	root := settings.New(database)
+	dir := filepath.Join(t.TempDir(), "fonts")
+	appearances := appearance.NewServices(func(id int64) appearance.Store { return root.For(id) }, appearance.NewFontStore(database, dir))
+	font := func(magic string, n int) []byte {
+		b := bytes.Repeat([]byte{0x5a}, n)
+		copy(b, magic)
+		return b
+	}
+	shared, own := font("wOF2", 100), font("OTTO", 200)
+	if _, _, err := appearances.For(1).AddFont(ctx, "Shared", bytes.NewReader(shared)); err != nil {
+		t.Fatal(err)
+	}
+	s2, _, err := appearances.For(2).AddFont(ctx, "Shared", bytes.NewReader(shared))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o2, _, err := appearances.For(2).AddFont(ctx, "Own", bytes.NewReader(own))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := appearances.For(2).SetPreset(ctx, "sand"); err != nil {
+		t.Fatal(err)
+	}
+	cached := appearances.For(2)
+	access := auth.NewStore(database, root, func(id int64) auth.SettingsStore { return root.For(id) }, time.Now)
+	if err := access.DeleteUser(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	var logged []string
+	userDeleted(appearances, func(f string, a ...any) { logged = append(logged, fmt.Sprintf(f, a...)) })(ctx, 2, "second")
+	if _, err := os.Stat(filepath.Join(dir, o2.File)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("user 2's own font file kept: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, s2.File)); err != nil {
+		t.Errorf("the shared font file went: %v", err)
+	}
+	fresh := appearances.For(2)
+	if fresh == cached {
+		t.Error("user 2's cached appearance was not dropped")
+	}
+	if res := fresh.Resolved(ctx); res.Preset == "sand" {
+		t.Errorf("user 2's fresh appearance still reads %q", res.Preset)
+	}
+	if len(logged) != 1 || !strings.Contains(logged[0], "1") {
+		t.Errorf("log %q, want the removed count", logged)
+	}
+}

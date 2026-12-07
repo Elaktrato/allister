@@ -386,3 +386,35 @@ func TestCreateUserWithoutCalendarToken(t *testing.T) {
 		t.Fatalf("users = %d", e.userCount(t))
 	}
 }
+
+// TestUserDeletedHookRuns: Deps.UserDeleted runs once after a user is
+// deleted, with their id and username, and never for a refused delete.
+func TestUserDeletedHookRuns(t *testing.T) {
+	e := newEnv(t)
+	a := e.accounts(t)
+	id, _ := e.anna(t)
+	type call struct {
+		id   int64
+		name string
+		live bool
+	}
+	var calls []call
+	e.srv.deps.UserDeleted = func(ctx context.Context, userID int64, username string) {
+		calls = append(calls, call{userID, username, ctx.Err() == nil})
+	}
+	for _, target := range []string{"/settings/users/1/delete", "/settings/users/99/delete"} {
+		e.secDo("POST", target, url.Values{"confirm": {"Admin"}}, a)
+	}
+	if rec := e.secDo("POST", "/settings/users/2/delete", url.Values{"confirm": {"anna"}}, a); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("wrong confirmation: %d", rec.Code)
+	}
+	if len(calls) != 0 {
+		t.Fatalf("hook ran for refused deletes: %+v", calls)
+	}
+	if rec := e.secDo("POST", "/settings/users/2/delete", url.Values{"confirm": {"Anna"}}, a); rec.Code != http.StatusSeeOther {
+		t.Fatalf("delete: %d", rec.Code)
+	}
+	if len(calls) != 1 || calls[0] != (call{id, "Anna", true}) {
+		t.Fatalf("hook calls %+v, want one for (%d, Anna)", calls, id)
+	}
+}

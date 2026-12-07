@@ -139,9 +139,8 @@ func (s *server) appearancePage(ctx context.Context, msg string, typed map[strin
 	for _, sc := range appearance.Scales {
 		p.Scales = append(p.Scales, scaleRow{ID: sc.ID, Label: sc.Label, Checked: sc.ID == res.Scale.ID})
 	}
-	// the font uploads are still the owner's (see mountFonts): other users
-	// see no upload section
-	if app.Fonts() != nil && s.managesShared(ctx) {
+	// every user's own uploads (see mountFonts)
+	if app.Fonts() != nil {
 		p.Uploads, p.UploadMax, p.NameMax = true, appearance.MaxFonts, appearance.MaxFontName
 		for _, f := range uploads {
 			p.Uploaded = append(p.Uploaded, uploadRow{ID: f.ID, Name: f.Name, Format: formatNames[f.Format], Size: kib(f.Size),

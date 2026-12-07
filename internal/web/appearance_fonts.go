@@ -17,16 +17,16 @@ import (
 const maxFontUpload = appearance.MaxFontBytes + 64<<10
 
 // mountFonts mounts the uploaded font routes when the server has a font
-// store (Deps.Appearance built with one). Uploads are still the owner's
-// (phase-1 carry-over, see ownerOnly).
+// store (Deps.Appearance built with one). Every user uploads, serves and
+// deletes their own fonts.
 func (s *server) mountFonts(mux *routeMux) {
 	if s.appearances.Fonts() == nil {
 		return
 	}
 	mux.HandleFunc("GET /fonts", s.getFont)
 	mux.HandleFunc("GET /fonts/", s.getFont)
-	mux.HandleFunc("POST /settings/appearance/fonts", s.ownerOnly(s.postFontUpload))
-	mux.HandleFunc("POST /settings/appearance/fonts/{id}/delete", s.ownerOnly(s.postFontDelete))
+	mux.HandleFunc("POST /settings/appearance/fonts", s.postFontUpload)
+	mux.HandleFunc("POST /settings/appearance/fonts/{id}/delete", s.postFontDelete)
 }
 
 // uploadRow is one uploaded font in the list of the appearance page.

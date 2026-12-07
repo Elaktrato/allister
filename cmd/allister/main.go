@@ -287,7 +287,7 @@ func run() error {
 	restoreLock := new(sync.Mutex)
 	go func() {
 		defer wg.Done()
-		sweepLoop(workerCtx, restoreLock, libStore, settingsStore, coversDir)
+		sweepLoop(workerCtx, restoreLock, libStore, settingsStore, coversDir, appearances.Fonts())
 	}()
 
 	// No Read/WriteTimeout: uploads and slow responses must not be cut off.
@@ -323,6 +323,8 @@ func run() error {
 			// named credential fields (IGDB's Client ID/Secret) resolve the same way
 			SourceKeyField: credential,
 			Appearance:     appearances,
+			// a deleted user's cached appearance and unshared font files go
+			UserDeleted: userDeleted(appearances, log.Printf),
 			// Settings > Notifications: the test button and the last delivery
 			Notifier:     notifier,
 			SequelChecks: sequels,
@@ -407,9 +409,10 @@ const (
 	sweepEvery = 24 * time.Hour
 )
 
-// sweepLoop removes the unused images of coversDir until ctx ends. A round
-// that finds a restore running is skipped.
-func sweepLoop(ctx context.Context, lock *sync.Mutex, libStore *library.Store, st *settings.User, coversDir string) {
+// sweepLoop removes the unused images of coversDir and the font files no
+// user references until ctx ends. An image round that finds a restore
+// running is skipped.
+func sweepLoop(ctx context.Context, lock *sync.Mutex, libStore *library.Store, st *settings.User, coversDir string, fonts *appearance.FontStore) {
 	wait := sweepFirst
 	for {
 		t := time.NewTimer(wait)
@@ -429,6 +432,32 @@ func sweepLoop(ctx context.Context, lock *sync.Mutex, libStore *library.Store, s
 		case res.Removed > 0:
 			log.Printf("image sweep: removed %d files (%d bytes)", res.Removed, res.Bytes)
 		}
+		sweepFonts(ctx, fonts, log.Printf)
+	}
+}
+
+// sweepFonts removes the font files no user references (nil fonts: uploads
+// are off) and logs what it did.
+func sweepFonts(ctx context.Context, fonts *appearance.FontStore, logf func(string, ...any)) {
+	if fonts == nil {
+		return
+	}
+	switch n, err := fonts.SweepFiles(ctx); {
+	case err != nil:
+		logf("font sweep: %v", err)
+	case n > 0:
+		logf("font sweep: removed %d unused font files", n)
+	}
+}
+
+// userDeleted is the clean-up after a user was deleted (web.Deps.UserDeleted):
+// the database cascade removed their rows, so their cached appearance is
+// dropped and the font files no other user references are removed (a file
+// another user shares stays).
+func userDeleted(appearances *appearance.Services, logf func(string, ...any)) func(ctx context.Context, userID int64, username string) {
+	return func(ctx context.Context, userID int64, _ string) {
+		appearances.Forget(userID)
+		sweepFonts(ctx, appearances.Fonts(), logf)
 	}
 }
 

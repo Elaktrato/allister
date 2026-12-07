@@ -262,3 +262,67 @@ func TestFontRoutesAbsentWithoutStore(t *testing.T) {
 		t.Errorf("delete: %d", rec.Code)
 	}
 }
+
+// TestFontsArePerUser: every user uploads, lists, serves and deletes their
+// own fonts; two users' identical uploads are one file on disk, which stays
+// while either references it, and the upload cap counts each user's own.
+func TestFontsArePerUser(t *testing.T) {
+	fe, _, c1 := accountsEnv(t)
+	e := fe.env
+	if rec := e.uploadFont("Mine", "m.woff2", testWoff2(t), "Cookie", c1.String()); rec.Code != http.StatusSeeOther {
+		t.Fatalf("the admin's upload: %d", rec.Code)
+	}
+	mine := e.fonts(t)[0]
+	c2 := inviteUser(t, e, c1, "Second")
+	page := e.as(c2, "GET", "/settings/appearance", nil).Body.String()
+	mustContain(t, page, `action="/settings/appearance/fonts"`)
+	mustNotContain(t, page, "Mine")
+	before := userOneDump(t, e.d)
+	if rec := e.uploadFont("Theirs", "t.woff2", testWoff2(t), "Cookie", c2.String()); rec.Code != http.StatusSeeOther {
+		t.Fatalf("user 2's upload: %d %s", rec.Code, rec.Body.String())
+	}
+	assertUserOneUnchanged(t, e.d, before, "user 2's upload")
+	var rows, users int
+	if err := e.d.QueryRow(`SELECT COUNT(*), COUNT(DISTINCT user_id) FROM fonts WHERE file = ?`, mine.File).Scan(&rows, &users); err != nil || rows != 2 || users != 2 {
+		t.Fatalf("font rows %d of %d users (%v)", rows, users, err)
+	}
+	dir := filepath.Join(filepath.Dir(e.covers), "fonts")
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Fatalf("files on disk: %d (%v)", len(entries), err)
+	}
+	page = e.as(c2, "GET", "/settings/appearance", nil).Body.String()
+	mustContain(t, page, "Theirs")
+	mustNotContain(t, page, "Mine")
+	if rec := e.as(c2, "GET", "/fonts/"+mine.File, nil); rec.Code != http.StatusOK {
+		t.Fatalf("user 2's font file: %d", rec.Code)
+	}
+	if rec := e.as(c2, "POST", "/settings/appearance/fonts/"+itoa64(mine.ID)+"/delete", url.Values{}); rec.Code != http.StatusNotFound {
+		t.Fatalf("user 2 deletes the admin's font: %d", rec.Code)
+	}
+	assertUserOneUnchanged(t, e.d, before, "user 2's delete of the admin's font")
+	// the cap is each user's: the admin fills theirs, user 2 still uploads
+	for i := 1; i < appearance.MaxFonts; i++ {
+		if rec := e.uploadFont("Fill "+strconv.Itoa(i), "f.otf", fakeFontBytes("OTTO", 64+i), "Cookie", c1.String()); rec.Code != http.StatusSeeOther {
+			t.Fatalf("the admin's upload %d: %d", i, rec.Code)
+		}
+	}
+	if rec := e.uploadFont("Over", "o.otf", fakeFontBytes("OTTO", 200), "Cookie", c1.String()); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("the admin's upload over the cap: %d", rec.Code)
+	}
+	if rec := e.uploadFont("Second", "s.otf", fakeFontBytes("OTTO", 300), "Cookie", c2.String()); rec.Code != http.StatusSeeOther {
+		t.Fatalf("user 2's second upload: %d %s", rec.Code, rec.Body.String())
+	}
+	// the admin deletes their copy: user 2's stays, and so does the file
+	if rec := e.as(c1, "POST", "/settings/appearance/fonts/"+itoa64(mine.ID)+"/delete", url.Values{}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("the admin's delete: %d", rec.Code)
+	}
+	if _, err := os.Stat(filepath.Join(dir, mine.File)); err != nil {
+		t.Fatalf("the shared file went with the admin's font: %v", err)
+	}
+	if rec := e.as(c2, "GET", "/fonts/"+mine.File, nil); rec.Code != http.StatusOK {
+		t.Fatalf("user 2's font file after the admin's delete: %d", rec.Code)
+	}
+	if rec := e.as(c1, "GET", "/fonts/"+mine.File, nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("the admin's deleted font file: %d", rec.Code)
+	}
+}
