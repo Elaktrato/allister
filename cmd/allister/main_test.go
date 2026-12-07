@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,6 +26,7 @@ import (
 	"github.com/allister/allister/internal/db"
 	"github.com/allister/allister/internal/jobs"
 	"github.com/allister/allister/internal/library"
+	"github.com/allister/allister/internal/notify"
 	"github.com/allister/allister/internal/plugin"
 	"github.com/allister/allister/internal/plugin/plugintest"
 	"github.com/allister/allister/internal/plugins/anime"
@@ -688,7 +690,7 @@ func TestUserDeletedRemovesTheirFontFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	var logged []string
-	userDeleted(appearances, nil, "", func(f string, a ...any) { logged = append(logged, fmt.Sprintf(f, a...)) })(ctx, 2, "second")
+	userDeleted(appearances, nil, nil, "", func(f string, a ...any) { logged = append(logged, fmt.Sprintf(f, a...)) })(ctx, 2, "second")
 	if _, err := os.Stat(filepath.Join(dir, o2.File)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("user 2's own font file kept: %v", err)
 	}
@@ -833,7 +835,7 @@ func TestUserDeletedSetsAsideBackups(t *testing.T) {
 	if err := access.DeleteUser(ctx, 2); err != nil {
 		t.Fatal(err)
 	}
-	userDeleted(appearances, rs, dir, logf)(ctx, 2, "anna")
+	userDeleted(appearances, rs, nil, dir, logf)(ctx, 2, "anna")
 	if len(logged) != 0 {
 		t.Fatalf("log %q", logged)
 	}
@@ -864,5 +866,49 @@ func TestUserDeletedSetsAsideBackups(t *testing.T) {
 	}
 	if len(names) != 2 || !slices.Contains(names, ".deleted-2-anna") || len(backupFiles(t, dir)) != 1 {
 		t.Fatalf("BACKUP_DIR holds %v", names)
+	}
+}
+
+// sinkTarget and sinkConfig deliver every event to one recording target.
+type sinkTarget struct {
+	mu  sync.Mutex
+	ids []int64
+}
+
+func (s *sinkTarget) Send(_ context.Context, e notify.Event, _ time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ids = append(s.ids, e.UserID)
+	return nil
+}
+
+type sinkConfig struct{ t *sinkTarget }
+
+func (c sinkConfig) Target(context.Context, int64) (notify.Target, error) { return c.t, nil }
+func (c sinkConfig) Enabled(context.Context, int64, string) bool          { return true }
+
+func TestUserDeletedDropsTheirNotifications(t *testing.T) {
+	sink := &sinkTarget{}
+	n := notify.New(sinkConfig{sink}, nil, nil)
+	n.Notify(notify.Event{UserID: 2, Type: notify.Sync, Title: "gone"})
+	n.Notify(notify.Event{UserID: 3, Type: notify.Sync, Title: "kept"})
+	userDeleted(&appearance.Services{}, nil, n, "", func(string, ...any) {})(context.Background(), 2, "anna")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { n.Run(ctx); close(done) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		sink.mu.Lock()
+		got := len(sink.ids)
+		sink.mu.Unlock()
+		if got > 0 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	<-done
+	if len(sink.ids) != 1 || sink.ids[0] != 3 {
+		t.Fatalf("delivered to users %v, want only 3", sink.ids)
 	}
 }

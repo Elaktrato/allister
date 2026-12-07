@@ -312,7 +312,7 @@ func run() error {
 			UserDeleting: userDeleting(backups),
 			// a deleted user's cached appearance and unshared font files go,
 			// their backup folder is set aside
-			UserDeleted: userDeleted(appearances, backups, cfg.BackupDir, log.Printf),
+			UserDeleted: userDeleted(appearances, backups, notifier, cfg.BackupDir, log.Printf),
 			// Settings > Notifications: the test button and the last delivery
 			Notifier:     notifier,
 			SequelChecks: sequels,
@@ -451,12 +451,14 @@ func userDeleting(backups *autobackup.Runners) func(ctx context.Context, userID 
 // the database cascade removed their rows, so their cached appearance is
 // dropped, the font files no other user references are removed (a file
 // another user shares stays), a backup runner made since userDeleting is
-// stopped (a later one cannot be made: their name is gone) and their backup
+// stopped (a later one cannot be made: their name is gone), their waiting
+// notifications are dropped (notifier may be nil) and their backup
 // folder is set aside, never deleted (backups may be nil and backupDir
 // empty: no automatic backups).
-func userDeleted(appearances *appearance.Services, backups *autobackup.Runners, backupDir string, logf func(string, ...any)) func(ctx context.Context, userID int64, username string) {
+func userDeleted(appearances *appearance.Services, backups *autobackup.Runners, notifier *notify.Notifier, backupDir string, logf func(string, ...any)) func(ctx context.Context, userID int64, username string) {
 	return func(ctx context.Context, userID int64, username string) {
 		appearances.Forget(userID)
+		notifier.Forget(userID) // their waiting notifications are dropped, their delivery stopped
 		sweepFonts(ctx, appearances.Fonts(), logf)
 		if backups != nil {
 			backups.Forget(userID)

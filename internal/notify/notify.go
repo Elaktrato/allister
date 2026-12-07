@@ -1,8 +1,8 @@
 // Package notify pushes short messages about background events (new
 // releases, finished imports, failed syncs and backups) to one delivery
 // target: a Gotify server, an ntfy topic or a webhook. Callers never wait:
-// events go into a small bounded queue that one goroutine delivers, with a
-// few retries, and drops when the target stays unreachable.
+// events go into a small bounded queue per user that a goroutine of that user
+// delivers, with a few retries, and drops when the target stays unreachable.
 package notify
 
 import (
@@ -68,18 +68,28 @@ type queued struct {
 	at time.Time
 }
 
-// Notifier queues events and delivers them in Run's goroutine. A nil
-// *Notifier ignores events, so callers need no checks.
+// Notifier queues events per user and delivers each user's events in order
+// in a goroutine of that user's own, so one user's slow or failing target
+// never delays another's. A nil *Notifier ignores events, so callers need
+// no checks.
 type Notifier struct {
 	cfg   Config
 	logf  func(string, ...any)
 	now   func() time.Time
 	sleep func(context.Context, time.Duration) error
 
-	mu    sync.Mutex
-	queue []queued
-	wake  chan struct{}
-	last  map[int64]delivery // per user
+	mu      sync.Mutex
+	queues  map[int64][]queued // per user, oldest first
+	workers map[int64]*worker  // the delivery goroutine of each user that has one
+	ctx     context.Context    // Run's context while Run is live, else nil
+	wg      sync.WaitGroup     // the live workers
+	last    map[int64]delivery // per user
+}
+
+// worker is one user's delivery goroutine; cancel stops it (Forget).
+type worker struct {
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
 // delivery is how a user's last delivery ended.
@@ -98,7 +108,8 @@ func New(cfg Config, logf func(string, ...any), now func() time.Time) *Notifier 
 	if now == nil {
 		now = time.Now
 	}
-	return &Notifier{cfg: cfg, logf: logf, now: now, sleep: sleepCtx, wake: make(chan struct{}, 1), last: map[int64]delivery{}}
+	return &Notifier{cfg: cfg, logf: logf, now: now, sleep: sleepCtx,
+		queues: map[int64][]queued{}, workers: map[int64]*worker{}, last: map[int64]delivery{}}
 }
 
 // sleepCtx waits d or until ctx ends.
@@ -113,10 +124,11 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// Notify queues e and returns at once. When the queue is full the oldest
-// event is dropped with a log line. Whether e's type is switched on and a
-// target is set is decided at delivery, from e's user's settings; an event
-// without a user is dropped at once (logged), never sent to anyone.
+// Notify queues e and returns at once. When e's user's queue is full that
+// user's oldest event is dropped with a log line. Whether e's type is
+// switched on and a target is set is decided at delivery, from e's user's
+// settings; an event without a user is dropped at once (logged), never sent
+// to anyone.
 func (n *Notifier) Notify(e Event) {
 	if n == nil {
 		return
@@ -128,19 +140,49 @@ func (n *Notifier) Notify(e Event) {
 	q := queued{e: e, at: n.now()}
 	n.mu.Lock()
 	var dropped *queued
-	if len(n.queue) >= queueSize {
-		old := n.queue[0]
+	uq := n.queues[e.UserID]
+	if len(uq) >= queueSize {
+		old := uq[0]
 		dropped = &old
-		n.queue = append(n.queue[:0], n.queue[1:]...)
+		uq = append(uq[:0], uq[1:]...)
 	}
-	n.queue = append(n.queue, q)
+	n.queues[e.UserID] = append(uq, q)
+	n.startWorkerLocked(e.UserID)
 	n.mu.Unlock()
 	if dropped != nil {
 		n.logf("notify: queue full, dropped %s notification %q", dropped.e.Type, dropped.e.Title)
 	}
-	select {
-	case n.wake <- struct{}{}:
-	default:
+}
+
+// startWorkerLocked starts user id's delivery goroutine when Run is live and
+// none runs. n.mu is held, so a worker that has just seen its queue empty
+// (and cleared its entry under the same lock) is never mistaken for a live
+// one.
+func (n *Notifier) startWorkerLocked(id int64) {
+	if n.ctx == nil || n.workers[id] != nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(n.ctx)
+	w := &worker{ctx: ctx, cancel: cancel}
+	n.workers[id] = w
+	n.wg.Add(1)
+	go n.work(id, w)
+}
+
+// Forget drops user userID's waiting events and stops their delivery
+// goroutine (a send or retry wait of theirs in progress is cancelled), for a
+// deleted user.
+func (n *Notifier) Forget(userID int64) {
+	if n == nil {
+		return
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	delete(n.queues, userID)
+	delete(n.last, userID)
+	if w := n.workers[userID]; w != nil {
+		w.cancel()
+		delete(n.workers, userID)
 	}
 }
 
@@ -148,41 +190,66 @@ func (n *Notifier) Notify(e Event) {
 func (n *Notifier) pending() int {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return len(n.queue)
+	c := 0
+	for _, q := range n.queues {
+		c += len(q)
+	}
+	return c
 }
 
-// next takes the oldest queued event.
-func (n *Notifier) next() (queued, bool) {
+// next takes user id's oldest queued event for worker w. When the queue is
+// empty, or w was replaced or stopped by Forget or shutdown, it clears w's
+// entry in the same step and reports false, so an event arriving afterwards
+// starts a new worker.
+func (n *Notifier) next(id int64, w *worker) (queued, bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if len(n.queue) == 0 {
+	if n.workers[id] != w {
 		return queued{}, false
 	}
-	q := n.queue[0]
-	n.queue[0] = queued{}
-	n.queue = n.queue[1:]
+	uq := n.queues[id]
+	if len(uq) == 0 || w.ctx.Err() != nil {
+		delete(n.workers, id)
+		if len(uq) == 0 {
+			delete(n.queues, id)
+		}
+		return queued{}, false
+	}
+	q := uq[0]
+	uq[0] = queued{}
+	n.queues[id] = uq[1:]
 	return q, true
 }
 
-// Run delivers queued events one at a time until ctx ends.
-func (n *Notifier) Run(ctx context.Context) {
+// work delivers user id's events in order until none is left.
+func (n *Notifier) work(id int64, w *worker) {
+	defer n.wg.Done()
+	defer w.cancel()
 	for {
-		for {
-			if ctx.Err() != nil {
-				return
-			}
-			q, ok := n.next()
-			if !ok {
-				break
-			}
-			n.deliver(ctx, q)
-		}
-		select {
-		case <-ctx.Done():
+		q, ok := n.next(id, w)
+		if !ok {
 			return
-		case <-n.wake:
+		}
+		n.deliver(w.ctx, q)
+	}
+}
+
+// Run delivers queued events, each user's in a goroutine of their own, until
+// ctx ends, and returns after every worker has exited.
+func (n *Notifier) Run(ctx context.Context) {
+	n.mu.Lock()
+	n.ctx = ctx
+	for id, q := range n.queues {
+		if len(q) > 0 {
+			n.startWorkerLocked(id)
 		}
 	}
+	n.mu.Unlock()
+	<-ctx.Done()
+	n.mu.Lock()
+	n.ctx = nil // no new worker from here on, so wg.Wait never races an Add
+	n.mu.Unlock()
+	n.wg.Wait()
 }
 
 // deliver sends q to its user's target if the user switched its type on
@@ -208,7 +275,7 @@ func (n *Notifier) deliver(ctx context.Context, q queued) {
 			return
 		}
 		if err = send(ctx, t, q); err == nil {
-			n.record(q.e.UserID, "")
+			n.record(ctx, q.e.UserID, "")
 			return
 		}
 		if ctx.Err() != nil {
@@ -219,7 +286,7 @@ func (n *Notifier) deliver(ctx context.Context, q queued) {
 		}
 	}
 	n.logf("notify: dropped %s notification %q: %v", q.e.Type, q.e.Title, err)
-	n.record(q.e.UserID, err.Error())
+	n.record(ctx, q.e.UserID, err.Error())
 }
 
 // permanent reports an answer that waiting will not change: a client error
@@ -240,11 +307,15 @@ func send(ctx context.Context, t Target, q queued) error {
 }
 
 // record keeps the result of user userID's last delivery.
-func (n *Notifier) record(userID int64, errText string) {
+// A delivery cancelled by Forget leaves no note.
+func (n *Notifier) record(ctx context.Context, userID int64, errText string) {
 	at := n.now()
 	n.mu.Lock()
+	defer n.mu.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
 	n.last[userID] = delivery{at: at, err: errText}
-	n.mu.Unlock()
 }
 
 // LastDelivery returns when user userID's last delivery ended (zero before
