@@ -598,7 +598,7 @@ var walkSkipped = map[string]bool{"POST /login": true, "POST /logout": true, "PO
 // adminRoutes are the instance switches and Settings > Users, which only
 // the admin reaches: user 2's walk must get 404 from each.
 var adminRoutes = map[string]bool{"POST /settings/security/enable": true, "POST /settings/security/disable": true,
-	"POST /settings/security/accounts": true, "POST /settings/security/accounts/off": true,
+	"POST /settings/security/accounts": true, "POST /settings/security/accounts/off": true, "POST /settings/backup/cleanup": true,
 	"GET /settings/users": true, "POST /settings/users": true, "POST /settings/users/{id}/password": true,
 	"POST /settings/users/{id}/delete": true, "POST /settings/users/invites": true, "POST /settings/users/invites/{id}/cancel": true}
 
@@ -711,7 +711,7 @@ func asOwner(r *http.Request) *http.Request { return r.WithContext(ownerCtx()) }
 func TestRootsOnlyInHelpers(t *testing.T) {
 	allowed := map[string]bool{
 		"server.go:libFor": true, "server.go:setFor": true, "server.go:newServer": true,
-		"server.go:ownerSettings": true, "cleanup.go:postBackupCleanup": true, "plugins.go:emptyRegistry": true,
+		"server.go:adminSettings": true, "cleanup.go:postBackupCleanup": true, "plugins.go:emptyRegistry": true,
 	}
 	fset := token.NewFileSet()
 	files, err := filepath.Glob("*.go")
@@ -809,9 +809,9 @@ func isIdent(e ast.Expr, name string) bool {
 	return ok && id.Name == name
 }
 
-// TestOwnerOnlyRoutes: the image cleanup and Settings > Users cannot be
+// TestAdminRoutesAnswer404ToUsers: Settings > Users cannot be
 // reached by another user in Accounts mode: 404, nothing changes.
-func TestOwnerOnlyRoutes(t *testing.T) {
+func TestAdminRoutesAnswer404ToUsers(t *testing.T) {
 	fe, _, c1 := accountsEnv(t)
 	e := fe.env
 	if rec := e.uploadFont("Mine", "m.woff2", testWoff2(t), "Cookie", c1.String()); rec.Code != 303 {
@@ -823,7 +823,6 @@ func TestOwnerOnlyRoutes(t *testing.T) {
 		target string
 		form   url.Values
 	}{
-		{"/settings/backup/cleanup", url.Values{}},
 		{"/settings/users", url.Values{"username": {"Third"}, "password": {annaPassword}, "confirm": {annaPassword}}},
 		{"/settings/users/1/password", url.Values{"password": {annaPassword}, "confirm": {annaPassword}}},
 		{"/settings/users/1/delete", url.Values{"confirm": {"Owner"}}},
@@ -1300,15 +1299,85 @@ func TestDeletedUserWalkIsLoggedOut(t *testing.T) {
 	}
 }
 
-// ownerOnlyRoutes are the routes that change what is still the admin's
-// (owner's) alone: the image cleanup.
-// With adminRoutes they answer 404 to every other user.
-var ownerOnlyRoutes = map[string]bool{
-	"POST /settings/backup/cleanup": true,
-}
-
 // formTargets are the POST targets of the forms and htmx posts in page.
 var formTargets = regexp.MustCompile(`(?:action|formaction|hx-post)="([^"]+)"`)
+
+var (
+	formTag    = regexp.MustCompile(`(?s)<form\b[^>]*>`)
+	getMethod  = regexp.MustCompile(`method="get"`)
+	hxPostAttr = regexp.MustCompile(`hx-post="([^"]+)"`)
+	actionAttr = regexp.MustCompile(`action="([^"]+)"`)
+)
+
+// seedUserTwo gives user 2 (view 2) one of everything a page offers forms
+// for, in the shape of seedUserOne's ids.
+func seedUserTwo(t *testing.T, e *env) *userOneFixture {
+	t.Helper()
+	ctx := context.Background()
+	lib := e.libStore.For(2)
+	f := &userOneFixture{showSID: "u2s", bookSID: "u2b"}
+	var err error
+	if f.show, err = lib.AddToList(ctx, "tv", "show", tvShow(f.showSID, "Mine Show"), library.Entry{Status: library.Active}); err != nil {
+		t.Fatal(err)
+	}
+	if f.book, err = lib.AddToList(ctx, "book", "book", bookItem(f.bookSID, "Mine Book"), library.Entry{Status: library.Completed, Rating: ip(7), StartedOn: day(2026, 1, 1), FinishedOn: day(2026, 1, 1)}); err != nil {
+		t.Fatal(err)
+	}
+	runs, err := lib.Runs(ctx, f.book)
+	if err != nil || len(runs) == 0 {
+		t.Fatalf("runs %v %v", runs, err)
+	}
+	f.run = runs[0].ID
+	if err := lib.SaveCredits(ctx, f.book, []plugin.Credit{{Role: "author", Person: plugin.PersonRef{ID: "p2", Name: "Mine Person"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.d.QueryRow(`SELECT id FROM people WHERE name = 'Mine Person'`).Scan(&f.person); err != nil {
+		t.Fatal(err)
+	}
+	l, err := lib.CreateList(ctx, "Mine List")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.list = l.ID
+	if err := lib.AddToCustomList(ctx, f.list, f.book); err != nil {
+		t.Fatal(err)
+	}
+	if err := lib.SetEntryTags(ctx, f.book, []string{"mine-tag"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.d.QueryRow(`SELECT id FROM user_tags WHERE name = 'mine-tag'`).Scan(&f.tag); err != nil {
+		t.Fatal(err)
+	}
+	ser, err := lib.CreateSeries(ctx, f.book, "Mine Series")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.seriesUID = ser.UID
+	g, err := lib.SaveGoal(ctx, library.Goal{Year: 2026, PluginID: "book", Metric: library.GoalFinished, Target: 2, Label: "Mine Goal"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.goal = g.ID
+	return f
+}
+
+// postOnlyTargets are the POST targets of body: forms not marked method
+// get, and every hx-post.
+func postOnlyTargets(body string) []string {
+	var out []string
+	for _, tag := range formTag.FindAllString(body, -1) {
+		if getMethod.MatchString(tag) {
+			continue
+		}
+		if m := actionAttr.FindStringSubmatch(tag); m != nil {
+			out = append(out, html.UnescapeString(m[1]))
+		}
+	}
+	for _, m := range hxPostAttr.FindAllStringSubmatch(body, -1) {
+		out = append(out, html.UnescapeString(m[1]))
+	}
+	return out
+}
 
 // postTargets maps every form target in body to its route pattern.
 func postTargets(t *testing.T, e *env, body string) map[string]string {
@@ -1323,12 +1392,11 @@ func postTargets(t *testing.T, e *env, body string) map[string]string {
 	return out
 }
 
-// TestNonAdminSeesNoOwnerForms: in Accounts mode another user's pages show
-// the admin's settings read only, with a note, and offer no form that posts
-// to a route only the admin reaches (it would answer 404); the admin still
-// sees every form.
-func TestNonAdminSeesNoOwnerForms(t *testing.T) {
-	fe, f, c1 := accountsEnv(t)
+// TestNonAdminFormsAreReachable: in Accounts mode every form another user
+// sees on any page posts to a route they reach (never an admin-only route,
+// which would answer 404 or 403), and a POST to it never answers 404.
+func TestNonAdminFormsAreReachable(t *testing.T) {
+	fe, _, c1 := accountsEnv(t)
 	e := fe.env
 	if rec := e.uploadFont("Mine", "m.woff2", testWoff2(t), "Cookie", c1.String()); rec.Code != 303 {
 		t.Fatalf("the admin's font upload: %d", rec.Code)
@@ -1337,20 +1405,34 @@ func TestNonAdminSeesNoOwnerForms(t *testing.T) {
 		t.Fatalf("the admin's key: %d", rec.Code)
 	}
 	c2 := inviteUser(t, e, c1, "Second")
-	owned := func(pattern string) bool { return ownerOnlyRoutes[pattern] || adminRoutes[pattern] }
+	f2 := seedUserTwo(t, e)
+	type form struct{ path, target, pattern string }
+	var forms []form
 	for _, p := range e.srv.mux.patterns {
 		if !strings.HasPrefix(p, "GET ") {
 			continue
 		}
-		_, path := routeTarget(p, f)
+		_, path := routeTarget(p, f2)
 		rec := e.as(c2, "GET", path, nil)
-		for target, pattern := range postTargets(t, e, rec.Body.String()) {
-			if owned(pattern) {
+		for _, target := range postOnlyTargets(rec.Body.String()) {
+			_, pattern := e.srv.mux.Handler(httptest.NewRequest("POST", target, nil))
+			forms = append(forms, form{path, target, pattern})
+			if adminRoutes[pattern] {
 				t.Errorf("GET %s as user 2 offers a form to %s (%s)", path, target, pattern)
+			}
+			if pattern == "" {
+				t.Errorf("GET %s as user 2 offers a form to %s, which no route serves", path, target)
+				continue
 			}
 		}
 		mustNotContain(t, rec.Body.String(), "admin-key-secret")
 	}
+	if len(forms) < 30 {
+		t.Fatalf("only %d forms found on user 2's pages", len(forms))
+	}
+	backup := e.as(c2, "GET", "/settings/backup", nil).Body.String()
+	mustNotContain(t, backup, "data-cleanup-status")
+	mustContain(t, e.as(c1, "GET", "/settings/backup", nil).Body.String(), "data-cleanup-status")
 	plugins := e.as(c2, "GET", "/settings/plugins", nil).Body.String()
 	// user 2's own plugins page: their switches and key forms, and the
 	// admin's key is not theirs
@@ -1389,6 +1471,18 @@ func TestNonAdminSeesNoOwnerForms(t *testing.T) {
 	for pattern, seen := range want {
 		if !seen {
 			t.Errorf("the admin's pages lack a form to %s", pattern)
+		}
+	}
+	// every form answers user 2 without the admin gate's 404 or a 403 (the
+	// POSTs come last: they change user 2's data, and the logouts end the
+	// session)
+	for _, fm := range forms {
+		if walkSkipped[fm.pattern] {
+			continue
+		}
+		got := e.as(c2, "POST", fm.target, url.Values{})
+		if got.Code == http.StatusForbidden || got.Code == http.StatusNotFound && strings.Contains(got.Body.String(), "This page does not exist.") {
+			t.Errorf("GET %s as user 2 offers a form to %s (%s), which answers %d", fm.path, fm.target, fm.pattern, got.Code)
 		}
 	}
 }

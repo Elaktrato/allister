@@ -69,9 +69,8 @@ func run() error {
 	defer stopWorker()
 
 	settingsRoot := settings.New(database)
-	// Phase-1 carry-over: the image sweep still reads user 1's settings (the
-	// owner of Open and Password mode).
-	settingsStore := settingsRoot.For(auth.OwnerID)
+	// The admin (always user 1) holds the instance-wide image sweep's state.
+	adminSettings := settingsRoot.For(auth.OwnerID)
 	// The optional password lock: TRUSTED_PROXIES must parse, and
 	// ALLISTER_RESET_ACCESS reopens a locked instance on every start while set.
 	trusted, err := trustedProxies(cfg.TrustedProxies)
@@ -273,7 +272,7 @@ func run() error {
 	restoreLock := new(sync.Mutex)
 	go func() {
 		defer wg.Done()
-		sweepLoop(workerCtx, restoreLock, libStore, settingsStore, coversDir, appearances.Fonts())
+		sweepLoop(workerCtx, restoreLock, libStore, adminSettings, coversDir, appearances.Fonts())
 	}()
 
 	// No Read/WriteTimeout: uploads and slow responses must not be cut off.

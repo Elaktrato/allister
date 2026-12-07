@@ -344,7 +344,7 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 	mux.HandleFunc("POST /settings/backup/target", s.postBackupTarget)
 	mux.HandleFunc("POST /settings/backup/password", s.postBackupPassword)
 	mux.HandleFunc("POST /settings/backup/now", s.postBackupNow)
-	mux.HandleFunc("POST /settings/backup/cleanup", s.postBackupCleanup)
+	mux.HandleFunc("POST /settings/backup/cleanup", s.adminOnly(s.postBackupCleanup))
 	mux.HandleFunc("POST /settings/backup/test", s.postBackupTest)
 	mux.HandleFunc("GET /settings/notify", s.getNotify)
 	mux.HandleFunc("POST /settings/notify/target", s.postNotifyTarget)
@@ -392,9 +392,9 @@ func (s *server) pluginsFor(ctx context.Context) *plugin.Switches {
 	return s.deps.Registry.For(requestUser(ctx))
 }
 
-// ownerSettings is the owner's settings, for what phase 1 keeps for the
-// owner alone: the image sweep's state (see sweepAvailable).
-func (s *server) ownerSettings() *settings.User {
+// adminSettings is the admin's settings (the admin is always user 1): they
+// hold the instance-wide image sweep's state (see sweepAvailable).
+func (s *server) adminSettings() *settings.User {
 	return s.deps.Settings.For(auth.OwnerID)
 }
 
