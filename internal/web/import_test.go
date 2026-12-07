@@ -78,7 +78,7 @@ type impEnv struct {
 // importer, AniList source over res) is the only plugin.
 func newImpEnv(t *testing.T, res fnResolver) *impEnv {
 	t.Helper()
-	return newImpEnvWith(t, func(es plugin.EnabledStore) *plugin.Registry {
+	return newImpEnvWith(t, func(es enabledStores) *plugin.Registry {
 		r := plugin.NewRegistry(es)
 		if err := r.Register(anime.New(anime.Options{Provider: res})); err != nil {
 			t.Fatal(err)
@@ -87,7 +87,7 @@ func newImpEnv(t *testing.T, res fnResolver) *impEnv {
 	})
 }
 
-func newImpEnvWith(t *testing.T, mk func(plugin.EnabledStore) *plugin.Registry) *impEnv {
+func newImpEnvWith(t *testing.T, mk func(enabledStores) *plugin.Registry) *impEnv {
 	t.Helper()
 	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
@@ -95,7 +95,7 @@ func newImpEnvWith(t *testing.T, mk func(plugin.EnabledStore) *plugin.Registry) 
 	}
 	t.Cleanup(func() { d.Close() })
 	e := &impEnv{d: d, jobs: &fakeJobs{}, set: settings.New(d).For(1)}
-	e.reg = mk(e.set)
+	e.reg = mk(userStores(settings.New(d)))
 	e.lib = library.New(d, e.reg).For(1)
 	syncJobs := map[string]func(int64, int64) (string, any){}
 	for _, m := range e.reg.Manifests() {
@@ -146,7 +146,7 @@ func (e *impEnv) upload(t testing.TB, field, name string, data []byte) *httptest
 	// enabled plugins, like a user choosing from the select
 	v := url.Values{}
 	for _, m := range e.reg.Manifests() {
-		if !e.reg.IsEnabled(m.ID) {
+		if !e.reg.For(1).IsEnabled(m.ID) {
 			continue
 		}
 		for _, im := range m.Importers {
@@ -262,7 +262,7 @@ func TestImportPageListsFailedRows(t *testing.T) {
 		return plugin.ItemData{ItemSummary: plugin.ItemSummary{Source: "books", ID: "w" + v, Titles: []plugin.Title{{Lang: "en", Text: "B"}}}}, nil
 	}
 	b.imp.Result = plugin.ParseResult{Entries: []plugin.ParsedEntry{bookRow("1", "Found One"), bookRow("3", "Broken One")}}
-	e := newImpEnvWith(t, func(es plugin.EnabledStore) *plugin.Registry {
+	e := newImpEnvWith(t, func(es enabledStores) *plugin.Registry {
 		r := plugin.NewRegistry(es)
 		r.Register(b.p)
 		return r
@@ -359,7 +359,7 @@ func TestImportUploadOversizeIs413(t *testing.T) {
 func TestImportUploadCapAppliesToEveryImporter(t *testing.T) {
 	b := newBookImport()
 	b.imp.Result = plugin.ParseResult{Entries: []plugin.ParsedEntry{bookRow("1", "One")}}
-	e := newImpEnvWith(t, func(es plugin.EnabledStore) *plugin.Registry {
+	e := newImpEnvWith(t, func(es enabledStores) *plugin.Registry {
 		r := plugin.NewRegistry(es)
 		r.Register(b.p)
 		return r
@@ -428,7 +428,7 @@ func TestImportListsAreCappedAt200(t *testing.T) {
 	for i := 1; i <= 230; i++ {
 		b.imp.Result.Entries = append(b.imp.Result.Entries, bookRow(fmt.Sprint(i), fmt.Sprintf("Show %d", i)))
 	}
-	e := newImpEnvWith(t, func(es plugin.EnabledStore) *plugin.Registry {
+	e := newImpEnvWith(t, func(es enabledStores) *plugin.Registry {
 		r := plugin.NewRegistry(es)
 		r.Register(b.p)
 		return r
@@ -510,7 +510,7 @@ func newTwoImporterEnv(t *testing.T) (*impEnv, *bookImport) {
 	t.Helper()
 	b := newBookImport()
 	b.imp.Result = plugin.ParseResult{Entries: []plugin.ParsedEntry{bookRow("1", "One")}}
-	e := newImpEnvWith(t, func(es plugin.EnabledStore) *plugin.Registry {
+	e := newImpEnvWith(t, func(es enabledStores) *plugin.Registry {
 		r := plugin.NewRegistry(es)
 		r.Register(anime.New(anime.Options{Provider: notFoundExcept()}))
 		r.Register(b.p)
@@ -563,7 +563,7 @@ func TestImportPageOffersImportersOfEnabledPlugins(t *testing.T) {
 
 func TestImportOfDisabledPluginIsNotOfferedAndRefused(t *testing.T) {
 	e, _ := newTwoImporterEnv(t)
-	if err := e.reg.SetEnabled(context.Background(), "book", false); err != nil {
+	if err := e.reg.For(1).SetEnabled(context.Background(), "book", false); err != nil {
 		t.Fatal(err)
 	}
 	page := e.get("/settings/import", false).Body.String()
@@ -577,7 +577,7 @@ func TestImportOfDisabledPluginIsNotOfferedAndRefused(t *testing.T) {
 		t.Fatalf("stored: %+v %+v", r, e.jobs.got)
 	}
 	// with every importer disabled the page says so and Settings has no link
-	if err := e.reg.SetEnabled(context.Background(), "anime", false); err != nil {
+	if err := e.reg.For(1).SetEnabled(context.Background(), "anime", false); err != nil {
 		t.Fatal(err)
 	}
 	page = e.get("/settings/import", false).Body.String()
@@ -598,7 +598,7 @@ func TestImportPageExplainsImportPausedByDisabledPlugin(t *testing.T) {
 	}
 	const paused = "This import is paused because the Books plugin is disabled. Enable it on the Plugins page of Settings to continue, or cancel the import."
 	mustNotContain(t, e.get("/settings/import", false).Body.String(), paused)
-	if err := e.reg.SetEnabled(context.Background(), "book", false); err != nil {
+	if err := e.reg.For(1).SetEnabled(context.Background(), "book", false); err != nil {
 		t.Fatal(err)
 	}
 	mustContain(t, e.get("/settings/import", true).Body.String(), `data-state="pending"`, paused, "Cancel import")
@@ -607,13 +607,13 @@ func TestImportPageExplainsImportPausedByDisabledPlugin(t *testing.T) {
 		t.Fatalf("second import: %d", rec.Code)
 	}
 	mustContain(t, rec.Body.String(), paused)
-	if err := e.reg.SetEnabled(context.Background(), "book", true); err != nil {
+	if err := e.reg.For(1).SetEnabled(context.Background(), "book", true); err != nil {
 		t.Fatal(err)
 	}
 	mustNotContain(t, e.get("/settings/import", false).Body.String(), "is paused because")
 	// a finished import of a disabled plugin is not "paused"
 	e.runJob(t)
-	e.reg.SetEnabled(context.Background(), "book", false)
+	e.reg.For(1).SetEnabled(context.Background(), "book", false)
 	b := e.get("/settings/import", false).Body.String()
 	mustContain(t, b, `data-state="done"`)
 	mustNotContain(t, b, "is paused because")
@@ -631,7 +631,7 @@ func TestImportUnmatchedLinkOfMultiKindPlugin(t *testing.T) {
 	row := bookRow("1", "Lost Comic")
 	row.Kind = "comic"
 	b.imp.Result = plugin.ParseResult{Entries: []plugin.ParsedEntry{row}}
-	e := newImpEnvWith(t, func(es plugin.EnabledStore) *plugin.Registry {
+	e := newImpEnvWith(t, func(es enabledStores) *plugin.Registry {
 		r := plugin.NewRegistry(es)
 		if err := r.Register(b.p); err != nil {
 			t.Fatal(err)

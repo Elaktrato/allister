@@ -39,7 +39,7 @@ func TestNewWiresDeclaredParts(t *testing.T) {
 		p.Importer("nope") != nil || p.Exporter("nope") != nil {
 		t.Fatal("wiring")
 	}
-	reg := plugin.NewRegistry(plugintest.NewMemEnabled())
+	reg := plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))
 	if err := reg.Register(p); err != nil {
 		t.Fatal(err)
 	}

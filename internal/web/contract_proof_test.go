@@ -83,7 +83,7 @@ func newProofEnv(t *testing.T, mod ...func(book, tv *plugintest.Plugin, bc, tc *
 	for _, m := range mod {
 		m(book, tv, pe.book, pe.tv)
 	}
-	e.reg = plugin.NewRegistry(e.set)
+	e.reg = plugin.NewRegistry(e.stores())
 	for _, p := range []plugin.Plugin{anime.New(anime.Options{Provider: searchProvider{e.fp}}), book, tv} {
 		if err := e.reg.Register(p); err != nil {
 			t.Fatal(err)
@@ -93,7 +93,7 @@ func newProofEnv(t *testing.T, mod ...func(book, tv *plugintest.Plugin, bc, tc *
 	e.libStore, e.lib = store, store.For(1)
 
 	// cmd/allister's wiring, with a fast poll and no pacing or backoff
-	pe.queue = jobs.NewQueue(d, jobs.WithPollInterval(time.Millisecond), jobs.WithPluginGate(func(_ int64, id string) bool { return e.reg.IsEnabled(id) }),
+	pe.queue = jobs.NewQueue(d, jobs.WithPollInterval(time.Millisecond), jobs.WithPluginGate(func(uid int64, id string) bool { return e.reg.For(uid).IsEnabled(id) }),
 		jobs.WithBackoff(func(int) time.Duration { return 0 }))
 	pe.queue.Register(jobs.KindSyncItem, jobs.SyncItem(jobs.SyncDeps{Library: store, Registry: e.reg, HTTP: imgs.Client(), CoversDir: e.covers}))
 	syncJobs := map[string]func(int64, int64) (string, any){}
@@ -134,7 +134,7 @@ func (e *proofEnv) drain(t *testing.T) {
 		for rows.Next() {
 			var state, pid string
 			rows.Scan(&state, &pid)
-			if state == "running" || pid == "" || e.reg.IsEnabled(pid) {
+			if state == "running" || pid == "" || e.reg.For(1).IsEnabled(pid) {
 				return true
 			}
 		}
@@ -615,7 +615,7 @@ func TestThreePluginsShareOneQueueAndImportRunner(t *testing.T) {
 		t.Fatalf("jobs = %+v", got)
 	}
 	mustContain(t, e.page(t, "/book/books/earthsea"), "Ursula Writer")
-	if err := e.reg.SetEnabled(context.Background(), "tv", true); err != nil {
+	if err := e.reg.For(1).SetEnabled(context.Background(), "tv", true); err != nil {
 		t.Fatal(err)
 	}
 	mustContain(t, e.page(t, "/tv?view=table"), "partially synced")
@@ -678,7 +678,7 @@ func TestThreePluginsShareOneQueueAndImportRunner(t *testing.T) {
 		t.Fatalf("import while a paused one is pending: %d", rec.Code)
 	}
 	mustContain(t, rec.Body.String(), "An import is already running.", "This import is paused because the Books plugin is disabled.")
-	if err := e.reg.SetEnabled(context.Background(), "book", true); err != nil {
+	if err := e.reg.For(1).SetEnabled(context.Background(), "book", true); err != nil {
 		t.Fatal(err)
 	}
 	mustNotContain(t, e.page(t, "/settings/import"), "is paused because")

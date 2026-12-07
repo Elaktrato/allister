@@ -138,7 +138,7 @@ func TestItemOfRemovedPluginStillLoadsWithRightShapes(t *testing.T) {
 		"homepage":    {Text: "https://x.example/"},
 	}
 	id := mustSave(t, e.lib, "book", "book", d)
-	gone := New(e.db, plugin.NewRegistry(plugintest.NewMemEnabled())).For(1)
+	gone := New(e.db, plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))).For(1)
 	it, err := gone.Item(ctx, id)
 	if err != nil || it == nil {
 		t.Fatalf("Item = %v, %v", it, err)

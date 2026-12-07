@@ -223,7 +223,7 @@ func TestSettingsPluginsPage(t *testing.T) {
 	if got.Code != http.StatusSeeOther || got.Header().Get("Location") != "/settings/plugins" {
 		t.Fatalf("toggle: %d %q", got.Code, got.Header().Get("Location"))
 	}
-	if e.reg.IsEnabled("book") {
+	if e.reg.For(1).IsEnabled("book") {
 		t.Fatal("not disabled")
 	}
 }
@@ -295,7 +295,7 @@ func TestSettingsTabsOnResultPages(t *testing.T) {
 // switched on.
 func TestPluginHintsLeadToSettingsPlugins(t *testing.T) {
 	e := newImpEnv(t, notFoundExcept())
-	if err := e.reg.SetEnabled(context.Background(), "anime", false); err != nil {
+	if err := e.reg.For(1).SetEnabled(context.Background(), "anime", false); err != nil {
 		t.Fatal(err)
 	}
 	rec := e.get("/", false)

@@ -67,7 +67,7 @@ func TestNewProvidesDeclaredSourcesImportersAndExporter(t *testing.T) {
 		t.Fatalf("keyless calls made %d requests", n)
 	}
 
-	reg := plugin.NewRegistry(plugintest.NewMemEnabled())
+	reg := plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))
 	if err := reg.Register(p); err != nil {
 		t.Fatal(err)
 	}

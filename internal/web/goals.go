@@ -168,7 +168,7 @@ func (s *server) goalChoices(ctx context.Context, selected string) []goalGroup {
 	}
 	out := []goalGroup{group("Everything", "")}
 	ids := []string{""}
-	for _, m := range s.enabledManifests() {
+	for _, m := range s.enabledManifests(ctx) {
 		name := m.Name
 		if name == "" {
 			name = m.ID

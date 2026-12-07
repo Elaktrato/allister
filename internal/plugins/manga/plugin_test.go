@@ -25,7 +25,7 @@ func TestNewProvidesEveryDeclaredImporter(t *testing.T) {
 	if p.Importer("nope") != nil || p.Source("nope") != nil || p.Exporter("nope") != nil {
 		t.Fatal("unknown ids must return nil")
 	}
-	reg := plugin.NewRegistry(plugintest.NewMemEnabled())
+	reg := plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))
 	if err := reg.Register(p); err != nil {
 		t.Fatalf("register: %v", err)
 	}

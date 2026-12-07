@@ -677,7 +677,7 @@ func (r *Runner) Handler() jobs.Handler {
 			// The queue keeps the job pending (its plugin gate holds it while
 			// the plugin is off) and the import stays running, so enabling
 			// the plugin resumes it with the unfinished rows.
-			if !r.d.Registry.IsEnabled(pluginID) {
+			if !r.d.Registry.For(uid).IsEnabled(pluginID) {
 				return fmt.Errorf("import %d: plugin %q is disabled, paused: %w", p.ImportID, pluginID, jobs.ErrPaused)
 			}
 			if err := r.process(ctx, ref, job, row); errors.Is(err, errStopped) {

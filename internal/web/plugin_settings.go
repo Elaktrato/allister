@@ -342,7 +342,7 @@ func (s *server) pluginSettingsData(r *http.Request, m plugin.Manifest) (pluginS
 	for _, st := range listTabOrder {
 		home = append(home, option{Value: string(st), Label: statusLabel(m.Kinds[0], st)})
 	}
-	v := pluginSettingsView{ID: m.ID, Name: m.Name, Enabled: s.deps.Registry.IsEnabled(m.ID),
+	v := pluginSettingsView{ID: m.ID, Name: m.Name, Enabled: s.pluginsFor(r.Context()).IsEnabled(m.ID),
 		LangAction: pluginSettingsURL(m.ID) + "/title-language",
 		HomeAction: pluginSettingsURL(m.ID) + "/home", HomeView: s.setFor(ctx).HomeView(ctx, m.ID),
 		HomeStatus: s.homeStatus(ctx, m), HomeStatuses: home,
@@ -845,7 +845,7 @@ func (s *server) refreshFormFor(ctx context.Context, m plugin.Manifest) (*refres
 	if err != nil {
 		return nil, err
 	}
-	f := &refreshForm{Action: pluginSettingsURL(m.ID) + "/refresh", PageURL: pluginSettingsURL(m.ID), Disabled: !s.deps.Registry.IsEnabled(m.ID)}
+	f := &refreshForm{Action: pluginSettingsURL(m.ID) + "/refresh", PageURL: pluginSettingsURL(m.ID), Disabled: !s.pluginsFor(ctx).IsEnabled(m.ID)}
 	switch {
 	case run == nil:
 	case run.FinishedAt == nil && run.Stopped == "":

@@ -119,10 +119,10 @@ func calendarQuery(kv ...string) string {
 
 // calendarPlugins lists the enabled plugins with a schedule-capable source
 // and marks the selected one; an id that is not listed selects nothing.
-func (s *server) calendarPlugins(selected string) ([]calendarPluginOption, string) {
+func (s *server) calendarPlugins(ctx context.Context, selected string) ([]calendarPluginOption, string) {
 	var out []calendarPluginOption
 	picked := ""
-	for _, m := range s.enabledManifests() {
+	for _, m := range s.enabledManifests(ctx) {
 		capable := false
 		for _, si := range m.Sources {
 			capable = capable || si.SupportsSchedule
@@ -150,7 +150,7 @@ func (s *server) buildCalendar(ctx context.Context, q url.Values) (calendarView,
 		return calendarView{}, err
 	}
 	v := calendarView{View: "month", Weekdays: calendarWeekdays}
-	v.Plugins, v.Plugin = s.calendarPlugins(q.Get("plugin"))
+	v.Plugins, v.Plugin = s.calendarPlugins(ctx, q.Get("plugin"))
 	if q.Get("view") == "week" {
 		v.View = "week"
 		week := parseCalendarWeek(q.Get("week"), now)
@@ -196,6 +196,7 @@ func (s *server) getCalendarPage(w http.ResponseWriter, r *http.Request) {
 // schedule-capable sources and, when plugin is set, of that plugin.
 func (s *server) collectReleases(ctx context.Context, rows []library.ScheduledEntry, from, to, now time.Time, plugin string) map[string][]calendarRelease {
 	byDay := map[string][]calendarRelease{}
+	on := s.pluginsFor(ctx)
 	for _, row := range rows {
 		at := row.AirsAt.In(from.Location())
 		if at.Before(from) || !at.Before(to) || (plugin != "" && row.PluginID != plugin) {
@@ -217,7 +218,7 @@ func (s *server) collectReleases(ctx context.Context, rows []library.ScheduledEn
 		byDay[key] = append(byDay[key], calendarRelease{
 			Title: title, Label: progressLabel(k), Season: row.Season, Number: row.Number,
 			Href: itemURL(m, row.Source, row.SourceID, row.Kind), At: at, ItemID: row.ItemID,
-			Markable: s.deps.Registry.IsEnabled(row.PluginID) && !row.AirsAt.After(now) && row.RunNumber == 1 &&
+			Markable: on.IsEnabled(row.PluginID) && !row.AirsAt.After(now) && row.RunNumber == 1 &&
 				library.ReleaseMarkable(k, row.ProgressKeys, row.Totals, row.Progress, row.Season, row.Number),
 		})
 	}

@@ -97,7 +97,9 @@ func run() error {
 		return credential(ctx, sourceID, "key")
 	}
 	tmdbKey := func(ctx context.Context) (string, error) { return credential(ctx, "tmdb", "key") }
-	registry := plugin.NewRegistry(settingsStore)
+	// Each user's plugin switches live in their own settings; an existing
+	// install's switches are user 1's.
+	registry := plugin.NewRegistry(func(id int64) plugin.EnabledStore { return settingsRoot.For(id) })
 	if err := registry.Register(manga.New(manga.Options{Credential: credential})); err != nil {
 		log.Printf("startup: %v", err)
 	}
@@ -135,10 +137,10 @@ func run() error {
 	}
 
 	// One worker, at least 2s between jobs to respect the sources' rate limits.
-	// Jobs of a plugin the owner disabled stay pending until it is enabled
-	// again (the owner's switches hold for every user until phase 3).
+	// A user's jobs of a plugin that user disabled stay pending until they
+	// enable it again; other users' jobs are not affected.
 	queue := jobs.NewQueue(database, jobs.WithMinInterval(2*time.Second),
-		jobs.WithPluginGate(pluginGate(registry, settingsRoot)))
+		jobs.WithPluginGate(pluginGate(registry)))
 	// The library root: the web layer, the jobs and the checkers reach each
 	// user's library through libStore.For.
 	libStore := library.New(database, registry)
@@ -549,25 +551,13 @@ func scheduleJobs(reg *plugin.Registry) map[string]func(userID, itemID int64) (k
 	return out
 }
 
-// pluginGate is the job queue's gate: whether the plugin is enabled (the
-// owner's switch, else the manifest's default; a failed read falls back to
-// the default, as plugin.Registry does). Until phase 3 makes the plugin
-// switches per user, the owner's switches hold for every user's jobs, as
-// they do for the web and the registry: a user's own stored switch is not
-// read, so a default-off plugin the owner enabled never leaves another
-// user's jobs pending. A plugin that is not installed is never enabled.
-func pluginGate(reg *plugin.Registry, st *settings.Store) func(userID int64, pluginID string) bool {
-	owner := st.For(auth.OwnerID)
-	return func(_ int64, pluginID string) bool {
-		m, ok := reg.Manifest(pluginID)
-		if !ok {
-			return false
-		}
-		on, err := owner.IsEnabled(context.Background(), pluginID, m.DefaultEnabled)
-		if err != nil {
-			return m.DefaultEnabled
-		}
-		return on
+// pluginGate is the job queue's gate: whether the job's user has the
+// plugin enabled (their own switch, else the manifest's default; a failed
+// read falls back to the default). One user's switch never holds or runs
+// another user's jobs, and a plugin that is not installed is never enabled.
+func pluginGate(reg *plugin.Registry) func(userID int64, pluginID string) bool {
+	return func(userID int64, pluginID string) bool {
+		return reg.For(userID).IsEnabled(pluginID)
 	}
 }
 

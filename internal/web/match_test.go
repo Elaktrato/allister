@@ -46,7 +46,7 @@ func newMatchEnv(t *testing.T) *matchEnv {
 	t.Helper()
 	e := newEnv(t)
 	mp := &matchProvider{animeProvider: e.fp, results: []anilist.SearchResult{e.fp.anime.SearchResult}}
-	reg := animeRegistry(t, e.set, mp)
+	reg := animeRegistry(t, e.stores(), mp)
 	e.srv, e.h = newServer(Deps{
 		Settings: e.setStore, Jobs: e.jobs, SyncJobs: testSyncJobs(), CoversDir: e.covers,
 		Registry: reg, Library: library.New(e.d, reg),

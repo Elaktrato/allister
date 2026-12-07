@@ -24,7 +24,7 @@ const (
 // animeRegistry is the production wiring of cmd/allister for the tests: the
 // anime plugin on top of es, with p as its AniList client (nil: a client that
 // is always unavailable).
-func animeRegistry(t testing.TB, es plugin.EnabledStore, p anilist.Provider) *plugin.Registry {
+func animeRegistry(t testing.TB, es enabledStores, p anilist.Provider) *plugin.Registry {
 	t.Helper()
 	if p == nil {
 		p = unavailableProvider{}

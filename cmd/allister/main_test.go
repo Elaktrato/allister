@@ -94,7 +94,7 @@ func TestServeReturnsListenError(t *testing.T) {
 // not, with or without sources: a manual item may still hold a remote cover)
 // gets the generic sync job carrying its own plugin id.
 func TestSyncJobsWiresAllInstalledPlugins(t *testing.T) {
-	reg := plugin.NewRegistry(plugintest.NewMemEnabled())
+	reg := plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))
 	noSources := plugintest.BookPlugin(plugintest.WithID("nosrc"), plugintest.WithDefaultEnabled(false))
 	noSources.M.Sources, noSources.Sources = nil, nil
 	noSources.M.Importers, noSources.Importers = nil, nil
@@ -118,12 +118,11 @@ func TestSyncJobsWiresAllInstalledPlugins(t *testing.T) {
 	}
 }
 
-// TestPluginGateFollowsOwner: until phase 3 the queue's gate reads the
-// owner's plugin switches for every user (the web and the registry do the
-// same), so a default-off plugin the owner enabled runs every user's jobs; a
-// user's own stored switch changes nothing. A plugin that is not installed
-// is never allowed.
-func TestPluginGateFollowsOwner(t *testing.T) {
+// TestPluginGateIsPerUser: the queue's gate reads the job's user's own
+// plugin switches (else the manifest default), so one user's switch never
+// holds or runs another user's jobs. A plugin that is not installed is never
+// allowed.
+func TestPluginGateIsPerUser(t *testing.T) {
 	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -134,14 +133,14 @@ func TestPluginGateFollowsOwner(t *testing.T) {
 	}
 	ctx := context.Background()
 	st := settings.New(d)
-	reg := plugin.NewRegistry(st.For(auth.OwnerID))
+	reg := plugin.NewRegistry(func(id int64) plugin.EnabledStore { return st.For(id) })
 	off := plugintest.BookPlugin(plugintest.WithID("off"), plugintest.WithDefaultEnabled(false))
 	for _, p := range []plugin.Plugin{plugintest.BookPlugin(), off} {
 		if err := reg.Register(p); err != nil {
 			t.Fatal(err)
 		}
 	}
-	gate := pluginGate(reg, st)
+	gate := pluginGate(reg)
 	check := func(stage string, want map[int64]map[string]bool) {
 		t.Helper()
 		for user, ids := range want {
@@ -153,37 +152,20 @@ func TestPluginGateFollowsOwner(t *testing.T) {
 		}
 	}
 	check("defaults", map[int64]map[string]bool{
+		0: {"book": false},
 		1: {"book": true, "off": false, "nope": false},
 		2: {"book": true, "off": false, "nope": false},
 	})
-	// the owner enables the default-off plugin: every user's jobs run
-	if err := st.For(auth.OwnerID).SetEnabled(ctx, "off", true); err != nil {
+	if err := st.For(1).SetEnabled(ctx, "book", false); err != nil {
 		t.Fatal(err)
-	}
-	// user 2's own stored switches are ignored
-	if err := st.For(2).SetEnabled(ctx, "off", false); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.For(2).SetEnabled(ctx, "book", false); err != nil {
-		t.Fatal(err)
-	}
-	check("owner enabled off", map[int64]map[string]bool{
-		1: {"book": true, "off": true},
-		2: {"book": true, "off": true},
-		3: {"off": true},
-	})
-	// the owner disables both: nobody's jobs run
-	for _, id := range []string{"off", "book"} {
-		if err := st.For(auth.OwnerID).SetEnabled(ctx, id, false); err != nil {
-			t.Fatal(err)
-		}
 	}
 	if err := st.For(2).SetEnabled(ctx, "off", true); err != nil {
 		t.Fatal(err)
 	}
-	check("owner disabled", map[int64]map[string]bool{
+	check("switched", map[int64]map[string]bool{
 		1: {"book": false, "off": false},
-		2: {"book": false, "off": false},
+		2: {"book": true, "off": true, "missing": false},
+		3: {"book": true, "off": false},
 	})
 }
 
@@ -361,7 +343,7 @@ func TestBackupWriterWritesTheUniversalBackup(t *testing.T) {
 	if err := st.SetTimeZone(ctx, "Europe/Berlin"); err != nil {
 		t.Fatal(err)
 	}
-	reg := plugin.NewRegistry(st)
+	reg := plugin.NewRegistry(plugin.OneStore(st))
 	if err := reg.Register(anime.New(anime.Options{})); err != nil {
 		t.Fatal(err)
 	}
@@ -422,7 +404,7 @@ func TestBackupWriterIsTheUsers(t *testing.T) {
 	if err := root.For(2).SetTimeZone(ctx, "Asia/Tokyo"); err != nil {
 		t.Fatal(err)
 	}
-	reg := plugin.NewRegistry(root.For(1))
+	reg := plugin.NewRegistry(plugin.OneStore(root.For(1)))
 	if err := reg.Register(plugintest.BookPlugin()); err != nil {
 		t.Fatal(err)
 	}

@@ -126,7 +126,7 @@ func TestCancelledOrPausedImportDoesNotNotify(t *testing.T) {
 	e, n := notifyEnv(t)
 	e.bookImp.Result = plugin.ParseResult{Entries: []plugin.ParsedEntry{bookEntry("1", "One", plugin.Planned, 0)}}
 	id := e.submit("book", "books-csv")
-	if err := e.reg.SetEnabled(context.Background(), "book", false); err != nil {
+	if err := e.reg.For(1).SetEnabled(context.Background(), "book", false); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.run("book", id); err == nil {

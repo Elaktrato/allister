@@ -142,8 +142,9 @@ type statsPage struct {
 // statsScope lists the enabled media kinds in registry order.
 func (s *server) statsScope(ctx context.Context) []statsKind {
 	var out []statsKind
+	on := s.pluginsFor(ctx)
 	for _, m := range s.deps.Registry.Manifests() {
-		if !s.deps.Registry.IsEnabled(m.ID) {
+		if !on.IsEnabled(m.ID) {
 			continue
 		}
 		for _, k := range m.Kinds {

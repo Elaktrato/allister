@@ -506,13 +506,13 @@ func TestPostListWatchedHTMXGrid(t *testing.T) {
 // written when the item's plugin is disabled.
 func TestPostListWatchedDisabledPlugin(t *testing.T) {
 	e, id := watchEnv(t, 0)
-	if err := e.reg.SetEnabled(context.Background(), "tv", false); err != nil {
+	if err := e.reg.For(1).SetEnabled(context.Background(), "tv", false); err != nil {
 		t.Fatal(err)
 	}
 	if rec := e.do("POST", fmt.Sprintf("/list/%d/watched", id), watchForm(0, 2, "/calendar"), false); rec.Code != 404 {
 		t.Fatalf("disabled: %d", rec.Code)
 	}
-	if err := e.reg.SetEnabled(context.Background(), "tv", true); err != nil {
+	if err := e.reg.For(1).SetEnabled(context.Background(), "tv", true); err != nil {
 		t.Fatal(err)
 	}
 	if episodeOf(t, e, id) != 0 {
@@ -601,7 +601,7 @@ func TestCalendarMarkWatchedHiddenForDisabledPlugin(t *testing.T) {
 	if !strings.Contains(e.get("/calendar?month=2026-11").Body.String(), fmt.Sprintf(`action="/list/%d/watched"`, id)) {
 		t.Fatal("setup: no button while enabled")
 	}
-	if err := e.reg.SetEnabled(context.Background(), "tv", false); err != nil {
+	if err := e.reg.For(1).SetEnabled(context.Background(), "tv", false); err != nil {
 		t.Fatal(err)
 	}
 	mustNotContain(t, e.get("/calendar?month=2026-11").Body.String(), "/watched")

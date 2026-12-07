@@ -63,7 +63,7 @@ func (r *Runner) submitMode(ctx context.Context, userID int64, pluginID, importe
 		return 0, errNoUser
 	}
 	ref, ok := r.resolve(pluginID, importerID)
-	if !ok || !r.d.Registry.IsEnabled(pluginID) {
+	if !ok || !r.d.Registry.For(userID).IsEnabled(pluginID) {
 		return 0, ErrUnknownImporter
 	}
 	imp := ref.plugin.Importer(importerID)
@@ -92,7 +92,7 @@ func (r *Runner) SubmitAccount(ctx context.Context, userID int64, pluginID, impo
 		return 0, errNoUser
 	}
 	ref, ok := r.resolve(pluginID, importerID)
-	if !ok || !r.d.Registry.IsEnabled(pluginID) {
+	if !ok || !r.d.Registry.For(userID).IsEnabled(pluginID) {
 		return 0, ErrUnknownImporter
 	}
 	imp, ok := ref.plugin.Importer(importerID).(plugin.AccountImporter)

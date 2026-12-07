@@ -401,7 +401,7 @@ func TestEntryRoutesGuardedByItemPlugin(t *testing.T) {
 		}
 	}
 	// enabled again: everything works
-	if err := e.reg.SetEnabled(context.Background(), "book", true); err != nil {
+	if err := e.reg.For(1).SetEnabled(context.Background(), "book", true); err != nil {
 		t.Fatal(err)
 	}
 	if rec := e.do("POST", "/list/"+idStr(book)+"/increment", url.Values{}, true); rec.Code != 200 {

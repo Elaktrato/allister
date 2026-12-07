@@ -54,7 +54,7 @@ func (s *server) renderPlugins(w http.ResponseWriter, r *http.Request, status in
 		return
 	}
 	view := map[string]any{
-		"Plugins":    s.pluginRows(),
+		"Plugins":    s.pluginRows(r.Context()),
 		"Problems":   s.deps.Registry.Problems(),
 		"SourceKeys": keys,
 		"ReadOnly":   !s.managesShared(r.Context()),
@@ -328,8 +328,8 @@ func (s *server) storeSourceKeyFields(w http.ResponseWriter, r *http.Request, si
 
 // importAvailable reports whether Settings offers the import page: there is
 // one and an enabled plugin has an importer.
-func (s *server) importAvailable() bool {
-	return s.deps.Imports != nil && len(s.importerOptions("")) > 0
+func (s *server) importAvailable(ctx context.Context) bool {
+	return s.deps.Imports != nil && len(s.importerOptions(ctx, "")) > 0
 }
 
 // settingsTabsView is the data of the settings section tabs.
@@ -361,7 +361,7 @@ func settingsSection(path string) string {
 // import of a plugin switched off meanwhile is still reported there).
 func (s *server) settingsTabs(r *http.Request) settingsTabsView {
 	cur := settingsSection(r.URL.Path)
-	return settingsTabsView{Current: cur, Security: s.securityAvailable(), Users: s.isAdmin(r.Context()) && s.accountsMode(r), Import: s.importAvailable() || (s.deps.Imports != nil && cur == "/settings/import")}
+	return settingsTabsView{Current: cur, Security: s.securityAvailable(), Users: s.isAdmin(r.Context()) && s.accountsMode(r), Import: s.importAvailable(r.Context()) || (s.deps.Imports != nil && cur == "/settings/import")}
 }
 
 // settingsTab is one rendered section tab.

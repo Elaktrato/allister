@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/allister/allister/internal/jobs"
 	"github.com/allister/allister/internal/library"
 	"github.com/allister/allister/internal/plugin"
+	"github.com/allister/allister/internal/plugin/plugintest"
 )
 
 // addUser inserts user id and returns that user's library view.
@@ -220,5 +222,49 @@ func TestSubmitFailedTellsItsUser(t *testing.T) {
 	e.im.SubmitFailed(2, "book", errors.New("source down"))
 	if got := fmt.Sprint(n.take()); got != "[u2 Import failed | Books: source down]" {
 		t.Fatalf("notified %s", got)
+	}
+}
+
+// stores keeps user 1's plugin switches in e.enabled and every other
+// user's in a store of their own.
+func (e *genEnv) stores() func(int64) plugin.EnabledStore {
+	var mu sync.Mutex
+	others := map[int64]*plugintest.MemEnabled{}
+	return func(id int64) plugin.EnabledStore {
+		if id == 1 {
+			return e.enabled
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if others[id] == nil {
+			others[id] = plugintest.NewMemEnabled()
+		}
+		return others[id]
+	}
+}
+
+// TestImportFollowsItsUsersSwitch: a plugin user 1 switched off refuses
+// user 1's imports and pauses their running one; user 2's runs to done.
+func TestImportFollowsItsUsersSwitch(t *testing.T) {
+	e := newGenEnv(t)
+	addUser(t, e, 2)
+	ctx := context.Background()
+	if err := e.reg.For(1).SetEnabled(ctx, "book", false); err != nil {
+		t.Fatal(err)
+	}
+	e.bookImp.Result = plugin.ParseResult{Entries: []plugin.ParsedEntry{bookEntry("1", "One", plugin.Active, 10)}}
+	if _, err := e.im.Submit(ctx, 1, "book", "books-csv", "one.csv", strings.NewReader("x")); !errors.Is(err, ErrUnknownImporter) {
+		t.Fatalf("user 1's submit with the plugin off: %v", err)
+	}
+	id2, err := e.im.Submit(ctx, 2, "book", "books-csv", "two.csv", strings.NewReader("x"))
+	if err != nil {
+		t.Fatalf("user 2's submit: %v", err)
+	}
+	payload, _ := json.Marshal(Payload{UserID: 2, ImportID: id2, PluginID: "book"})
+	if err := e.im.Handler()(ctx, payload); err != nil {
+		t.Fatalf("user 2's import: %v", err)
+	}
+	if s := e.importState(id2); s != stateDone {
+		t.Fatalf("user 2's import is %q", s)
 	}
 }

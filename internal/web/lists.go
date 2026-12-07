@@ -175,7 +175,7 @@ type listResult struct {
 // titleLangs maps every enabled plugin to its title language.
 func (s *server) titleLangs(r *http.Request) map[string]string {
 	out := map[string]string{}
-	for _, m := range s.enabledManifests() {
+	for _, m := range s.enabledManifests(r.Context()) {
 		out[m.ID] = s.titleLang(r.Context(), m)
 	}
 	return out
@@ -254,7 +254,7 @@ func (s *server) buildListPage(r *http.Request, ls library.List) (listPageView, 
 		v.Cards = append(v.Cards, listCard{rowView: rv, Movable: movable, CanMoveUp: movable && i > 0, CanMoveDown: movable && i < len(cards)-1,
 			MoveURL: base + "/items/" + id + "/move", RemoveURL: base + "/items/" + id + "/delete"})
 	}
-	for _, m := range s.enabledManifests() {
+	for _, m := range s.enabledManifests(r.Context()) {
 		for _, k := range m.Kinds {
 			if link, ok := listSearchLink(m, k, ls.ID); ok {
 				v.Searches = append(v.Searches, link)
@@ -364,7 +364,7 @@ func (s *server) visibleItem(r *http.Request, raw string) (int64, bool, error) {
 		return 0, false, err
 	}
 	_, installed := s.deps.Registry.Manifest(pluginID)
-	return id, installed && s.deps.Registry.IsEnabled(pluginID), nil
+	return id, installed && s.pluginsFor(r.Context()).IsEnabled(pluginID), nil
 }
 
 func (s *server) postListAdd(w http.ResponseWriter, r *http.Request, ls library.List) {

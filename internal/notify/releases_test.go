@@ -58,7 +58,7 @@ func newReleaseEnv(t *testing.T) *releaseEnv {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { d.Close() })
-	reg := plugin.NewRegistry(plugintest.NewMemEnabled())
+	reg := plugin.NewRegistry(memStores())
 	tv := plugintest.TVPlugin()
 	k := &tv.M.Kinds[0]
 	k.Fields = append(k.Fields, plugin.FieldDef{Key: "rated", Label: "Rated", Type: plugin.FieldEnum, EnumValues: []string{"yes", "no"}, Show: true, Editable: true, Filterable: true})
@@ -69,6 +69,20 @@ func newReleaseEnv(t *testing.T) *releaseEnv {
 		}
 	}
 	return &releaseEnv{t: t, d: d, lib: library.New(d, reg).For(1), st: settings.New(d).For(1), reg: reg, out: &sink{}, now: t0}
+}
+
+// memStores keeps each user's plugin switches in a store of their own.
+func memStores() func(userID int64) plugin.EnabledStore {
+	var mu sync.Mutex
+	m := map[int64]*plugintest.MemEnabled{}
+	return func(id int64) plugin.EnabledStore {
+		mu.Lock()
+		defer mu.Unlock()
+		if m[id] == nil {
+			m[id] = plugintest.NewMemEnabled()
+		}
+		return m[id]
+	}
 }
 
 func (e *releaseEnv) libFor(int64) ReleaseLibrary  { return e.lib }
@@ -295,7 +309,7 @@ func TestReleaseCheckTitlesAndSkips(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	e.show("b", "Beta", at(20*time.Minute, 1))
-	if err := e.reg.SetEnabled(ctx, "tv", false); err != nil {
+	if err := e.reg.For(1).SetEnabled(ctx, "tv", false); err != nil {
 		t.Fatal(err)
 	}
 	e.now = t0.Add(30 * time.Minute)

@@ -11,7 +11,8 @@ A plugin never ships HTML, CSS or JavaScript, never registers HTTP routes and ne
 Today plugins are compiled in: a Go package that implements `plugin.Plugin` and is registered in `cmd/allister/main.go`:
 
 ```go
-registry := plugin.NewRegistry(settingsStore)
+// each user keeps their own plugin switches in their settings
+registry := plugin.NewRegistry(func(id int64) plugin.EnabledStore { return settingsRoot.For(id) })
 if err := registry.Register(anime.New(anime.Options{})); err != nil {
 	log.Printf("startup: %v", err)
 }

@@ -71,8 +71,9 @@ func listName(raw string) (string, string, error) {
 // the installed, enabled plugins, with its arguments.
 func (l *Library) visiblePlugins(col string) (string, []any) {
 	var args []any
+	on := l.reg.For(l.userID)
 	for _, m := range l.reg.Manifests() {
-		if l.reg.IsEnabled(m.ID) {
+		if on.IsEnabled(m.ID) {
 			args = append(args, m.ID)
 		}
 	}

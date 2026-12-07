@@ -50,7 +50,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { d.Close() })
-	reg := plugin.NewRegistry(plugintest.NewMemEnabled())
+	reg := plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))
 	book := plugintest.BookPlugin()
 	book.M.Kinds[0].SeriesFields = []plugin.FieldDef{
 		{Key: "volumes", Label: "Volumes", Type: plugin.FieldNumber, Min: fp(0), Editable: true},
@@ -313,7 +313,7 @@ func TestBackupRoundTripsAllPluginsIncludingDisabled(t *testing.T) {
 	}
 	a.show("2", nil)
 	// the tv plugin is disabled: its data is still in the backup
-	if err := a.reg.SetEnabled(bg, "tv", false); err != nil {
+	if err := a.reg.For(1).SetEnabled(bg, "tv", false); err != nil {
 		t.Fatal(err)
 	}
 	// more than one batch
@@ -342,7 +342,7 @@ func TestBackupRoundTripsAllPluginsIncludingDisabled(t *testing.T) {
 	}
 
 	b := newEnv(t)
-	if err := b.reg.SetEnabled(bg, "tv", false); err != nil {
+	if err := b.reg.For(1).SetEnabled(bg, "tv", false); err != nil {
 		t.Fatal(err)
 	}
 	var enq []string

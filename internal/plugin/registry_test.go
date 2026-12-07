@@ -25,7 +25,7 @@ func ids(ps []plugin.Plugin) []string {
 func eq(a, b []string) bool { return strings.Join(a, ",") == strings.Join(b, ",") }
 
 func TestRegisterRejectsReservedAndDuplicateIDs(t *testing.T) {
-	r := plugin.NewRegistry(plugintest.NewMemEnabled())
+	r := plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))
 	for _, id := range []string{"list", "people", "settings", "covers", "static", "healthz", "api", "version", "goals"} {
 		err := r.Register(plugintest.BookPlugin(plugintest.WithID(id)))
 		if err == nil || !strings.Contains(err.Error(), "reserved") {
@@ -50,7 +50,7 @@ func TestRegisterRejectsReservedAndDuplicateIDs(t *testing.T) {
 func TestRegistryEnabledPersistence(t *testing.T) {
 	ctx := context.Background()
 	store := plugintest.NewMemEnabled()
-	r := plugin.NewRegistry(store)
+	r := plugin.NewRegistry(plugin.OneStore(store))
 	on := plugintest.BookPlugin(plugintest.WithID("on"))
 	off := plugintest.TVPlugin(plugintest.WithID("off"), plugintest.WithDefaultEnabled(false))
 	for _, p := range []plugin.Plugin{on, off} {
@@ -58,34 +58,34 @@ func TestRegistryEnabledPersistence(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if !r.IsEnabled("on") || r.IsEnabled("off") || r.IsEnabled("ghost") {
+	if !r.For(1).IsEnabled("on") || r.For(1).IsEnabled("off") || r.For(1).IsEnabled("ghost") {
 		t.Fatal("default flags not respected")
 	}
-	if got := ids(r.Enabled()); !eq(got, []string{"on"}) {
+	if got := ids(r.For(1).Enabled()); !eq(got, []string{"on"}) {
 		t.Fatalf("enabled: %v", got)
 	}
-	if err := r.SetEnabled(ctx, "off", true); err != nil {
+	if err := r.For(1).SetEnabled(ctx, "off", true); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.SetEnabled(ctx, "on", false); err != nil {
+	if err := r.For(1).SetEnabled(ctx, "on", false); err != nil {
 		t.Fatal(err)
 	}
 	if v, _ := store.IsEnabled(ctx, "off", false); !v {
 		t.Fatal("not persisted through the store")
 	}
-	if got := ids(r.Enabled()); !eq(got, []string{"off"}) {
+	if got := ids(r.For(1).Enabled()); !eq(got, []string{"off"}) {
 		t.Fatalf("enabled: %v", got)
 	}
 	if got := ids(r.Plugins()); !eq(got, []string{"on", "off"}) {
 		t.Fatalf("plugins must keep registration order and include disabled: %v", got)
 	}
 	// a fresh registry on the same store sees the persisted choice
-	r2 := plugin.NewRegistry(store)
+	r2 := plugin.NewRegistry(plugin.OneStore(store))
 	_ = r2.Register(plugintest.BookPlugin(plugintest.WithID("on")))
-	if r2.IsEnabled("on") {
+	if r2.For(1).IsEnabled("on") {
 		t.Fatal("persisted disable lost")
 	}
-	if err := r.SetEnabled(ctx, "ghost", true); err == nil {
+	if err := r.For(1).SetEnabled(ctx, "ghost", true); err == nil {
 		t.Fatal("unknown id must error")
 	}
 	if _, ok := r.Get("on"); !ok {
@@ -95,17 +95,17 @@ func TestRegistryEnabledPersistence(t *testing.T) {
 		t.Fatal("Get ghost")
 	}
 	store.SetErr(errors.New("disk full"))
-	if err := r.SetEnabled(ctx, "on", true); err == nil {
+	if err := r.For(1).SetEnabled(ctx, "on", true); err == nil {
 		t.Fatal("store error must surface")
 	}
 	// unreadable store falls back to the manifest default (true for "on")
-	if !r.IsEnabled("on") {
+	if !r.For(1).IsEnabled("on") {
 		t.Fatal("broken store must fall back to the default")
 	}
 }
 
 func TestRegistryKeepsGoodPluginsWhenOneIsRefused(t *testing.T) {
-	r := plugin.NewRegistry(plugintest.NewMemEnabled())
+	r := plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))
 	bad := plugintest.TVPlugin(plugintest.WithID("badtv"))
 	bad.M.Kinds[0].TitleLanguages = nil
 	old := plugintest.BookPlugin(plugintest.WithID("oldbook"))
@@ -137,7 +137,7 @@ type panicPlugin struct{ plugin.Plugin }
 func (panicPlugin) Manifest() plugin.Manifest { panic("boom") }
 
 func TestRegisterSurvivesNilAndPanickingPlugins(t *testing.T) {
-	r := plugin.NewRegistry(plugintest.NewMemEnabled())
+	r := plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))
 	if err := r.Register(nil); err == nil || !strings.Contains(err.Error(), "nil") {
 		t.Fatalf("nil: %v", err)
 	}
@@ -159,14 +159,20 @@ func TestRegisterSurvivesNilAndPanickingPlugins(t *testing.T) {
 
 func TestRegistryConcurrentUse(t *testing.T) {
 	ctx := context.Background()
-	r := plugin.NewRegistry(plugintest.NewMemEnabled())
+	r := plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))
 	var wg sync.WaitGroup
 	for i := 0; i < 20; i++ {
 		id := "p" + string(rune('a'+i))
 		wg.Add(3)
 		go func() { defer wg.Done(); _ = r.Register(plugintest.BookPlugin(plugintest.WithID(id))) }()
-		go func() { defer wg.Done(); _ = r.SetEnabled(ctx, id, false) }()
-		go func() { defer wg.Done(); _ = r.Enabled(); _ = r.Plugins(); _ = r.Problems(); r.IsEnabled(id) }()
+		go func() { defer wg.Done(); _ = r.For(1).SetEnabled(ctx, id, false) }()
+		go func() {
+			defer wg.Done()
+			_ = r.For(1).Enabled()
+			_ = r.Plugins()
+			_ = r.Problems()
+			r.For(1).IsEnabled(id)
+		}()
 	}
 	wg.Wait()
 	if n := len(r.Plugins()); n != 20 {
@@ -175,7 +181,7 @@ func TestRegistryConcurrentUse(t *testing.T) {
 }
 
 func TestManifestSnapshotIsImmutable(t *testing.T) {
-	r := plugin.NewRegistry(plugintest.NewMemEnabled())
+	r := plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))
 	p := plugintest.BookPlugin()
 	if err := r.Register(p); err != nil {
 		t.Fatal(err)
@@ -227,7 +233,7 @@ func TestManifestSnapshotIsImmutable(t *testing.T) {
 }
 
 func TestRegistryManifestsInRegistrationOrder(t *testing.T) {
-	r := plugin.NewRegistry(plugintest.NewMemEnabled())
+	r := plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))
 	for _, id := range []string{"zeta", "alpha", "mid"} {
 		if err := r.Register(plugintest.TVPlugin(plugintest.WithID(id))); err != nil {
 			t.Fatal(err)
@@ -244,7 +250,7 @@ func TestRegistryManifestsInRegistrationOrder(t *testing.T) {
 }
 
 func TestManifestUnknownID(t *testing.T) {
-	r := plugin.NewRegistry(plugintest.NewMemEnabled())
+	r := plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))
 	_ = r.Register(plugintest.BookPlugin())
 	if m, ok := r.Manifest("ghost"); ok || m.ID != "" {
 		t.Fatalf("got %+v %v", m, ok)
@@ -252,17 +258,17 @@ func TestManifestUnknownID(t *testing.T) {
 }
 
 func TestDefaultEnabledComesFromSnapshot(t *testing.T) {
-	r := plugin.NewRegistry(plugintest.NewMemEnabled())
+	r := plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))
 	p := plugintest.BookPlugin()
 	_ = r.Register(p)
 	p.M.DefaultEnabled = false // after registration: must have no effect
-	if !r.IsEnabled("book") || len(r.Enabled()) != 1 {
+	if !r.For(1).IsEnabled("book") || len(r.For(1).Enabled()) != 1 {
 		t.Fatal("default flag was read from the live plugin")
 	}
 	q := plugintest.BookPlugin(plugintest.WithID("late"), plugintest.WithDefaultEnabled(false))
 	_ = r.Register(q)
 	q.M.DefaultEnabled = true
-	if r.IsEnabled("late") {
+	if r.For(1).IsEnabled("late") {
 		t.Fatal("default flag was read from the live plugin")
 	}
 }
@@ -290,12 +296,92 @@ func TestDateOnlyNormalisesToUTCMidnight(t *testing.T) {
 }
 
 func TestRegisterExplainsNonFiniteBound(t *testing.T) {
-	r := plugin.NewRegistry(plugintest.NewMemEnabled())
+	r := plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))
 	p := plugintest.BookPlugin()
 	n := math.NaN()
 	p.M.Kinds[0].Fields[1].Min = &n
 	err := r.Register(p)
 	if err == nil || !strings.Contains(err.Error(), "fields[1].min: must be a finite number") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestSwitchesArePerUser(t *testing.T) {
+	ctx := context.Background()
+	stores := map[int64]*plugintest.MemEnabled{1: plugintest.NewMemEnabled(), 2: plugintest.NewMemEnabled()}
+	r := plugin.NewRegistry(func(id int64) plugin.EnabledStore {
+		if st, ok := stores[id]; ok {
+			return st
+		}
+		return plugintest.NewMemEnabled()
+	})
+	for _, p := range []plugin.Plugin{
+		plugintest.BookPlugin(plugintest.WithID("a")),
+		plugintest.TVPlugin(plugintest.WithID("b"), plugintest.WithDefaultEnabled(false)),
+	} {
+		if err := r.Register(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r.For(2).UserID() != 2 {
+		t.Fatal("UserID")
+	}
+	if err := r.For(1).SetEnabled(ctx, "a", false); err != nil {
+		t.Fatal(err)
+	}
+	if r.For(1).IsEnabled("a") || !r.For(2).IsEnabled("a") {
+		t.Fatal("user 1's switch reached user 2")
+	}
+	if err := r.For(2).SetEnabled(ctx, "b", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(r.For(2).Enabled()); !eq(got, []string{"a", "b"}) {
+		t.Fatalf("user 2 enabled: %v", got)
+	}
+	if got := ids(r.For(1).Enabled()); !eq(got, []string{}) {
+		t.Fatalf("user 1 enabled: %v", got)
+	}
+	if r.For(1).IsEnabled("b") {
+		t.Fatal("user 2's switch reached user 1")
+	}
+	if r.For(0).IsEnabled("a") || len(r.For(0).Enabled()) != 0 || r.For(-1).IsEnabled("a") {
+		t.Fatal("no user must see nothing enabled")
+	}
+	if err := r.For(0).SetEnabled(ctx, "a", true); err == nil {
+		t.Fatal("no user must not store a switch")
+	}
+	if r.For(1).IsEnabled("nope") {
+		t.Fatal("unknown id enabled")
+	}
+	if err := r.For(1).SetEnabled(ctx, "nope", true); err == nil {
+		t.Fatal("unknown id must error")
+	}
+	stores[2].SetErr(errors.New("disk full"))
+	if !r.For(2).IsEnabled("a") || r.For(2).IsEnabled("b") {
+		t.Fatal("an unreadable store must fall back to the defaults")
+	}
+}
+
+func TestRegistryWithoutStoresUsesDefaults(t *testing.T) {
+	r := plugin.NewRegistry(nil)
+	_ = r.Register(plugintest.BookPlugin(plugintest.WithID("a")))
+	_ = r.Register(plugintest.TVPlugin(plugintest.WithID("b"), plugintest.WithDefaultEnabled(false)))
+	if !r.For(1).IsEnabled("a") || r.For(1).IsEnabled("b") {
+		t.Fatal("defaults")
+	}
+	if err := r.For(1).SetEnabled(context.Background(), "a", false); err == nil {
+		t.Fatal("no store must refuse a change")
+	}
+}
+
+func TestOneStoreServesEveryUser(t *testing.T) {
+	st := plugintest.NewMemEnabled()
+	r := plugin.NewRegistry(plugin.OneStore(st))
+	_ = r.Register(plugintest.BookPlugin(plugintest.WithID("a")))
+	if err := r.For(1).SetEnabled(context.Background(), "a", false); err != nil {
+		t.Fatal(err)
+	}
+	if r.For(2).IsEnabled("a") {
+		t.Fatal("OneStore must share the store")
 	}
 }

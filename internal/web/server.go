@@ -373,6 +373,12 @@ func (s *server) setFor(ctx context.Context) *settings.User {
 	return s.deps.Settings.For(requestUser(ctx))
 }
 
+// pluginsFor is the request user's plugin switches, the only way handlers
+// ask whether a plugin is switched on (a test pins it).
+func (s *server) pluginsFor(ctx context.Context) *plugin.Switches {
+	return s.deps.Registry.For(requestUser(ctx))
+}
+
 // ownerSettings is the owner's settings, for what phase 1 keeps for the
 // owner alone (see ownerOnly): the source credentials the plugins read and
 // the image sweep's state.

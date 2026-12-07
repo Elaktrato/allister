@@ -334,7 +334,7 @@ func TestCustomListHidesDisabledPlugins(t *testing.T) {
 	}
 	mustContain(t, body, "0 of 1 done")
 	mustNotContain(t, body, `href="/tv/search`)
-	if err := e.reg.SetEnabled(bg, "tv", true); err != nil {
+	if err := e.reg.For(1).SetEnabled(bg, "tv", true); err != nil {
 		t.Fatal(err)
 	}
 	if got := cardTitles(e.get(listPath(id)).Body.String()); len(got) != 2 {

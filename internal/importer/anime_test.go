@@ -204,7 +204,7 @@ func newEnv(t *testing.T) *env {
 	d := openDB(t)
 	e := &env{t: t, d: d, q: &fakeQueue{inner: jobs.NewQueue(d)}, res: &fakeResolver{fn: found},
 		clk: &clock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}}
-	e.reg = plugin.NewRegistry(plugintest.NewMemEnabled())
+	e.reg = plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))
 	if err := e.reg.Register(anime.New(anime.Options{Provider: e.res})); err != nil {
 		t.Fatal(err)
 	}

@@ -110,7 +110,7 @@ func TestExportRouteGuard(t *testing.T) {
 			t.Errorf("%s: %d %v", target, rec.Code, rec.Header())
 		}
 	}
-	if err := e.reg.SetEnabled(context.Background(), "book", false); err != nil {
+	if err := e.reg.For(1).SetEnabled(context.Background(), "book", false); err != nil {
 		t.Fatal(err)
 	}
 	if rec := e.get("/book/export/lines"); rec.Code != http.StatusNotFound || rec.Header().Get("Content-Disposition") != "" {
@@ -167,7 +167,7 @@ func TestExportLinksOnListAndSettings(t *testing.T) {
 	mustNotContain(t, e.get("/tv?view=table").Body.String(), "/export/")
 	settings := e.get("/settings/plugins").Body.String()
 	mustContain(t, settings, `href="/book/export/lines"`)
-	if err := e.reg.SetEnabled(context.Background(), "book", false); err != nil {
+	if err := e.reg.For(1).SetEnabled(context.Background(), "book", false); err != nil {
 		t.Fatal(err)
 	}
 	mustNotContain(t, e.get("/settings/plugins").Body.String(), `href="/book/export/lines"`)

@@ -756,6 +756,49 @@ func TestRootsOnlyInHelpers(t *testing.T) {
 	}
 }
 
+// TestRegistryOnlyInPluginsFor: handlers reach a user's plugin switches
+// only through pluginsFor, so no handler can read another user's.
+func TestRegistryOnlyInPluginsFor(t *testing.T) {
+	fset := token.NewFileSet()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := false
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				sel, ok := n.(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "For" {
+					return true
+				}
+				if x, ok := sel.X.(*ast.SelectorExpr); ok && x.Sel.Name == "Registry" {
+					if name == "server.go" && fn.Name.Name == "pluginsFor" {
+						seen = true
+						return true
+					}
+					t.Errorf("%s:%s calls Registry.For (%s); use pluginsFor", name, fn.Name.Name, fset.Position(sel.Pos()))
+				}
+				return true
+			})
+		}
+	}
+	if !seen {
+		t.Error("pluginsFor no longer calls Registry.For")
+	}
+}
+
 func isIdent(e ast.Expr, name string) bool {
 	id, ok := e.(*ast.Ident)
 	return ok && id.Name == name
@@ -847,15 +890,15 @@ func TestOwnerOnlyRoutes(t *testing.T) {
 		t.Errorf("GET /settings/users as user 2: %d, want 404", rec.Code)
 	}
 	assertUserOneUnchanged(t, e.d, before, "user 2's owner-only requests")
-	if !e.reg.IsEnabled("book") || len(e.fonts(t)) != 1 || e.userCount(t) != 2 {
-		t.Fatalf("user 2 changed the owner's: book %v, fonts %d, users %d", e.reg.IsEnabled("book"), len(e.fonts(t)), e.userCount(t))
+	if !e.reg.For(1).IsEnabled("book") || len(e.fonts(t)) != 1 || e.userCount(t) != 2 {
+		t.Fatalf("user 2 changed the owner's: book %v, fonts %d, users %d", e.reg.For(1).IsEnabled("book"), len(e.fonts(t)), e.userCount(t))
 	}
 	if _, err := e.acc.Login(context.Background(), "owner", testPassword); err != nil {
 		t.Fatalf("the admin's password: %v", err)
 	}
 	// the owner still can
-	if rec := e.as(c1, "POST", "/settings/plugins/book", url.Values{"enabled": {"0"}}); rec.Code >= 400 || e.reg.IsEnabled("book") {
-		t.Fatalf("owner's toggle: %d, enabled %v", rec.Code, e.reg.IsEnabled("book"))
+	if rec := e.as(c1, "POST", "/settings/plugins/book", url.Values{"enabled": {"0"}}); rec.Code >= 400 || e.reg.For(1).IsEnabled("book") {
+		t.Fatalf("owner's toggle: %d, enabled %v", rec.Code, e.reg.For(1).IsEnabled("book"))
 	}
 }
 

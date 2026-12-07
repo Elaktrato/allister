@@ -99,9 +99,21 @@ type env struct {
 
 func newEnv(t *testing.T) *env { return newEnvWith(t, nil) }
 
+// enabledStores gives each user's plugin switches (plugin.NewRegistry).
+type enabledStores = func(userID int64) plugin.EnabledStore
+
+// userStores keeps each user's plugin switches in their own settings, as
+// cmd/allister does.
+func userStores(st *settings.Store) enabledStores {
+	return func(id int64) plugin.EnabledStore { return st.For(id) }
+}
+
+// stores is userStores over the env's settings.
+func (e *env) stores() enabledStores { return userStores(e.setStore) }
+
 // newEnvWith is newEnv with a custom plugin registry (built over the env's
 // settings store). A nil mk gets the default registry holding the real anime plugin.
-func newEnvWith(t *testing.T, mk func(es plugin.EnabledStore) *plugin.Registry) *env {
+func newEnvWith(t *testing.T, mk func(es enabledStores) *plugin.Registry) *env {
 	t.Helper()
 	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
@@ -114,9 +126,9 @@ func newEnvWith(t *testing.T, mk func(es plugin.EnabledStore) *plugin.Registry) 
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	e.now = &now
 	if mk != nil {
-		e.reg = mk(e.set)
+		e.reg = mk(e.stores())
 	} else {
-		e.reg = animeRegistry(t, e.set, e.fp)
+		e.reg = animeRegistry(t, e.stores(), e.fp)
 	}
 	e.libStore = library.New(d, e.reg)
 	e.lib = e.libStore.For(1)

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -64,10 +65,11 @@ type importList struct {
 
 // importerOptions lists the importers of the enabled plugins in registry
 // order; selected ("<plugin>/<importer>") is marked.
-func (s *server) importerOptions(selected string) []importerOption {
+func (s *server) importerOptions(ctx context.Context, selected string) []importerOption {
 	var out []importerOption
+	on := s.pluginsFor(ctx)
 	for _, m := range s.deps.Registry.Manifests() {
-		if !s.deps.Registry.IsEnabled(m.ID) {
+		if !on.IsEnabled(m.ID) {
 			continue
 		}
 		for _, im := range m.Importers {
@@ -128,7 +130,7 @@ func unmatchedNote(m plugin.Manifest, importerID string) string {
 
 func (s *server) loadImport(r *http.Request, p importPage) (importPage, error) {
 	if p.Importers == nil {
-		p.Importers = s.importerOptions("")
+		p.Importers = s.importerOptions(r.Context(), "")
 	}
 	if len(p.Importers) == 1 {
 		p.Single = &p.Importers[0]
@@ -152,7 +154,7 @@ func (s *server) loadImport(r *http.Request, p importPage) (importPage, error) {
 		add(importList{Heading: "Skipped", Count: rep.Skipped, More: rep.MoreSkipped, Rows: importLines(m, rep.SkippedRows, false)})
 		if rep.Active {
 			p.ETA = formatETA(rep.ETA)
-			if !s.deps.Registry.IsEnabled(rep.PluginID) {
+			if !s.pluginsFor(r.Context()).IsEnabled(rep.PluginID) {
 				name := rep.PluginID
 				if m.Name != "" {
 					name = m.Name
@@ -223,7 +225,7 @@ func (s *server) postImport(w http.ResponseWriter, r *http.Request) {
 	if r.MultipartForm != nil && len(r.MultipartForm.Value["importer"]) > 0 {
 		value = r.MultipartForm.Value["importer"][0]
 	}
-	opts := s.importerOptions(value)
+	opts := s.importerOptions(r.Context(), value)
 	reject := func(status int, p importPage) {
 		p.Importers = opts
 		p, lerr := s.loadImport(r, p)

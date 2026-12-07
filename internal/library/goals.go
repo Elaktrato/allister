@@ -59,14 +59,15 @@ type Goal struct {
 func (l *Library) goalKinds(pluginID string) ([]plugin.KindDef, bool) {
 	if pluginID != "" {
 		m, ok := l.reg.Manifest(pluginID)
-		if !ok || !l.reg.IsEnabled(pluginID) {
+		if !ok || !l.reg.For(l.userID).IsEnabled(pluginID) {
 			return nil, false
 		}
 		return m.Kinds, true
 	}
 	var kinds []plugin.KindDef
+	on := l.reg.For(l.userID)
 	for _, m := range l.reg.Manifests() {
-		if l.reg.IsEnabled(m.ID) {
+		if on.IsEnabled(m.ID) {
 			kinds = append(kinds, m.Kinds...)
 		}
 	}

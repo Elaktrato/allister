@@ -34,8 +34,8 @@ func offlineAnime() plugin.Plugin { return anime.New(anime.Options{AniListURL: o
 
 // withPlugins builds a registry with the real anime plugin (on the offline
 // AniList stand-in) followed by extra.
-func withPlugins(extra ...plugin.Plugin) func(plugin.EnabledStore) *plugin.Registry {
-	return func(es plugin.EnabledStore) *plugin.Registry {
+func withPlugins(extra ...plugin.Plugin) func(enabledStores) *plugin.Registry {
+	return func(es enabledStores) *plugin.Registry {
 		r := plugin.NewRegistry(es)
 		r.Register(offlineAnime())
 		for _, p := range extra {
@@ -89,7 +89,7 @@ func concrete(pattern string, id int64) (method, target string) {
 
 func (e *env) disable(t *testing.T, id string) {
 	t.Helper()
-	if err := e.reg.SetEnabled(context.Background(), id, false); err != nil {
+	if err := e.reg.For(1).SetEnabled(context.Background(), id, false); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -228,26 +228,26 @@ func TestSettingsTogglePersistsAndIsCSRFProtected(t *testing.T) {
 		e.h.ServeHTTP(rec, req)
 		return rec
 	}
-	if rec := post(map[string]string{"Sec-Fetch-Site": "cross-site"}, url.Values{"enabled": {"0"}}); rec.Code != 403 || !e.reg.IsEnabled("anime") {
-		t.Fatalf("cross-site: %d enabled=%v", rec.Code, e.reg.IsEnabled("anime"))
+	if rec := post(map[string]string{"Sec-Fetch-Site": "cross-site"}, url.Values{"enabled": {"0"}}); rec.Code != 403 || !e.reg.For(1).IsEnabled("anime") {
+		t.Fatalf("cross-site: %d enabled=%v", rec.Code, e.reg.For(1).IsEnabled("anime"))
 	}
-	if rec := post(map[string]string{"Origin": "https://evil.example"}, url.Values{"enabled": {"0"}}); rec.Code != 403 || !e.reg.IsEnabled("anime") {
+	if rec := post(map[string]string{"Origin": "https://evil.example"}, url.Values{"enabled": {"0"}}); rec.Code != 403 || !e.reg.For(1).IsEnabled("anime") {
 		t.Fatalf("evil origin: %d", rec.Code)
 	}
 	rec := post(map[string]string{"Sec-Fetch-Site": "same-origin"}, url.Values{"enabled": {"0"}})
-	if rec.Code != 303 || rec.Header().Get("Location") != "/settings/plugins" || e.reg.IsEnabled("anime") {
-		t.Fatalf("same-origin: %d %q enabled=%v", rec.Code, rec.Header().Get("Location"), e.reg.IsEnabled("anime"))
+	if rec.Code != 303 || rec.Header().Get("Location") != "/settings/plugins" || e.reg.For(1).IsEnabled("anime") {
+		t.Fatalf("same-origin: %d %q enabled=%v", rec.Code, rec.Header().Get("Location"), e.reg.For(1).IsEnabled("anime"))
 	}
 	if v, ok, _ := e.set.Get(context.Background(), "plugin.anime.enabled"); !ok || v != "0" {
 		t.Fatalf("stored %q %v", v, ok)
 	}
-	if rec := post(nil, url.Values{"enabled": {"1"}}); rec.Code != 303 || !e.reg.IsEnabled("anime") {
+	if rec := post(nil, url.Values{"enabled": {"1"}}); rec.Code != 303 || !e.reg.For(1).IsEnabled("anime") {
 		t.Fatalf("re-enable: %d", rec.Code)
 	}
 	// GET of the same path is the plugin's settings page now: read-only, it
 	// never toggles
-	if rec := e.do("GET", "/settings/plugins/anime", nil, false); rec.Code != 200 || !e.reg.IsEnabled("anime") {
-		t.Fatalf("GET toggle: %d enabled=%v", rec.Code, e.reg.IsEnabled("anime"))
+	if rec := e.do("GET", "/settings/plugins/anime", nil, false); rec.Code != 200 || !e.reg.For(1).IsEnabled("anime") {
+		t.Fatalf("GET toggle: %d enabled=%v", rec.Code, e.reg.For(1).IsEnabled("anime"))
 	}
 }
 
@@ -307,7 +307,7 @@ func TestSettingsEscapesHostileManifestText(t *testing.T) {
 	p.M.Sources[0].Name = evil
 	p.M.Importers[0].Name = evil
 	e := newEnvWith(t, withPlugins(p))
-	if !e.reg.IsEnabled("book") {
+	if !e.reg.For(1).IsEnabled("book") {
 		t.Fatalf("fixture refused: %v", e.reg.Problems())
 	}
 	for _, path := range []string{"/settings", "/anime"} {
@@ -362,11 +362,11 @@ func TestRootIsHomeOrRedirectsToSettings(t *testing.T) {
 
 func TestReservedIDsNeverReachServeMux(t *testing.T) {
 	for _, id := range []string{"list", "people", "settings", "covers", "static", "healthz", "api", "version"} {
-		reg := plugin.NewRegistry(plugintest.NewMemEnabled())
+		reg := plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))
 		if err := reg.Register(plugintest.BookPlugin(plugintest.WithID(id))); err == nil {
 			t.Fatalf("%s accepted", id)
 		}
-		e := newEnvWith(t, func(plugin.EnabledStore) *plugin.Registry { return reg })
+		e := newEnvWith(t, func(enabledStores) *plugin.Registry { return reg })
 		if len(reg.Manifests()) != 0 {
 			t.Fatal("registered")
 		}
@@ -424,8 +424,8 @@ func (failingEnabled) SetEnabled(context.Context, string, bool) error { return e
 
 func TestStoreErrorFallsBackToDefault(t *testing.T) {
 	on, off := plugintest.BookPlugin(), plugintest.TVPlugin(plugintest.WithDefaultEnabled(false))
-	e := newEnvWith(t, func(plugin.EnabledStore) *plugin.Registry {
-		r := plugin.NewRegistry(failingEnabled{})
+	e := newEnvWith(t, func(enabledStores) *plugin.Registry {
+		r := plugin.NewRegistry(plugin.OneStore(failingEnabled{}))
 		r.Register(offlineAnime())
 		r.Register(on)
 		r.Register(off)
@@ -459,5 +459,32 @@ func TestEnqueuedJobsCarryPluginID(t *testing.T) {
 	}
 	if len(m.jobs.got) != 1 || m.jobs.got[0].Payload.(jobs.SyncPayload).PluginID != "anime" {
 		t.Fatalf("match payload: %+v", m.jobs.got)
+	}
+}
+
+// TestPluginSwitchesArePerUser: a plugin user 1 switched off is gone from
+// user 1's nav and routes only; user 2 keeps it.
+func TestPluginSwitchesArePerUser(t *testing.T) {
+	e := newEnvWith(t, withPlugins(plugintest.BookPlugin()))
+	e.lock(t)
+	e.addUser(t, 2)
+	if err := e.setStore.For(1).SetEnabled(context.Background(), "book", false); err != nil {
+		t.Fatal(err)
+	}
+	c1, c2 := e.sessionOf(t, 1), e.sessionOf(t, 2)
+	nav := func(c *http.Cookie) string {
+		b := e.as(c, "GET", "/settings", nil).Body.String()
+		return b[:strings.Index(b, "</header>")]
+	}
+	mustContain(t, nav(c2), `href="/book"`)
+	mustNotContain(t, nav(c1), `href="/book"`)
+	if rec := e.as(c2, "GET", "/book", nil); rec.Code != http.StatusOK {
+		t.Fatalf("user 2 GET /book: %d", rec.Code)
+	}
+	if rec := e.as(c1, "GET", "/book", nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("user 1 GET /book: %d, want 404", rec.Code)
+	}
+	if !e.reg.For(2).IsEnabled("book") || e.reg.For(1).IsEnabled("book") {
+		t.Fatal("registry switches")
 	}
 }
