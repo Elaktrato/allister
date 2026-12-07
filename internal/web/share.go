@@ -431,7 +431,7 @@ func (s *server) coverDataURI(name string) string {
 // light palette, which only the system preset without a custom palette has
 // (the page follows the browser's scheme there); otherwise it is ignored.
 func (s *server) writeShareSVG(ctx context.Context, b *strings.Builder, card *shareCard, light bool) {
-	res := s.appearance.Resolved(ctx)
+	res := s.appearanceFor(ctx).Resolved(ctx)
 	pal := res.Colors
 	if light && res.Preset == appearance.SystemPreset && !res.Custom && len(res.Light) > 0 {
 		pal = res.Light

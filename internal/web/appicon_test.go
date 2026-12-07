@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"image/color"
 	"image/png"
 	"net/http/httptest"
@@ -102,7 +103,7 @@ func TestManifestFollowsAppearance(t *testing.T) {
 		ids = append(ids, p.ID)
 	}
 	for _, id := range ids {
-		if err := e.srv.appearance.SetPreset(ctx, id); err != nil {
+		if err := e.srv.appearances.For(1).SetPreset(ctx, id); err != nil {
 			t.Fatal(err)
 		}
 		res := appearance.Resolve(appearance.Config{Preset: id}, nil)
@@ -128,7 +129,7 @@ func TestManifestFollowsAppearance(t *testing.T) {
 			mustContain(t, head, `content="`+res.Light["bg"]+`" media="(prefers-color-scheme: light)"`)
 		}
 	}
-	if err := e.srv.appearance.SetPreset(ctx, "paper"); err != nil {
+	if err := e.srv.appearances.For(1).SetPreset(ctx, "paper"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -137,7 +138,7 @@ func TestManifestFollowsAppearance(t *testing.T) {
 		pal[k] = v
 	}
 	pal["bg"], pal["accent"] = "#123456", "#aa2200"
-	if err := e.srv.appearance.SetPalette(ctx, pal); err != nil {
+	if err := e.srv.appearances.For(1).SetPalette(ctx, pal); err != nil {
 		t.Fatal(err)
 	}
 	if m := e.manifest(t); m.ThemeColor != "#123456" || m.BackgroundColor != "#123456" {
@@ -260,7 +261,7 @@ func TestIconCaching(t *testing.T) {
 		}
 	}
 	old := e.get("/icon.svg").Header().Get("ETag")
-	if err := e.srv.appearance.SetPreset(context.Background(), "paper"); err != nil {
+	if err := e.srv.appearances.For(1).SetPreset(context.Background(), "paper"); err != nil {
 		t.Fatal(err)
 	}
 	if e.get("/icon.svg").Header().Get("ETag") == old {
@@ -307,7 +308,7 @@ func TestEveryPageLinksTheIconsAndManifest(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	if err := e.srv.appearance.SetPreset(ctx, appearance.SystemPreset); err != nil {
+	if err := e.srv.appearances.For(1).SetPreset(ctx, appearance.SystemPreset); err != nil {
 		t.Fatal(err)
 	}
 	paper, _ := appearance.PresetByID("paper")
@@ -386,9 +387,10 @@ func TestManifestAndIconsUseOneAppearanceSnapshot(t *testing.T) {
 		_, v := appearance.NewService(&mapPresetStore{id}, nil).Stylesheet(context.Background())
 		byVersion[v] = appearance.Resolve(appearance.Config{Preset: id}, nil).Colors["bg"]
 	}
-	e.srv.appearance = appearance.NewService(&flipStore{ids: []string{"midnight", "paper"}}, nil)
+	flip := &flipStore{ids: []string{"midnight", "paper"}}
+	e.srv.appearances = appearance.NewServices(func(int64) appearance.Store { return flip }, nil)
 	for i := 0; i < 4; i++ {
-		e.srv.appearance.Invalidate()
+		e.srv.appearances.For(1).Invalidate()
 		rec := e.get("/manifest.webmanifest")
 		var doc struct {
 			ThemeColor string `json:"theme_color"`
@@ -416,3 +418,27 @@ func (m *mapPresetStore) Get(_ context.Context, key string) (string, bool, error
 	return "", false, nil
 }
 func (m *mapPresetStore) Set(context.Context, string, string) error { return nil }
+
+// TestIconCacheKeepsSeveralVersions: users viewing in turn keep their own
+// rendered icons (the cache holds several versions, up to its cap).
+func TestIconCacheKeepsSeveralVersions(t *testing.T) {
+	var c iconCache
+	renders := 0
+	render := func() []byte { renders++; return []byte{byte(renders)} }
+	for round := 0; round < 3; round++ {
+		c.get("a", "/x", render)
+		c.get("b", "/x", render)
+	}
+	if renders != 2 {
+		t.Fatalf("two versions in turn rendered %d times, want 2", renders)
+	}
+	for i := 0; i < iconCacheVersions; i++ {
+		c.get(fmt.Sprint("v", i), "/x", render)
+	}
+	if len(c.files) != iconCacheVersions || len(c.order) != iconCacheVersions {
+		t.Fatalf("cache holds %d versions (%d ordered), want at most %d", len(c.files), len(c.order), iconCacheVersions)
+	}
+	if _, ok := c.files["a"]; ok {
+		t.Fatal("the oldest version was kept past the cap")
+	}
+}

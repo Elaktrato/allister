@@ -55,7 +55,7 @@ func (e *env) uploadFont(name, filename string, content []byte, hdr ...string) *
 
 func (e *env) fonts(t *testing.T) []appearance.Font {
 	t.Helper()
-	fs, err := e.srv.appearance.Fonts().List(context.Background())
+	fs, err := e.srv.appearances.For(1).Fonts().List(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestFontUploadAcceptsEveryFormat(t *testing.T) {
 			`action="/settings/appearance/fonts/`+id+`/delete"`, f.Name)
 	}
 	mustContain(t, page, "5 of 8 fonts uploaded", `enctype="multipart/form-data"`, `<label for="font-name"`, `<label for="font-file"`)
-	css, _ := e.srv.appearance.Stylesheet(context.Background())
+	css, _ := e.srv.appearances.For(1).Stylesheet(context.Background())
 	mustContain(t, string(css), `src: url("/fonts/`+e.fonts(t)[0].File+`") format("woff2");`)
 }
 

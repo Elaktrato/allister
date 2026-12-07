@@ -870,10 +870,6 @@ func TestOwnerOnlyRoutes(t *testing.T) {
 		target string
 		form   url.Values
 	}{
-		{"/settings/appearance/preset", url.Values{"preset": {"light"}}},
-		{"/settings/appearance/palette", url.Values{}},
-		{"/settings/appearance/palette/reset", url.Values{}},
-		{"/settings/appearance/font", url.Values{"font": {"serif"}}},
 		{"/settings/appearance/fonts/" + font + "/delete", url.Values{}},
 		{"/settings/backup/cleanup", url.Values{}},
 		{"/settings/backup/now", url.Values{}},
@@ -1370,12 +1366,10 @@ func TestDeletedUserWalkIsLoggedOut(t *testing.T) {
 }
 
 // ownerOnlyRoutes are the routes that change what is still the admin's
-// (owner's) alone: the appearance and fonts, the automatic backups, the
+// (owner's) alone: the uploaded fonts, the automatic backups, the
 // replace restore and the image cleanup.
 // With adminRoutes they answer 404 to every other user.
 var ownerOnlyRoutes = map[string]bool{
-	"POST /settings/appearance/preset": true, "POST /settings/appearance/palette": true,
-	"POST /settings/appearance/palette/reset": true, "POST /settings/appearance/font": true,
 	"POST /settings/appearance/fonts": true, "POST /settings/appearance/fonts/{id}/delete": true,
 	"POST /settings/backup/cleanup": true, "POST /settings/backup/now": true, "POST /settings/backup/schedule": true,
 	"POST /settings/backup/target": true, "POST /settings/backup/password": true, "POST /settings/backup/test": true,
@@ -1426,13 +1420,6 @@ func TestNonAdminSeesNoOwnerForms(t *testing.T) {
 		}
 		mustNotContain(t, rec.Body.String(), "admin-key-secret")
 	}
-	for _, path := range []string{"/settings/appearance"} {
-		rec := e.as(c2, "GET", path, nil)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("GET %s as user 2: %d", path, rec.Code)
-		}
-		mustContain(t, rec.Body.String(), "Your admin manages these settings.")
-	}
 	if rec := e.as(c2, "POST", "/settings/backup/restore/replace", url.Values{"token": {strings.Repeat("ab", 16)}}); rec.Code != http.StatusNotFound {
 		t.Errorf("confirming a replace as user 2: %d, want 404", rec.Code)
 	}
@@ -1447,8 +1434,16 @@ func TestNonAdminSeesNoOwnerForms(t *testing.T) {
 			t.Errorf("user 2's plugins page offers no form to %s (%v)", p, targets)
 		}
 	}
+	// user 2's own appearance page: every colour and font form, no note
 	appear := e.as(c2, "GET", "/settings/appearance", nil).Body.String()
-	mustContain(t, appear, "data-appearance-current", "Font</dt>")
+	mustNotContain(t, appear, "Your admin manages these settings.", "data-appearance-current")
+	targets = slices.Collect(maps.Values(postTargets(t, e, appear)))
+	for _, p := range []string{"POST /settings/appearance/preset", "POST /settings/appearance/palette",
+		"POST /settings/appearance/palette/reset", "POST /settings/appearance/font"} {
+		if !slices.Contains(targets, p) {
+			t.Errorf("user 2's appearance page offers no form to %s (%v)", p, targets)
+		}
+	}
 	// the admin keeps every form
 	want := map[string]bool{"POST /settings/plugins/{id}": false, "POST /settings/plugins/{source}/key": false,
 		"POST /settings/appearance/preset": false, "POST /settings/appearance/palette": false,

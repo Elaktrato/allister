@@ -69,8 +69,8 @@ func run() error {
 	defer stopWorker()
 
 	settingsRoot := settings.New(database)
-	// Phase-1 carry-over: the appearance and the image sweep still read user
-	// 1's settings (the owner of Open and Password mode).
+	// Phase-1 carry-over: the image sweep still reads user 1's settings (the
+	// owner of Open and Password mode).
 	settingsStore := settingsRoot.For(auth.OwnerID)
 	// The optional password lock: TRUSTED_PROXIES must parse, and
 	// ALLISTER_RESET_ACCESS reopens a locked instance on every start while set.
@@ -204,8 +204,10 @@ func run() error {
 	} else if n > 0 {
 		log.Printf("startup: queued %d unfinished item syncs", n)
 	}
-	// uploaded fonts live in DATA_DIR/fonts next to the covers
-	appearanceService := appearance.NewService(settingsStore, appearance.NewFontStore(database, filepath.Join(cfg.DataDir, "fonts")).For(auth.OwnerID))
+	// one cached appearance per user; uploaded fonts live in DATA_DIR/fonts
+	// next to the covers
+	appearances := appearance.NewServices(func(id int64) appearance.Store { return settingsRoot.For(id) },
+		appearance.NewFontStore(database, filepath.Join(cfg.DataDir, "fonts")))
 	// Automatic backups run beside the job queue (an upload must not hold up
 	// syncs) and stop with it, after the HTTP drain. Phase-1 carry-over: one
 	// runner, for the owner (user 1); per-user runners come later.
@@ -216,7 +218,7 @@ func run() error {
 		UserID:   backupUser,
 		Dir:      cfg.BackupDir,
 		Settings: backupSettings,
-		Write:    backupWriter(registry, libStore, settingsRoot, backupUser, coversDir, appearanceService),
+		Write:    backupWriter(registry, libStore, settingsRoot, backupUser, coversDir, appearances.For(backupUser)),
 		// each new backup goes to the target in the settings at upload time
 		Upload: uploader,
 		// every failed run or upload notifies the runner's user
@@ -320,7 +322,7 @@ func run() error {
 			SourceKey: sourceKey,
 			// named credential fields (IGDB's Client ID/Secret) resolve the same way
 			SourceKeyField: credential,
-			Appearance:     appearanceService,
+			Appearance:     appearances,
 			// Settings > Notifications: the test button and the last delivery
 			Notifier:     notifier,
 			SequelChecks: sequels,

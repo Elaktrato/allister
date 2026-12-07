@@ -1,6 +1,7 @@
 package appearance
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"strings"
@@ -177,5 +178,97 @@ func TestSnapshotMatchesTheStylesheet(t *testing.T) {
 	s.Invalidate()
 	if res, _ := s.Snapshot(ctx); res.Preset != "forest" {
 		t.Fatalf("after a change: %q", res.Preset)
+	}
+}
+
+// TestServicesArePerUser: each user has their own cached service over their
+// own settings; user 0 (no user) gets the defaults and changes nothing.
+func TestServicesArePerUser(t *testing.T) {
+	ctx := context.Background()
+	stores := map[int64]*mapStore{1: {m: map[string]string{}}, 2: {m: map[string]string{}}}
+	asked := map[int64]int{}
+	svcs := NewServices(func(id int64) Store {
+		asked[id]++
+		if st, ok := stores[id]; ok {
+			return st
+		}
+		return nil
+	}, nil)
+	def := Resolve(Config{}, nil).Preset
+	if err := svcs.For(1).SetPreset(ctx, "sand"); err != nil {
+		t.Fatal(err)
+	}
+	if p := svcs.For(1).Resolved(ctx).Preset; p != "sand" {
+		t.Fatalf("user 1's preset %q", p)
+	}
+	if p := svcs.For(2).Resolved(ctx).Preset; p != def {
+		t.Fatalf("user 2 sees %q, want the default %q", p, def)
+	}
+	_, v2 := svcs.For(2).Stylesheet(ctx)
+	if err := svcs.For(1).SetPreset(ctx, "paper"); err != nil {
+		t.Fatal(err)
+	}
+	if _, v := svcs.For(2).Stylesheet(ctx); v != v2 {
+		t.Fatalf("user 1's change moved user 2's version %s -> %s", v2, v)
+	}
+	if _, v1 := svcs.For(1).Stylesheet(ctx); v1 == v2 {
+		t.Fatal("user 1 and 2 share a version after different presets")
+	}
+	if a, b := svcs.For(1), svcs.For(1); a != b || a == svcs.For(2) {
+		t.Fatal("For is not cached per user")
+	}
+	if asked[1] != 1 || asked[2] != 1 {
+		t.Fatalf("stores asked %v, want once per user", asked)
+	}
+	for _, id := range []int64{0, -1} {
+		if err := svcs.For(id).SetPreset(ctx, "sand"); err == nil {
+			t.Fatalf("user %d changed a setting", id)
+		}
+		if css, _ := svcs.For(id).Stylesheet(ctx); string(css) != string(CSS(Config{}, nil)) {
+			t.Fatalf("user %d's stylesheet is not the defaults'", id)
+		}
+		if svcs.For(id).Fonts() != nil {
+			t.Fatalf("user %d has fonts", id)
+		}
+	}
+	if asked[0] != 0 || asked[-1] != 0 {
+		t.Fatalf("a store was asked for no user: %v", asked)
+	}
+	old := svcs.For(1)
+	svcs.Forget(1)
+	if n := svcs.For(1); n == old || n.Resolved(ctx).Preset != "paper" {
+		t.Fatalf("after Forget: same %v, preset %q", n == old, n.Resolved(ctx).Preset)
+	}
+	if svcs.Fonts() != nil {
+		t.Fatal("Fonts without a font store")
+	}
+	// no stores at all: the defaults for everyone
+	none := NewServices(nil, nil)
+	if err := none.For(1).SetPreset(ctx, "sand"); err == nil {
+		t.Fatal("a nil stores func stored a setting")
+	}
+}
+
+// TestServicesFontsArePerUser: each user's service lists only their own
+// uploaded fonts; Fonts is the root store.
+func TestServicesFontsArePerUser(t *testing.T) {
+	u1, d, _ := newFontStore(t)
+	if _, err := d.Exec(`INSERT INTO users(id, created_at) VALUES(2, '2026-12-03T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	fs := u1.For(0) // the root: For gives each user's view
+	svcs := NewServices(func(int64) Store { return &mapStore{m: map[string]string{}} }, fs)
+	if svcs.Fonts() != fs {
+		t.Fatal("Fonts is not the root store")
+	}
+	ctx := context.Background()
+	if _, _, err := svcs.For(2).AddFont(ctx, "Theirs", bytes.NewReader(woff2File(t))); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(svcs.For(1).Uploads(ctx)); n != 0 {
+		t.Fatalf("user 1 lists %d of user 2's fonts", n)
+	}
+	if n := len(svcs.For(2).Uploads(ctx)); n != 1 {
+		t.Fatalf("user 2 lists %d fonts", n)
 	}
 }

@@ -81,7 +81,7 @@ func TestAppearancePageRenders(t *testing.T) {
 
 func TestAppearancePresetApply(t *testing.T) {
 	e := newEnv(t)
-	_, v0 := e.srv.appearance.Stylesheet(context.Background())
+	_, v0 := e.srv.appearances.For(1).Stylesheet(context.Background())
 	rec := e.do("POST", "/settings/appearance/preset", url.Values{"preset": {"forest"}}, false)
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/settings/appearance" {
 		t.Fatalf("got %d %q", rec.Code, rec.Header().Get("Location"))
@@ -151,7 +151,7 @@ func TestAppearancePaletteSave(t *testing.T) {
 	if p["accent"] != "#aabbcc" || p["link"] != "#123456" || p["bg"] != "#020617" {
 		t.Fatalf("stored %v", p)
 	}
-	css, _ := e.srv.appearance.Stylesheet(context.Background())
+	css, _ := e.srv.appearances.For(1).Stylesheet(context.Background())
 	mustContain(t, string(css), "--al-accent: 170 187 204;")
 	page := e.get("/settings/appearance").Body.String()
 	mustContain(t, page, `name="color.accent" value="#aabbcc"`, "Custom colours")
@@ -210,7 +210,7 @@ func TestAppearancePaletteReset(t *testing.T) {
 	if v := e.setting(t, appearance.KeyPalette); v != "" {
 		t.Errorf("palette kept: %q", v)
 	}
-	css, _ := e.srv.appearance.Stylesheet(context.Background())
+	css, _ := e.srv.appearances.For(1).Stylesheet(context.Background())
 	mustContain(t, string(css), "--al-bg: 2 6 23;")
 }
 
@@ -223,7 +223,7 @@ func TestAppearanceFontAndScale(t *testing.T) {
 	if e.setting(t, appearance.KeyFont) != "system-serif" || e.setting(t, appearance.KeyScale) != "large" {
 		t.Fatal("not stored")
 	}
-	css, _ := e.srv.appearance.Stylesheet(context.Background())
+	css, _ := e.srv.appearances.For(1).Stylesheet(context.Background())
 	mustContain(t, string(css), "--al-root-size: 112.5%;", "--al-font: ui-serif")
 	page := e.get("/settings/appearance").Body.String()
 	mustContain(t, page, `value="system-serif" checked`, `value="large" checked`)

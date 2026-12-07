@@ -132,7 +132,7 @@ func newEnvWith(t *testing.T, mk func(es enabledStores) *plugin.Registry) *env {
 	}
 	e.libStore = library.New(d, e.reg)
 	e.lib = e.libStore.For(1)
-	fonts := appearance.NewFontStore(d, filepath.Join(filepath.Dir(e.covers), "fonts")).For(1)
+	fonts := appearance.NewFontStore(d, filepath.Join(filepath.Dir(e.covers), "fonts"))
 	e.acc = auth.NewStore(d, settings.New(d), func(id int64) auth.SettingsStore { return settings.New(d).For(id) }, func() time.Time { return *e.now })
 	trusted, err := auth.ParseTrustedProxies("10.0.0.0/8")
 	if err != nil {
@@ -145,7 +145,7 @@ func newEnvWith(t *testing.T, mk func(es enabledStores) *plugin.Registry) *env {
 		ScheduleImport: func(userID int64, pluginID, importerID string) (string, any) {
 			return "scheduled_import", map[string]any{"user_id": userID, "plugin_id": pluginID, "importer_id": importerID}
 		},
-		Registry: e.reg, Library: e.libStore, Appearance: appearance.NewService(e.set, fonts),
+		Registry: e.reg, Library: e.libStore, Appearance: appearance.NewServices(func(id int64) appearance.Store { return e.setStore.For(id) }, fonts),
 		EntryCounts: e.libStore.EntryCounts,
 		Access:      e.acc, Throttle: auth.NewThrottle(5, 15*time.Minute, func() time.Time { return *e.now }), TrustedProxies: trusted,
 	}, func() time.Time { return *e.now })

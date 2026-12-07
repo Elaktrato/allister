@@ -103,9 +103,10 @@ type Deps struct {
 	// (cmd/allister builds it over the database and Registry); handlers reach
 	// the request user's library only through libFor.
 	Library *library.Store
-	// Appearance holds the appearance settings and renders /appearance.css;
-	// when nil NewServer uses one over Settings without uploaded fonts.
-	Appearance *appearance.Service
+	// Appearance holds every user's appearance settings and renders
+	// /appearance.css (one cached service per user); when nil NewServer uses
+	// one over Settings without uploaded fonts.
+	Appearance *appearance.Services
 	// SourceKey resolves the API key to use for a source id: the stored key
 	// of the user in ctx, or one the environment supplies. When nil, the
 	// request user's stored key answers.
@@ -212,8 +213,9 @@ type server struct {
 	// backupSecret reads a stored backup secret (Settings.BackupSecret;
 	// tests replace it).
 	backupSecret func(ctx context.Context, field string) (string, error)
-	// appearance is Deps.Appearance (or the default one).
-	appearance *appearance.Service
+	// appearances is Deps.Appearance (or the default one); handlers reach a
+	// user's service through appearanceFor or viewerAppearance.
+	appearances *appearance.Services
 	// rand returns a uniform number in [0, n) for n > 0 (the randomiser's
 	// draw); tests replace it with a fixed one.
 	rand func(n int) int
@@ -265,15 +267,16 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 		deps.Registry = emptyRegistry(deps)
 	}
 	if deps.Appearance == nil {
-		var st appearance.Store
-		if deps.Settings != nil { // the appearance is user 1's (phase-1 carry-over)
-			st = deps.Settings.For(auth.OwnerID)
+		var stores func(int64) appearance.Store
+		if deps.Settings != nil {
+			root := deps.Settings
+			stores = func(id int64) appearance.Store { return root.For(id) }
 		}
-		deps.Appearance = appearance.NewService(st, nil)
+		deps.Appearance = appearance.NewServices(stores, nil)
 	}
 	s := &server{deps: deps, pages: parsePages(), cache: newDetailCache(now, cacheMaxEntries, cacheTTL),
 		recs: newRecCache(now, recCacheMaxEntries, cacheTTL), recTimeout: recTimeout, now: now, pickCap: defaultPickCap, rand: rand.IntN, maxBackupBody: maxBackupBody, backupWrite: backup.Write, restoreMu: deps.RestoreLock,
-		appearance: deps.Appearance}
+		appearances: deps.Appearance}
 	if deps.Library != nil {
 		s.listedLookup = func(ctx context.Context, userID int64, pluginID, kind, source string, ids []string) (map[string]bool, error) {
 			return deps.Library.For(userID).ListedSourceIDs(ctx, pluginID, kind, source, ids)
@@ -388,14 +391,43 @@ func (s *server) ownerSettings() *settings.User {
 }
 
 // ownerAppearance is the appearance service for a backup or restore of the
-// request user: the appearance and its fonts are the owner's (phase-1
-// carry-over), so another user's backup leaves them out and that user's
-// restore does not write them (nil: not available).
+// request user: until the uploaded fonts are every user's (they are still
+// the owner's), another user's backup leaves the appearance out and that
+// user's restore does not write it (nil: not available).
 func (s *server) ownerAppearance(ctx context.Context) *appearance.Service {
 	if requestUser(ctx) != auth.OwnerID {
 		return nil
 	}
-	return s.appearance
+	return s.appearanceFor(ctx)
+}
+
+// appearanceFor is the request user's appearance. A request without a user
+// (the login and invite pages, which the guard passes as public) gets the
+// admin's (auth.OwnerID).
+func (s *server) appearanceFor(ctx context.Context) *appearance.Service {
+	uid := requestUser(ctx)
+	if uid <= 0 {
+		uid = auth.OwnerID
+	}
+	return s.appearances.For(uid)
+}
+
+// viewerAppearance is the appearance of whoever views a public route the
+// guard passes without a user (the stylesheet, the icons, the manifest):
+// without an access store or in Open mode the owner's; when locked, the
+// user of a valid session cookie, else the admin's (auth.OwnerID). A mode
+// that cannot be read counts as locked (a session still decides).
+func (s *server) viewerAppearance(r *http.Request) *appearance.Service {
+	if uid := requestUser(r.Context()); uid > 0 {
+		return s.appearances.For(uid)
+	}
+	if s.deps.Access == nil || !s.locked(r) {
+		return s.appearances.For(auth.OwnerID)
+	}
+	if uid, _, ok := s.session(r); ok && uid > 0 {
+		return s.appearances.For(uid)
+	}
+	return s.appearances.For(auth.OwnerID)
 }
 
 // managesShared reports whether the request user changes what phase 1

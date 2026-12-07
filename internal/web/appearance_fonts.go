@@ -17,9 +17,10 @@ import (
 const maxFontUpload = appearance.MaxFontBytes + 64<<10
 
 // mountFonts mounts the uploaded font routes when the server has a font
-// store (Deps.Appearance built with one).
+// store (Deps.Appearance built with one). Uploads are still the owner's
+// (phase-1 carry-over, see ownerOnly).
 func (s *server) mountFonts(mux *routeMux) {
-	if s.appearance.Fonts() == nil {
+	if s.appearances.Fonts() == nil {
 		return
 	}
 	mux.HandleFunc("GET /fonts", s.getFont)
@@ -57,7 +58,7 @@ func (s *server) getFont(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	store := s.appearance.Fonts()
+	store := s.appearanceFor(r.Context()).Fonts()
 	f, ok, err := store.ByFile(r.Context(), name)
 	if err != nil {
 		s.internalError(w, r, err)
@@ -112,7 +113,7 @@ func (s *server) postFontUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
-	_, _, err = s.appearance.AddFont(r.Context(), r.FormValue("name"), file)
+	_, _, err = s.appearanceFor(r.Context()).AddFont(r.Context(), r.FormValue("name"), file)
 	if err != nil {
 		s.fontRefused(w, r, err)
 		return
@@ -142,7 +143,7 @@ func (s *server) postFontDelete(w http.ResponseWriter, r *http.Request) {
 		s.errorPage(w, r, http.StatusNotFound, "Not found", "There is no such font.", "")
 		return
 	}
-	switch err := s.appearance.DeleteFont(r.Context(), id); {
+	switch err := s.appearanceFor(r.Context()).DeleteFont(r.Context(), id); {
 	case errors.Is(err, appearance.ErrNoFont):
 		s.errorPage(w, r, http.StatusNotFound, "Not found", "There is no such font.", "")
 	case err != nil:
