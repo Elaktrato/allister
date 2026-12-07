@@ -209,32 +209,16 @@ func run() error {
 	appearances := appearance.NewServices(func(id int64) appearance.Store { return settingsRoot.For(id) },
 		appearance.NewFontStore(database, filepath.Join(cfg.DataDir, "fonts")))
 	// Automatic backups run beside the job queue (an upload must not hold up
-	// syncs) and stop with it, after the HTTP drain. Phase-1 carry-over: one
-	// runner, for the owner (user 1); per-user runners come later.
-	backupUser := auth.OwnerID
-	backupSettings := settingsRoot.For(backupUser)
-	uploader := autobackup.NewUploader(backupSettings, cfg.BackupDir, nil)
-	backups := autobackup.New(autobackup.Deps{
-		UserID:   backupUser,
-		Dir:      cfg.BackupDir,
-		Settings: backupSettings,
-		Write:    backupWriter(registry, libStore, settingsRoot, backupUser, coversDir, appearances.For(backupUser)),
-		// each new backup goes to the target in the settings at upload time
-		Upload: uploader,
-		// every failed run or upload notifies the runner's user
-		Notify: func(title, message string) { notifyAs(notify.Backup)(backupUser, title, message) },
-	})
-	// a replace restore writes this safety backup before it changes anything
-	var safetyBackup func(context.Context) (string, error)
-	// Settings > Backup: schedule, "Back up now" and the target test
-	var backupRunner web.BackupRunner
-	var backupTarget func(context.Context) (autobackup.Target, error)
+	// syncs) and stop with it, after the HTTP drain: one runner per user,
+	// each in their own folder (the admin's is BACKUP_DIR itself).
+	backups := newBackupRunners(cfg.BackupDir, registry, libStore, settingsRoot, access, coversDir, appearances, notifyAs(notify.Backup))
+	// Settings > Backup: schedule, "Back up now", the target test and the
+	// replace restore's safety backup; none without a backup folder
+	var backupRunner web.BackupRunners
+	var backupTarget func(context.Context, int64) (autobackup.Target, error)
+	var safetyBackup func(context.Context, int64) (string, error)
 	if cfg.BackupDir != "" {
-		backupRunner, backupTarget = backups, uploader.ConfiguredTarget
-		safetyBackup = func(ctx context.Context) (string, error) {
-			name, _, err := backups.WriteLocal(ctx, "-before-replace")
-			return name, err
-		}
+		backupRunner, backupTarget, safetyBackup = backupRunners{backups}, backups.ConfiguredTarget, backups.SafetyBackup
 	}
 	// Releases of active entries are checked every 15 minutes (the first a
 	// minute after start), each user in turn, and handed to the notifier.
@@ -280,7 +264,9 @@ func run() error {
 	}()
 	go func() {
 		defer wg.Done()
-		backups.Run(workerCtx)
+		if cfg.BackupDir != "" {
+			backups.Run(workerCtx)
+		}
 	}()
 	// Unused images are swept daily; a restore holds the same lock, so the two
 	// never overlap.
@@ -323,8 +309,11 @@ func run() error {
 			// named credential fields (IGDB's Client ID/Secret) resolve the same way
 			SourceKeyField: credential,
 			Appearance:     appearances,
-			// a deleted user's cached appearance and unshared font files go
-			UserDeleted: userDeleted(appearances, log.Printf),
+			// a user's backup runner stops before their rows go
+			UserDeleting: userDeleting(backups),
+			// a deleted user's cached appearance and unshared font files go,
+			// their backup folder is set aside
+			UserDeleted: userDeleted(appearances, backups, cfg.BackupDir, log.Printf),
 			// Settings > Notifications: the test button and the last delivery
 			Notifier:     notifier,
 			SequelChecks: sequels,
@@ -450,15 +439,76 @@ func sweepFonts(ctx context.Context, fonts *appearance.FontStore, logf func(stri
 	}
 }
 
+// userDeleting runs before a user is deleted (web.Deps.UserDeleting): their
+// backup runner stops for good, after a backup of theirs being written has
+// finished, so nothing writes into their folder while their rows go.
+func userDeleting(backups *autobackup.Runners) func(ctx context.Context, userID int64) {
+	return func(_ context.Context, userID int64) {
+		backups.Forget(userID)
+	}
+}
+
 // userDeleted is the clean-up after a user was deleted (web.Deps.UserDeleted):
 // the database cascade removed their rows, so their cached appearance is
-// dropped and the font files no other user references are removed (a file
-// another user shares stays).
-func userDeleted(appearances *appearance.Services, logf func(string, ...any)) func(ctx context.Context, userID int64, username string) {
-	return func(ctx context.Context, userID int64, _ string) {
+// dropped, the font files no other user references are removed (a file
+// another user shares stays), a backup runner made since userDeleting is
+// stopped (a later one cannot be made: their name is gone) and their backup
+// folder is set aside, never deleted (backups may be nil and backupDir
+// empty: no automatic backups).
+func userDeleted(appearances *appearance.Services, backups *autobackup.Runners, backupDir string, logf func(string, ...any)) func(ctx context.Context, userID int64, username string) {
+	return func(ctx context.Context, userID int64, username string) {
 		appearances.Forget(userID)
 		sweepFonts(ctx, appearances.Fonts(), logf)
+		if backups != nil {
+			backups.Forget(userID)
+		}
+		if backupDir != "" {
+			if err := autobackup.SetAside(backupDir, username, userID); err != nil {
+				logf("backup: set aside the folder of user %d: %v", userID, err)
+			}
+		}
 	}
+}
+
+// newBackupRunners is the automatic backups of every user over dir
+// (BACKUP_DIR): each user's runner reads that user's settings, writes that
+// user's backup (their library, General settings and appearance) into their
+// folder, uploads to their own target with their own secrets and notifies
+// them.
+func newBackupRunners(dir string, reg *plugin.Registry, libStore *library.Store, root *settings.Store, access *auth.Store, coversDir string,
+	appearances *appearance.Services, notify func(userID int64, title, message string)) *autobackup.Runners {
+	return autobackup.NewRunners(autobackup.RunnersDeps{
+		Dir:   dir,
+		Users: libStore.UserIDs,
+		Username: func(ctx context.Context, userID int64) (string, error) {
+			u, err := access.User(ctx, userID)
+			return u.Username, err
+		},
+		Runner: func(userID int64, userDir string) autobackup.Deps {
+			set := root.For(userID)
+			return autobackup.Deps{
+				UserID:   userID,
+				Settings: set,
+				Write:    backupWriter(reg, libStore, root, userID, coversDir, appearances.For(userID)),
+				// each new backup goes to the user's target in their
+				// settings at upload time
+				Upload: autobackup.NewUploader(set, userDir, nil),
+				// every failed run or upload notifies the runner's user
+				Notify: func(title, message string) { notify(userID, title, message) },
+			}
+		},
+	})
+}
+
+// backupRunners adapts autobackup.Runners to web.BackupRunners.
+type backupRunners struct{ rs *autobackup.Runners }
+
+func (b backupRunners) For(ctx context.Context, userID int64) (web.BackupRunner, error) {
+	r, err := b.rs.For(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	return r, nil
 }
 
 // digestGiveUp hands a sync job that gave up after its retries to failed

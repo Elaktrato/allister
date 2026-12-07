@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"html"
 	"log"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -399,8 +401,16 @@ func TestUserDeletedHookRuns(t *testing.T) {
 		live bool
 	}
 	var calls []call
+	var order []string
+	e.srv.deps.UserDeleting = func(ctx context.Context, userID int64) {
+		// the user's rows are still there: their runner stops first
+		_, err := e.acc.User(ctx, userID)
+		order = append(order, fmt.Sprintf("deleting %d (row %v, live %v)", userID, err == nil, ctx.Err() == nil))
+	}
 	e.srv.deps.UserDeleted = func(ctx context.Context, userID int64, username string) {
 		calls = append(calls, call{userID, username, ctx.Err() == nil})
+		_, err := e.acc.User(ctx, userID)
+		order = append(order, fmt.Sprintf("deleted %d (row %v)", userID, err == nil))
 	}
 	for _, target := range []string{"/settings/users/1/delete", "/settings/users/99/delete"} {
 		e.secDo("POST", target, url.Values{"confirm": {"Admin"}}, a)
@@ -416,5 +426,9 @@ func TestUserDeletedHookRuns(t *testing.T) {
 	}
 	if len(calls) != 1 || calls[0] != (call{id, "Anna", true}) {
 		t.Fatalf("hook calls %+v, want one for (%d, Anna)", calls, id)
+	}
+	want := []string{fmt.Sprintf("deleting %d (row true, live true)", id), fmt.Sprintf("deleted %d (row false)", id)}
+	if !slices.Equal(order, want) {
+		t.Fatalf("hooks ran %q, want %q", order, want)
 	}
 }

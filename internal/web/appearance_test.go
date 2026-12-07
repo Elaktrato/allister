@@ -328,3 +328,37 @@ func TestLoginPageUsesTheAdminsTheme(t *testing.T) {
 		}
 	}
 }
+
+// TestAppearanceForWithoutUserFailsClosed: a request without a user reads
+// the defaults and changes nothing, never the admin's appearance; only the
+// stylesheet link of a public page names the admin's.
+func TestAppearanceForWithoutUserFailsClosed(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if err := e.srv.appearances.For(1).SetPreset(ctx, "sand"); err != nil {
+		t.Fatal(err)
+	}
+	for _, uid := range []int64{0, -1} {
+		uctx := ctx
+		if uid != 0 {
+			uctx = auth.WithUser(ctx, uid)
+		}
+		app := e.srv.appearanceFor(uctx)
+		if app == e.srv.appearances.For(1) || app.Resolved(uctx).Preset == "sand" {
+			t.Fatalf("user %d reads the admin's appearance", uid)
+		}
+		if err := app.SetPreset(uctx, "paper"); err == nil {
+			t.Fatalf("user %d's write was not refused", uid)
+		}
+		if app.Fonts() != nil {
+			t.Fatalf("user %d has fonts", uid)
+		}
+	}
+	if p, _, _ := e.setStore.For(1).Get(ctx, appearance.KeyPreset); p != "sand" {
+		t.Fatalf("the admin's preset %q", p)
+	}
+	_, v := e.srv.appearances.For(1).Snapshot(ctx)
+	if link := string(e.srv.appearanceLink(ctx)); !strings.Contains(link, "?v="+v) {
+		t.Fatalf("a public page's link %q, want the admin's version %s", link, v)
+	}
+}

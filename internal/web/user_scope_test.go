@@ -27,6 +27,7 @@ import (
 
 	"github.com/allister/allister/internal/appearance"
 	"github.com/allister/allister/internal/auth"
+	"github.com/allister/allister/internal/autobackup"
 	"github.com/allister/allister/internal/library"
 	"github.com/allister/allister/internal/plugin"
 	"github.com/allister/allister/internal/plugin/plugintest"
@@ -808,52 +809,7 @@ func isIdent(e ast.Expr, name string) bool {
 	return ok && id.Name == name
 }
 
-// TestBackupRoutesAreTheRunnersUser: the automatic backups, the replace
-// restore (its safety backup is the runner's) and the image cleanup belong
-// to the runner's user (the owner) in phase 1; another user sees none of
-// them and gets 404 or the refusal, without the runner being touched.
-func TestBackupRoutesAreTheRunnersUser(t *testing.T) {
-	e, f := autoEnv(t)
-	var safety safetyFake
-	safety.install(t, e)
-	e.lock(t)
-	e.addUser(t, 2)
-	c1, c2 := e.sessionOf(t, 1), e.sessionOf(t, 2)
-	b := e.as(c2, "GET", "/settings/backup", nil).Body.String()
-	mustNotContain(t, b, "Back up now", `value="replace"`, "data-cleanup-status")
-	for _, target := range []string{"/settings/backup/now", "/settings/backup/schedule", "/settings/backup/target",
-		"/settings/backup/password", "/settings/backup/test", "/settings/backup/cleanup"} {
-		if rec := e.as(c2, "POST", target, url.Values{}); rec.Code != http.StatusNotFound {
-			t.Errorf("POST %s as user 2: %d, want 404", target, rec.Code)
-		}
-	}
-	body, ct := multipartBody(t, url.Values{"mode": {"replace"}}, &upload{field: "file", filename: "b.zip", ctype: "application/zip", data: []byte("PK")})
-	req := httptest.NewRequest("POST", "/settings/backup/restore", body)
-	req.Header.Set("Content-Type", ct)
-	req.AddCookie(c2)
-	if rec := e.serve(req); rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "BACKUP_DIR") {
-		t.Errorf("replace as user 2: %d, want 404", rec.Code)
-	}
-	if rec := e.as(c2, "POST", "/settings/backup/restore/replace", url.Values{"token": {strings.Repeat("ab", 16)}}); rec.Code != http.StatusNotFound {
-		t.Errorf("confirming a replace as user 2: %d, want 404", rec.Code)
-	}
-	if f.now != 0 || f.rescheds != 0 || f.holds != 0 || safety.calls != 0 {
-		t.Fatalf("user 2 reached the runner: now %d, reschedules %d, holds %d, safety backups %d", f.now, f.rescheds, f.holds, safety.calls)
-	}
-	var n int
-	if err := e.d.QueryRow(`SELECT COUNT(*) FROM settings WHERE key GLOB 'u.1.backup.*' OR key GLOB 'u.1.covers.*'`).Scan(&n); err != nil || n != 0 {
-		t.Fatalf("user 2 wrote %d of the owner's backup settings (%v)", n, err)
-	}
-	// the owner keeps all of it
-	mustContain(t, e.as(c1, "GET", "/settings/backup", nil).Body.String(), "Back up now", `value="replace"`, "data-cleanup-status")
-	if rec := e.as(c1, "POST", "/settings/backup/now", url.Values{}); rec.Code != http.StatusSeeOther || f.now != 1 {
-		t.Fatalf("back up now as user 1: %d, runs %d", rec.Code, f.now)
-	}
-}
-
-// TestOwnerOnlyRoutes: the settings phase 1 shares from the owner (the
-// image cleanup and the automatic backups) and
-// Settings > Users cannot be
+// TestOwnerOnlyRoutes: the image cleanup and Settings > Users cannot be
 // reached by another user in Accounts mode: 404, nothing changes.
 func TestOwnerOnlyRoutes(t *testing.T) {
 	fe, _, c1 := accountsEnv(t)
@@ -868,7 +824,6 @@ func TestOwnerOnlyRoutes(t *testing.T) {
 		form   url.Values
 	}{
 		{"/settings/backup/cleanup", url.Values{}},
-		{"/settings/backup/now", url.Values{}},
 		{"/settings/users", url.Values{"username": {"Third"}, "password": {annaPassword}, "confirm": {annaPassword}}},
 		{"/settings/users/1/password", url.Values{"password": {annaPassword}, "confirm": {annaPassword}}},
 		{"/settings/users/1/delete", url.Values{"confirm": {"Owner"}}},
@@ -973,31 +928,6 @@ func TestBackupAppearanceIsTheUsers(t *testing.T) {
 	}
 	if fs := e.fonts(t); len(fs) != 1 {
 		t.Fatalf("the admin's fonts: %+v", fs)
-	}
-}
-
-// TestRestoreReschedulesOnlyTheRunnersUser: a merge restore makes the
-// backup runner read its schedule again only when it is the runner's user's
-// (the restore may have changed that user's time zone).
-func TestRestoreReschedulesOnlyTheRunnersUser(t *testing.T) {
-	e, f := autoEnv(t)
-	data := e.download(t)
-	e.lock(t)
-	e.addUser(t, 2)
-	for _, tc := range []struct {
-		c    *http.Cookie
-		want int
-	}{{e.sessionOf(t, 2), 0}, {e.sessionOf(t, 1), 1}} {
-		body, ct := multipartBody(t, nil, &upload{field: "file", filename: "b.zip", ctype: "application/zip", data: data})
-		req := httptest.NewRequest("POST", "/settings/backup/restore", body)
-		req.Header.Set("Content-Type", ct)
-		req.AddCookie(tc.c)
-		if rec := e.serve(req); rec.Code != 200 {
-			t.Fatalf("restore: %d", rec.Code)
-		}
-		if f.rescheds != tc.want {
-			t.Fatalf("reschedules %d, want %d", f.rescheds, tc.want)
-		}
 	}
 }
 
@@ -1371,13 +1301,10 @@ func TestDeletedUserWalkIsLoggedOut(t *testing.T) {
 }
 
 // ownerOnlyRoutes are the routes that change what is still the admin's
-// (owner's) alone: the automatic backups, the replace restore and the
-// image cleanup.
+// (owner's) alone: the image cleanup.
 // With adminRoutes they answer 404 to every other user.
 var ownerOnlyRoutes = map[string]bool{
-	"POST /settings/backup/cleanup": true, "POST /settings/backup/now": true, "POST /settings/backup/schedule": true,
-	"POST /settings/backup/target": true, "POST /settings/backup/password": true, "POST /settings/backup/test": true,
-	"POST /settings/backup/restore/replace": true,
+	"POST /settings/backup/cleanup": true,
 }
 
 // formTargets are the POST targets of the forms and htmx posts in page.
@@ -1423,9 +1350,6 @@ func TestNonAdminSeesNoOwnerForms(t *testing.T) {
 			}
 		}
 		mustNotContain(t, rec.Body.String(), "admin-key-secret")
-	}
-	if rec := e.as(c2, "POST", "/settings/backup/restore/replace", url.Values{"token": {strings.Repeat("ab", 16)}}); rec.Code != http.StatusNotFound {
-		t.Errorf("confirming a replace as user 2: %d, want 404", rec.Code)
 	}
 	plugins := e.as(c2, "GET", "/settings/plugins", nil).Body.String()
 	// user 2's own plugins page: their switches and key forms, and the
@@ -1480,4 +1404,172 @@ func TestSecurityIntroForAUser(t *testing.T) {
 	mustContain(t, b, "You log in with your own username and password.", "private link")
 	mustNotContain(t, b, "By default anyone who can reach Allister", "password lock")
 	mustContain(t, e.as(c1, "GET", "/settings/security", nil).Body.String(), "By default anyone who can reach Allister")
+}
+
+// backupUsersEnv is accountsEnv with fake backup runners for every user,
+// a recording safety backup and invited user 2 ("Second").
+func backupUsersEnv(t *testing.T) (*env, *fakeRunners, *[]int64, *http.Cookie, *http.Cookie) {
+	t.Helper()
+	fe, _, c1 := accountsEnv(t)
+	e := fe.env
+	runners := &fakeRunners{m: map[int64]*fakeBackups{}, store: e.setStore}
+	e.srv.deps.Backups = runners
+	dir := t.TempDir()
+	e.srv.deps.BackupTarget = func(ctx context.Context, userID int64) (autobackup.Target, error) {
+		return autobackup.NewUploader(e.setStore.For(userID), dir, nil).ConfiguredTarget(ctx)
+	}
+	var safety []int64
+	e.srv.deps.SafetyBackup = func(_ context.Context, userID int64) (string, error) {
+		safety = append(safety, userID)
+		return safetyName, nil
+	}
+	c2 := inviteUser(t, e, c1, "Second")
+	return e, runners, &safety, c1, c2
+}
+
+// restoreAs uploads data to the backup restore as cookie c's user (mode
+// "replace" asks for the replace confirmation).
+func (e *env) restoreAs(t *testing.T, c *http.Cookie, mode string, data []byte) *httptest.ResponseRecorder {
+	t.Helper()
+	var fields url.Values
+	if mode != "" {
+		fields = url.Values{"mode": {mode}}
+	}
+	body, ct := multipartBody(t, fields, &upload{field: "file", filename: "b.zip", ctype: "application/zip", data: data})
+	req := httptest.NewRequest("POST", "/settings/backup/restore", body)
+	req.Header.Set("Content-Type", ct)
+	req.AddCookie(c)
+	return e.serve(req)
+}
+
+// TestAutomaticBackupsArePerUser: every user schedules and runs their own
+// automatic backups; their forms reach only their own runner and settings.
+func TestAutomaticBackupsArePerUser(t *testing.T) {
+	e, runners, _, c1, c2 := backupUsersEnv(t)
+	page := e.as(c2, "GET", "/settings/backup", nil).Body.String()
+	mustContain(t, page, "Back up now", `value="replace"`, "data-backup-folder", "in its folder", "Second")
+	mustNotContain(t, page, "Automatic backups are not available")
+	admin := e.as(c1, "GET", "/settings/backup", nil).Body.String()
+	mustContain(t, admin, "Back up now", "Backups are written to the backup folder.")
+	mustNotContain(t, admin, "in its folder")
+	runners.asked = nil
+
+	before := userOneDump(t, e.d)
+	rec := e.as(c2, "POST", "/settings/backup/schedule", url.Values{"enabled": {"1"}, "frequency": {"daily"}, "weekday": {"0"}, "time": {"03:00"}, "keep": {"5"}})
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("user 2's schedule: %d %s", rec.Code, rec.Body.String())
+	}
+	cfg, err := e.setStore.For(2).BackupConfig(context.Background())
+	if err != nil || !cfg.Enabled || cfg.Hour != 3 || cfg.Keep != 5 {
+		t.Fatalf("user 2's config %+v (%v)", cfg, err)
+	}
+	if rec := e.as(c2, "POST", "/settings/backup/now", url.Values{}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("user 2's backup now: %d", rec.Code)
+	}
+	if rec := e.as(c2, "POST", "/settings/time-zone", url.Values{"time_zone": {"Asia/Tokyo"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("user 2's time zone: %d", rec.Code)
+	}
+	if rec := e.restoreAs(t, c2, "", e.as(c1, "GET", "/settings/backup/download", nil).Body.Bytes()); rec.Code != 200 {
+		t.Fatalf("user 2's merge restore: %d", rec.Code)
+	}
+	assertUserOneUnchanged(t, e.d, before, "user 2's automatic backup forms")
+	if r2, r1 := runners.get(2), runners.get(1); r2.rescheds != 3 || r2.now != 1 || r1.rescheds != 0 || r1.now != 0 {
+		t.Fatalf("runner 2: %d reschedules, %d runs; runner 1: %d, %d", r2.rescheds, r2.now, r1.rescheds, r1.now)
+	}
+	if slices.Contains(runners.asked, 1) {
+		t.Fatalf("user 2's requests asked for the admin's runner: %v", runners.asked)
+	}
+	// the admin's own run is still theirs
+	if rec := e.as(c1, "POST", "/settings/backup/now", url.Values{}); rec.Code != http.StatusSeeOther || runners.get(1).now != 1 || runners.get(2).now != 1 {
+		t.Fatalf("the admin's backup now: %d", rec.Code)
+	}
+}
+
+// TestReplaceRestoreIsPerUser: user 2's replace writes user 2's safety
+// backup, holds only user 2's runner and replaces only user 2's library; a
+// backup the admin's runner is writing does not refuse it.
+func TestReplaceRestoreIsPerUser(t *testing.T) {
+	e, runners, safety, c1, c2 := backupUsersEnv(t)
+	data := e.as(c1, "GET", "/settings/backup/download", nil).Body.Bytes()
+	// the admin's runner is writing a backup
+	r1, err := runners.For(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r1.(*fakeBackups).holdErr = autobackup.ErrRunning
+	before := userOneDump(t, e.d)
+	token := confirmToken(t, e.restoreAs(t, c2, "replace", data).Body.String())
+	rec := e.as(c2, "POST", "/settings/backup/restore/replace", url.Values{"token": {token}})
+	if rec.Code != 200 {
+		t.Fatalf("user 2's replace: %d %s", rec.Code, rec.Body.String())
+	}
+	mustContain(t, rec.Body.String(), "Your library was replaced")
+	assertUserOneUnchanged(t, e.d, before, "user 2's replace")
+	if len(*safety) != 1 || (*safety)[0] != 2 {
+		t.Fatalf("safety backups for users %v, want [2]", *safety)
+	}
+	if r2 := runners.get(2); r2.holds != 1 || r2.releases != 1 || r2.rescheds != 1 {
+		t.Fatalf("runner 2: holds %d, releases %d, reschedules %d", r2.holds, r2.releases, r2.rescheds)
+	}
+	if r1 := runners.get(1); r1.holds != 0 || r1.releases != 0 || r1.rescheds != 0 {
+		t.Fatalf("runner 1 touched: holds %d, releases %d, reschedules %d", r1.holds, r1.releases, r1.rescheds)
+	}
+	var n int
+	if err := e.d.QueryRow(`SELECT COUNT(*) FROM items WHERE user_id = 2`).Scan(&n); err != nil || n == 0 {
+		t.Fatalf("user 2's entries after the replace: %d (%v)", n, err)
+	}
+	// the admin's replace waits for their own runner
+	token = confirmToken(t, e.restoreAs(t, c1, "replace", data).Body.String())
+	if rec := e.as(c1, "POST", "/settings/backup/restore/replace", url.Values{"token": {token}}); rec.Code != http.StatusConflict {
+		t.Fatalf("the admin's replace while their backup runs: %d", rec.Code)
+	}
+	if len(*safety) != 1 {
+		t.Fatalf("safety backups %v", *safety)
+	}
+}
+
+// TestPendingReplaceIsTheUsers: a pending replace upload is named for its
+// user; another user can neither confirm nor drop it.
+func TestPendingReplaceIsTheUsers(t *testing.T) {
+	e, _, safety, c1, c2 := backupUsersEnv(t)
+	data := e.as(c1, "GET", "/settings/backup/download", nil).Body.Bytes()
+	t1 := confirmToken(t, e.restoreAs(t, c1, "replace", data).Body.String())
+	file1 := "restore-replace-1-" + t1 + ".zip"
+	if files := e.tmpFiles(t); !slices.Contains(files, file1) {
+		t.Fatalf("tmp %v, want %s", files, file1)
+	}
+	before := userOneDump(t, e.d)
+	rec := e.as(c2, "POST", "/settings/backup/restore/replace", url.Values{"token": {t1}})
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("user 2 confirming the admin's token: %d", rec.Code)
+	}
+	mustContain(t, rec.Body.String(), "no longer waiting")
+	if len(*safety) != 0 || !slices.Contains(e.tmpFiles(t), file1) {
+		t.Fatalf("user 2 reached the admin's pending replace: safety %v, tmp %v", *safety, e.tmpFiles(t))
+	}
+	t2 := confirmToken(t, e.restoreAs(t, c2, "replace", data).Body.String())
+	if files := e.tmpFiles(t); !slices.Contains(files, file1) || !slices.Contains(files, "restore-replace-2-"+t2+".zip") {
+		t.Fatalf("tmp %v after user 2's upload", files)
+	}
+	assertUserOneUnchanged(t, e.d, before, "user 2's pending replace")
+	if rec := e.as(c1, "POST", "/settings/backup/restore/replace", url.Values{"token": {t1}}); rec.Code != 200 {
+		t.Fatalf("the admin's confirm: %d %s", rec.Code, rec.Body.String())
+	}
+	if len(*safety) != 1 || (*safety)[0] != 1 || !slices.Contains(e.tmpFiles(t), "restore-replace-2-"+t2+".zip") {
+		t.Fatalf("safety %v, tmp %v", *safety, e.tmpFiles(t))
+	}
+}
+
+// TestFlashIsTheUsers: a flash token shows its notice only to the user
+// whose POST made it, and another user's try does not use it up.
+func TestFlashIsTheUsers(t *testing.T) {
+	e, _, _, c1, c2 := backupUsersEnv(t)
+	rec := e.as(c1, "POST", "/settings/backup/now", url.Values{})
+	loc := rec.Header().Get("Location")
+	if rec.Code != http.StatusSeeOther || !strings.Contains(loc, "done=") {
+		t.Fatalf("backup now: %d %q", rec.Code, loc)
+	}
+	loc, _, _ = strings.Cut(loc, "#")
+	mustNotContain(t, e.as(c2, "GET", loc, nil).Body.String(), "Backup written", "data-notice")
+	mustContain(t, e.as(c1, "GET", loc, nil).Body.String(), "Backup written")
 }

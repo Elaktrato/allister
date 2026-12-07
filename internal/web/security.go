@@ -170,7 +170,7 @@ func (s *server) getSecurity(w http.ResponseWriter, r *http.Request) {
 	}
 	var p securityPage
 	if tok := r.URL.Query().Get("done"); tok != "" {
-		if fl, ok := s.flashes.take(s.now(), tok); ok {
+		if fl, ok := s.flashes.take(s.now(), requestUser(r.Context()), tok); ok {
 			p.Notice, p.Error = fl.notice, fl.err
 		}
 	}
@@ -196,7 +196,7 @@ func (s *server) refuseSecurity(w http.ResponseWriter, r *http.Request, msg stri
 // once.
 func (s *server) redirectSecurity(w http.ResponseWriter, r *http.Request, notice string) {
 	target := securityPath
-	if tok := s.flashes.put(s.now(), flash{notice: notice}); tok != "" {
+	if tok := s.flashes.put(s.now(), requestUser(r.Context()), flash{notice: notice}); tok != "" {
 		target += "?done=" + tok
 	}
 	http.Redirect(w, r, target, http.StatusSeeOther)

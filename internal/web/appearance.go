@@ -35,7 +35,7 @@ func (s *server) mountAppearance(mux *routeMux) {
 // the file itself can be cached forever: the same URL always means the
 // same CSS, whichever user it came from.
 func (s *server) appearanceLink(ctx context.Context) []byte {
-	res, v := s.appearanceFor(ctx).Snapshot(ctx) // one state for the stylesheet and the icon colours
+	res, v := s.pageAppearance(ctx).Snapshot(ctx) // one state for the stylesheet and the icon colours
 	return append([]byte(`<link rel="stylesheet" href="/appearance.css?v=`+template.HTMLEscapeString(v)+`">`+"\n  "), s.iconLinks(res, v)...)
 }
 

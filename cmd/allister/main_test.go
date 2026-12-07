@@ -19,6 +19,7 @@ import (
 
 	"github.com/allister/allister/internal/appearance"
 	"github.com/allister/allister/internal/auth"
+	"github.com/allister/allister/internal/autobackup"
 	"github.com/allister/allister/internal/backup"
 	"github.com/allister/allister/internal/config"
 	"github.com/allister/allister/internal/db"
@@ -687,7 +688,7 @@ func TestUserDeletedRemovesTheirFontFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	var logged []string
-	userDeleted(appearances, func(f string, a ...any) { logged = append(logged, fmt.Sprintf(f, a...)) })(ctx, 2, "second")
+	userDeleted(appearances, nil, "", func(f string, a ...any) { logged = append(logged, fmt.Sprintf(f, a...)) })(ctx, 2, "second")
 	if _, err := os.Stat(filepath.Join(dir, o2.File)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("user 2's own font file kept: %v", err)
 	}
@@ -703,5 +704,165 @@ func TestUserDeletedRemovesTheirFontFiles(t *testing.T) {
 	}
 	if len(logged) != 1 || !strings.Contains(logged[0], "1") {
 		t.Errorf("log %q, want the removed count", logged)
+	}
+}
+
+// zipHead decodes the head of the backup file at path.
+func zipHead(t *testing.T, path string) backupHeadView {
+	t.Helper()
+	b, err := os.ReadFile(path) //nolint:gosec // G304: a test's temp file
+	if err != nil {
+		t.Fatal(err)
+	}
+	return backupHead(t, func(_ context.Context, w io.Writer, _ time.Time) error { _, err := w.Write(b); return err }, time.Now())
+}
+
+// backupsFixture is a database with the admin and user 2 "anna", one
+// entry each, and the backup runners as main wires them over a temp
+// BACKUP_DIR.
+func backupsFixture(t *testing.T) (*autobackup.Runners, *auth.Store, *appearance.Services, string) {
+	t.Helper()
+	ctx := context.Background()
+	database, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close() })
+	if _, err := database.Exec(`INSERT INTO users(id, username, created_at) VALUES (2, 'anna', '2026-12-03T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	root := settings.New(database)
+	reg := plugin.NewRegistry(func(id int64) plugin.EnabledStore { return root.For(id) })
+	if err := reg.Register(plugintest.BookPlugin()); err != nil {
+		t.Fatal(err)
+	}
+	libStore := library.New(database, reg)
+	for uid, id := range map[int64]string{1: "b1", 2: "b2"} {
+		d := plugin.ItemData{ItemSummary: plugin.ItemSummary{Source: "books", ID: id, Kind: "book", Titles: []plugin.Title{{Lang: "en", Text: id}}}}
+		if _, err := libStore.For(uid).AddToList(ctx, "book", "book", d, library.Entry{Status: library.Active}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	access := auth.NewStore(database, root, func(id int64) auth.SettingsStore { return root.For(id) }, time.Now)
+	appearances := appearance.NewServices(func(id int64) appearance.Store { return root.For(id) }, appearance.NewFontStore(database, t.TempDir()))
+	dir := filepath.Join(t.TempDir(), "backups")
+	rs := newBackupRunners(dir, reg, libStore, root, access, t.TempDir(), appearances, func(int64, string, string) {})
+	return rs, access, appearances, dir
+}
+
+// backupFiles lists the backup files directly in dir.
+func backupFiles(t *testing.T, dir string) []string {
+	t.Helper()
+	ents, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range ents {
+		if e.Type().IsRegular() && strings.HasPrefix(e.Name(), "allister-backup-") {
+			out = append(out, e.Name())
+		}
+	}
+	return out
+}
+
+// TestBackupFoldersPerUser: through main's wiring, user 2's automatic
+// backup lands in BACKUP_DIR/<username> and holds only their library; the
+// admin's stays in the root.
+func TestBackupFoldersPerUser(t *testing.T) {
+	ctx := context.Background()
+	rs, _, _, dir := backupsFixture(t)
+	runners := backupRunners{rs}
+	for _, uid := range []int64{2, 1} {
+		r, err := runners.For(ctx, uid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.BackupNow(ctx); err != nil {
+			t.Fatalf("user %d: %v", uid, err)
+		}
+	}
+	anna, admin := backupFiles(t, filepath.Join(dir, "anna")), backupFiles(t, dir)
+	if len(anna) != 1 || len(admin) != 1 {
+		t.Fatalf("anna/ %v, root %v", anna, admin)
+	}
+	for _, c := range []struct {
+		path, want string
+	}{{filepath.Join(dir, "anna", anna[0]), "b2"}, {filepath.Join(dir, admin[0]), "b1"}} {
+		head := zipHead(t, c.path)
+		if len(head.Items) != 1 || !strings.Contains(string(head.Items[0]), `"`+c.want+`"`) {
+			t.Fatalf("%s holds %d items: %s", c.path, len(head.Items), head.Items)
+		}
+	}
+	name, err := rs.SafetyBackup(ctx, 2)
+	if err != nil || !strings.HasSuffix(name, "-before-replace.zip") {
+		t.Fatalf("user 2's safety backup %q (%v)", name, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "anna", name)); err != nil {
+		t.Fatalf("user 2's safety backup is not in their folder: %v", err)
+	}
+}
+
+// TestUserDeletedSetsAsideBackups: deleting a user stops their runner
+// before the rows go (userDeleting), then sets their folder aside; a late
+// For or backup of the deleted id makes no runner and no folder, so the
+// set-aside folder is the only trace. The admin's backups are untouched.
+func TestUserDeletedSetsAsideBackups(t *testing.T) {
+	ctx := context.Background()
+	rs, access, appearances, dir := backupsFixture(t)
+	old, err := rs.For(ctx, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old.BackupNow(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r1, err := rs.For(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r1.BackupNow(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var logged []string
+	logf := func(f string, a ...any) { logged = append(logged, fmt.Sprintf(f, a...)) }
+	userDeleting(rs)(ctx, 2)
+	if err := old.BackupNow(ctx); !errors.Is(err, autobackup.ErrStopped) {
+		t.Fatalf("the stopped runner's backup: %v", err)
+	}
+	if err := access.DeleteUser(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	userDeleted(appearances, rs, dir, logf)(ctx, 2, "anna")
+	if len(logged) != 0 {
+		t.Fatalf("log %q", logged)
+	}
+	aside := filepath.Join(dir, ".deleted-2-anna")
+	if files := backupFiles(t, aside); len(files) != 1 {
+		t.Fatalf("set-aside folder holds %v", files)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "anna")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("anna/ is still there: %v", err)
+	}
+	// nothing makes a runner for the deleted id any more
+	if r, err := rs.For(ctx, 2); err == nil {
+		t.Fatalf("For(2) after the deletion made a runner %p", r)
+	}
+	if _, err := rs.SafetyBackup(ctx, 2); err == nil {
+		t.Fatal("a safety backup of the deleted user was written")
+	}
+	if _, err := (backupRunners{rs}).For(ctx, 2); err == nil {
+		t.Fatal("the web adapter gave a runner of the deleted user")
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range ents {
+		names = append(names, e.Name())
+	}
+	if len(names) != 2 || !slices.Contains(names, ".deleted-2-anna") || len(backupFiles(t, dir)) != 1 {
+		t.Fatalf("BACKUP_DIR holds %v", names)
 	}
 }

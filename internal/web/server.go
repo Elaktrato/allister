@@ -72,25 +72,23 @@ type Deps struct {
 	// DataDir is DATA_DIR: a backup restore spools its upload to
 	// DATA_DIR/tmp. When empty the restore form is not offered.
 	DataDir string
-	// SafetyBackup writes a backup of the current library to the backup
+	// SafetyBackup writes a backup of the user's library to their backup
 	// folder before a replace restore changes anything and returns its file
-	// name (cmd/allister: the automatic backups' WriteLocal with the suffix
-	// "-before-replace"). It is the backup runner's (Backups) user's, so
-	// only that user can replace; when nil a replace restore is refused.
-	SafetyBackup func(ctx context.Context) (string, error)
-	// Backups runs the automatic backups (Settings > Backup: schedule, "Back
-	// up now"); when nil the page says automatic backups are not available
-	// and their routes answer 404. The runner backs up one user
-	// (BackupRunner.UserID); for every other user the section is absent and
-	// the routes answer 404 (phase-1 carry-over).
-	Backups BackupRunner
+	// name (cmd/allister: autobackup.Runners.SafetyBackup, the user's
+	// runner's WriteLocal with the suffix "-before-replace"); when nil a
+	// replace restore is refused.
+	SafetyBackup func(ctx context.Context, userID int64) (string, error)
+	// Backups gives each user's automatic backup runner (Settings > Backup:
+	// schedule, "Back up now"); when nil the page says automatic backups
+	// are not available and their routes answer 404.
+	Backups BackupRunners
 	// RestoreLock is shared with the image sweeper: a restore and a sweep never
 	// overlap. When nil the server uses a lock of its own.
 	RestoreLock *sync.Mutex
-	// BackupTarget builds the remote target from the saved settings for the
-	// test button (autobackup.TargetUploader.ConfiguredTarget); when nil the
-	// test route answers 404.
-	BackupTarget func(ctx context.Context) (autobackup.Target, error)
+	// BackupTarget builds the remote target from the user's saved settings
+	// for the test button (autobackup.Runners.ConfiguredTarget); when nil
+	// the test route answers 404.
+	BackupTarget func(ctx context.Context, userID int64) (autobackup.Target, error)
 	// Imports runs the imports of every plugin's importers (/settings/import);
 	// when nil the import pages answer 404.
 	Imports *importer.Runner
@@ -107,6 +105,11 @@ type Deps struct {
 	// /appearance.css (one cached service per user); when nil NewServer uses
 	// one over Settings without uploaded fonts.
 	Appearance *appearance.Services
+	// UserDeleting runs right before Settings > Users deletes a user (after
+	// the confirmation), with a context that outlives the request
+	// (cmd/allister: stops the user's backup runner, so no backup of theirs
+	// is written while their rows go). Optional.
+	UserDeleting func(ctx context.Context, userID int64)
 	// UserDeleted runs after Settings > Users deleted a user (never for a
 	// refused delete), with a context that outlives the request: it removes
 	// what the database cascade cannot (cmd/allister: the cached appearance
@@ -396,14 +399,21 @@ func (s *server) ownerSettings() *settings.User {
 }
 
 // appearanceFor is the request user's appearance. A request without a user
-// (the login and invite pages, which the guard passes as public) gets the
-// admin's (auth.OwnerID).
+// gets the defaults, which refuse every change and have no fonts (fail
+// closed): never the admin's. Public pages read the admin's through
+// pageAppearance only.
 func (s *server) appearanceFor(ctx context.Context) *appearance.Service {
-	uid := requestUser(ctx)
-	if uid <= 0 {
-		uid = auth.OwnerID
+	return s.appearances.For(requestUser(ctx))
+}
+
+// pageAppearance is the appearance a rendered page links: the request
+// user's, and on a page without a user (the login and invite pages, which
+// the guard passes as public) the admin's. It is only read.
+func (s *server) pageAppearance(ctx context.Context) *appearance.Service {
+	if uid := requestUser(ctx); uid > 0 {
+		return s.appearances.For(uid)
 	}
-	return s.appearances.For(uid)
+	return s.appearances.For(auth.OwnerID)
 }
 
 // viewerAppearance is the appearance of whoever views a public route the

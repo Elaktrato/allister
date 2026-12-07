@@ -132,7 +132,7 @@ func (s *server) usersPageFor(r *http.Request, p usersPage) (usersPage, error) {
 func (s *server) getUsers(w http.ResponseWriter, r *http.Request) {
 	var p usersPage
 	if tok := r.URL.Query().Get("done"); tok != "" {
-		if fl, ok := s.flashes.take(s.now(), tok); ok {
+		if fl, ok := s.flashes.take(s.now(), requestUser(r.Context()), tok); ok {
 			p.Notice, p.Error, p.Link = fl.notice, fl.err, fl.link
 		}
 	}
@@ -159,7 +159,7 @@ func (s *server) refuseUsers(w http.ResponseWriter, r *http.Request, p usersPage
 func (s *server) redirectUsers(w http.ResponseWriter, r *http.Request, fl flash) {
 	target := usersPath
 	if fl != (flash{}) {
-		if tok := s.flashes.put(s.now(), fl); tok != "" {
+		if tok := s.flashes.put(s.now(), requestUser(r.Context()), fl); tok != "" {
 			target += "?done=" + tok
 		}
 	}
@@ -280,6 +280,11 @@ func (s *server) postUserDelete(w http.ResponseWriter, r *http.Request) {
 	if r.PostFormValue("confirm") != u.Username {
 		s.refuseUsers(w, r, usersPage{Error: deleteConfirmMsg})
 		return
+	}
+	if s.deps.UserDeleting != nil {
+		// the user's background work (their backup runner) stops before
+		// their rows go
+		s.deps.UserDeleting(context.WithoutCancel(r.Context()), u.ID)
 	}
 	err := s.deps.Access.DeleteUser(r.Context(), u.ID)
 	switch {
