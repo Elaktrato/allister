@@ -171,7 +171,7 @@ func (n *Notifier) startWorkerLocked(id int64) {
 
 // Forget drops user userID's waiting events and stops their delivery
 // goroutine (a send or retry wait of theirs in progress is cancelled), for a
-// deleted user.
+// deleted user. A send already in flight may still arrive.
 func (n *Notifier) Forget(userID int64) {
 	if n == nil {
 		return

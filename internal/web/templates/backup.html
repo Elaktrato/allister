@@ -67,7 +67,7 @@
       <h2 class="mb-2 text-lg font-semibold">Automatic backups</h2>
       {{with .Auto}}{{if .Available}}
       <p class="mb-4 text-sm text-slate-300">Allister writes the same backup file to its backup folder (BACKUP_DIR) on a schedule and keeps the newest ones. It can also upload each one to a WebDAV folder or an S3 bucket, so a copy lives off this machine.</p>
-      <p class="mb-4 text-sm text-slate-300" data-backup-folder>Backups are written to the backup folder{{if .Folder}} in its folder <span class="break-all font-mono">{{.Folder}}</span>{{end}}.</p>
+      <p class="mb-4 text-sm text-slate-300" data-backup-folder>Backups are written to the backup folder{{if .Folder}} in the subfolder <span class="break-all font-mono">{{.Folder}}</span>{{end}}.</p>
 
       <h3 class="mb-2 font-medium">Status</h3>
       <dl class="mb-4 grid grid-cols-1 gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr]" data-backup-status>
@@ -181,7 +181,7 @@
 
     {{if .CanRestore}}
     <h2 class="mb-2 mt-10 text-lg font-semibold">Restore</h2>
-    <p class="mb-3 max-w-2xl text-sm text-slate-300">By default, restoring adds the items of a backup that are not in your library yet. Items you already have are skipped and never overwritten, and nothing is deleted. Restored items are synced again in the background. Uploaded fonts are added; the appearance settings are restored only when this installation has none of its own.</p>
+    <p class="mb-3 max-w-2xl text-sm text-slate-300">By default, restoring adds the items of a backup that are not in your library yet. Items you already have are skipped and never overwritten, and nothing is deleted. Restored items are synced again in the background. Uploaded fonts are added; the appearance settings are restored only when you have none of your own.</p>
     <form method="post" action="/settings/backup/restore" enctype="multipart/form-data" class="flex max-w-md flex-col gap-3">
       <label for="backup-file" class="text-sm font-medium text-slate-300">Backup file (.zip, or .zip.enc when encrypted)</label>
       <input id="backup-file" type="file" name="file" accept=".zip,.enc,application/zip,application/octet-stream" required class="text-sm">

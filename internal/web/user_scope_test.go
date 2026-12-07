@@ -1542,11 +1542,11 @@ func (e *env) restoreAs(t *testing.T, c *http.Cookie, mode string, data []byte) 
 func TestAutomaticBackupsArePerUser(t *testing.T) {
 	e, runners, _, c1, c2 := backupUsersEnv(t)
 	page := e.as(c2, "GET", "/settings/backup", nil).Body.String()
-	mustContain(t, page, "Back up now", `value="replace"`, "data-backup-folder", "in its folder", "Second")
+	mustContain(t, page, "Back up now", `value="replace"`, "data-backup-folder", "in the subfolder", "Second")
 	mustNotContain(t, page, "Automatic backups are not available")
 	admin := e.as(c1, "GET", "/settings/backup", nil).Body.String()
 	mustContain(t, admin, "Back up now", "Backups are written to the backup folder.")
-	mustNotContain(t, admin, "in its folder")
+	mustNotContain(t, admin, "in the subfolder")
 	runners.asked = nil
 
 	before := userOneDump(t, e.d)

@@ -30,7 +30,7 @@ func titles(es []Event) []string {
 	return out
 }
 
-func TestSlowTargetDelaysOnlyItsUser(t *testing.T) {
+func TestFairSlowTargetDelaysOnlyItsUser(t *testing.T) {
 	started := make(chan struct{}, 1)
 	release := make(chan struct{})
 	slow := &fakeTarget{send: func(Event) error {
@@ -48,7 +48,7 @@ func TestSlowTargetDelaysOnlyItsUser(t *testing.T) {
 	close(release)
 }
 
-func TestFailingTargetRetriesDelayOnlyItsUser(t *testing.T) {
+func TestFairFailingTargetRetriesDelayOnlyItsUser(t *testing.T) {
 	bad := &fakeTarget{send: func(Event) error { return fmt.Errorf("HTTP 503") }}
 	good := &fakeTarget{}
 	n := New(&perUserConfig{targets: map[int64]Target{1: bad, 2: good}}, (&logs{}).logf, fixedNow)
@@ -71,7 +71,7 @@ func TestFailingTargetRetriesDelayOnlyItsUser(t *testing.T) {
 	close(block)
 }
 
-func TestQueueFullDropsOnlyThatUsersOldest(t *testing.T) {
+func TestFairQueueFullDropsOnlyThatUsersOldest(t *testing.T) {
 	one, two := &fakeTarget{}, &fakeTarget{}
 	n := New(&perUserConfig{targets: map[int64]Target{1: one, 2: two}}, (&logs{}).logf, fixedNow)
 	for i := 0; i <= queueSize; i++ {
@@ -91,7 +91,7 @@ func TestQueueFullDropsOnlyThatUsersOldest(t *testing.T) {
 	}
 }
 
-func TestEventsOfOneUserStayInOrder(t *testing.T) {
+func TestFairEventsOfOneUserStayInOrder(t *testing.T) {
 	ft := &fakeTarget{}
 	n := New(&perUserConfig{targets: map[int64]Target{1: ft}}, (&logs{}).logf, fixedNow)
 	start(t, n)
@@ -104,7 +104,7 @@ func TestEventsOfOneUserStayInOrder(t *testing.T) {
 	}
 }
 
-func TestDeletedUsersEventsAreNotSent(t *testing.T) {
+func TestFairDeletedUsersEventsAreNotSent(t *testing.T) {
 	gone, kept := &fakeTarget{}, &fakeTarget{}
 	n := New(&perUserConfig{targets: map[int64]Target{2: gone, 3: kept}}, (&logs{}).logf, fixedNow)
 	for i := 0; i < 3; i++ {
@@ -120,7 +120,7 @@ func TestDeletedUsersEventsAreNotSent(t *testing.T) {
 	}
 }
 
-func TestForgetStopsARunningWorker(t *testing.T) {
+func TestFairForgetStopsARunningWorker(t *testing.T) {
 	started := make(chan struct{}, 1)
 	ft := &fakeTarget{send: func(Event) error { started <- struct{}{}; return fmt.Errorf("HTTP 503") }}
 	n := New(&perUserConfig{targets: map[int64]Target{2: ft}}, (&logs{}).logf, fixedNow)
@@ -150,7 +150,7 @@ func TestForgetStopsARunningWorker(t *testing.T) {
 	}
 }
 
-func TestParallelEventsAreNeverLostOrDoubled(t *testing.T) {
+func TestFairParallelEventsAreNeverLostOrDoubled(t *testing.T) {
 	const users, per = 4, queueSize - 10 // below the cap, so nothing is dropped
 	targets := map[int64]Target{}
 	fts := map[int64]*fakeTarget{}
@@ -190,7 +190,7 @@ func TestParallelEventsAreNeverLostOrDoubled(t *testing.T) {
 	}
 }
 
-func TestRunWaitsForWorkersAndLeaksNone(t *testing.T) {
+func TestFairRunWaitsForWorkersAndLeaksNone(t *testing.T) {
 	before := runtime.NumGoroutine()
 	release := make(chan struct{})
 	started := make(chan struct{}, 3)

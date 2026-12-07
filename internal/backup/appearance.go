@@ -119,9 +119,8 @@ func userMessage(err error) string {
 // restoreAppearance merges the appearance member: every listed font whose
 // file is in the archive is stored like an upload (sniffed, capped,
 // deduplicated by content, stored under its own hash: the archive's names
-// are never used as paths), and the settings are restored only when this
-// installation has none of its own (a restore never overwrites); each is
-// validated again. Refusals are notes. Only the first member is read.
+// are never used as paths), and the settings are restored only when you
+// have none of your own (a restore never overwrites); each is validated again. Refusals are notes. Only the first member is read.
 func (rs *restorer) restoreAppearance(ctx context.Context, raw json.RawMessage) error {
 	if rs.looked {
 		rs.note("backup.json has more than one appearance member: only the first was read")
