@@ -532,3 +532,115 @@ func TestTrustedProxiesConfig(t *testing.T) {
 		t.Errorf("bad value: %v", err)
 	}
 }
+
+// TestCredentialIsTheContextUsers: a source credential is the stored key of
+// the user in ctx, else the environment's; a context without a user reads
+// no settings at all and gets only the environment value (fail closed), and
+// a store failure for a user is returned, never replaced by the environment.
+func TestCredentialIsTheContextUsers(t *testing.T) {
+	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	for _, id := range []int64{2, 3} {
+		if _, err := d.Exec(`INSERT INTO users(id, created_at) VALUES (?, '2026-12-03T00:00:00Z')`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root := settings.New(d)
+	ctx := context.Background()
+	if err := root.For(1).SetSourceKey(ctx, "tmdb", "one"); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.For(2).SetSourceKey(ctx, "tmdb", "two"); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.For(2).SetSourceKeyField(ctx, "igdb", "client_secret", "two-secret"); err != nil {
+		t.Fatal(err)
+	}
+	fallback := map[string]map[string]string{"tmdb": {"key": "env"}, "igdb": {"client_id": "env-id", "client_secret": "env-secret"}}
+	cred := userCredential(root, fallback)
+	for _, c := range []struct {
+		name          string
+		ctx           context.Context
+		source, field string
+		want          string
+	}{
+		{"user 1", auth.WithUser(ctx, 1), "tmdb", "key", "one"},
+		{"user 2", auth.WithUser(ctx, 2), "tmdb", "key", "two"},
+		{"user 3 (nothing stored)", auth.WithUser(ctx, 3), "tmdb", "key", "env"},
+		{"no user", ctx, "tmdb", "key", "env"},
+		{"user 0", auth.WithUser(ctx, 0), "tmdb", "key", "env"},
+		{"user 2, own field", auth.WithUser(ctx, 2), "igdb", "client_secret", "two-secret"},
+		{"user 2, field per field", auth.WithUser(ctx, 2), "igdb", "client_id", "env-id"},
+		{"user 1, other user's field", auth.WithUser(ctx, 1), "igdb", "client_secret", "env-secret"},
+	} {
+		if got, err := cred(c.ctx, c.source, c.field); err != nil || got != c.want {
+			t.Errorf("%s: %s/%s = %q, %v; want %q", c.name, c.source, c.field, got, err, c.want)
+		}
+	}
+	d.Close() // every settings read fails from here
+	if got, err := cred(auth.WithUser(ctx, 2), "tmdb", "key"); err == nil || got == "env" {
+		t.Errorf("store failure for user 2 = %q, %v; want the error", got, err)
+	}
+	if got, err := cred(ctx, "tmdb", "key"); err != nil || got != "env" {
+		t.Errorf("no user after the store broke = %q, %v; want env without a settings read", got, err)
+	}
+}
+
+// TestJobUsesItsUsersKey: the queue as run wires it (newQueue) runs each
+// job with its payload's user in ctx, so a source call of user 2's job uses
+// user 2's stored key, user 1's job user 1's, and a job without a user only
+// the environment's.
+func TestJobUsesItsUsersKey(t *testing.T) {
+	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, err := d.Exec(`INSERT INTO users(id, created_at) VALUES (2, '2026-12-03T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	root := settings.New(d)
+	if err := root.For(1).SetSourceKey(ctx, "tmdb", "one"); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.For(2).SetSourceKey(ctx, "tmdb", "two"); err != nil {
+		t.Fatal(err)
+	}
+	cred := userCredential(root, map[string]map[string]string{"tmdb": {"key": "env"}})
+	reg := plugin.NewRegistry(func(id int64) plugin.EnabledStore { return root.For(id) })
+	q := newQueue(d, reg, 0)
+	var got []string
+	q.Register("k", func(ctx context.Context, _ json.RawMessage) error {
+		k, err := cred(ctx, "tmdb", "key")
+		got = append(got, k)
+		return err
+	})
+	for _, p := range []map[string]any{{"user_id": 2}, {"user_id": 1}, {}} {
+		if err := q.Enqueue(ctx, "k", p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { q.Run(runCtx); close(done) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var pending int
+		if err := d.QueryRow(`SELECT COUNT(*) FROM jobs WHERE state <> 'done'`).Scan(&pending); err != nil {
+			t.Fatal(err)
+		}
+		if pending == 0 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if fmt.Sprint(got) != "[two one env]" {
+		t.Fatalf("keys used %v, want [two one env]", got)
+	}
+}

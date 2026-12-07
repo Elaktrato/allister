@@ -2,6 +2,8 @@ package game
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -42,9 +44,21 @@ const (
 // a restart.
 type igdbKeyFunc func(context.Context) (string, error)
 
-// igdbClient is a small IGDB JSON client. It caches the OAuth token with the
-// client ID it was issued for and its expiry. Its methods are safe for
-// concurrent use.
+// igdbTokenCap bounds the token cache: at most this many credentials (one
+// per user with their own Twitch app, plus the environment's) keep a token.
+const igdbTokenCap = 16
+
+// igdbToken is one cached OAuth token and its expiry.
+type igdbToken struct {
+	token   string
+	expires time.Time
+}
+
+// igdbClient is a small IGDB JSON client. It caches each OAuth token under
+// the credential it was issued for (client ID and a hash of the secret), so
+// a call never uses a token another credential earned: two users share a
+// token only when their client ID and secret are identical. Its methods are
+// safe for concurrent use.
 type igdbClient struct {
 	base, tokenURL string
 	clientID       igdbKeyFunc
@@ -53,10 +67,15 @@ type igdbClient struct {
 	// now is the clock for the token expiry (time.Now when nil); tests set it.
 	now func() time.Time
 
-	mu            sync.Mutex
-	token         string
-	tokenClientID string
-	expires       time.Time
+	mu     sync.Mutex
+	tokens map[string]igdbToken // by igdbTokenKey
+}
+
+// igdbTokenKey is the cache key of a credential: the client ID and the
+// SHA-256 of the secret (the secret itself is not kept).
+func igdbTokenKey(clientID, secret string) string {
+	sum := sha256.Sum256([]byte(secret))
+	return clientID + "\x00" + hex.EncodeToString(sum[:])
 }
 
 // newIGDBClient returns a client for base and tokenURL (the production
@@ -204,17 +223,43 @@ func igdbStatusError(status int) error {
 	}
 }
 
-// tokenFor returns a cached token for clientID or fetches a new one. The
+// tokenFor returns the cached token of (clientID, secret) or fetches a new one. The
 // mutex is held across the token HTTP call, so concurrent callers share one
 // fetch; the injected http.Client (with its timeout, set by the plugin) bounds
 // how long that wait can be.
 func (c *igdbClient) tokenFor(ctx context.Context, clientID, secret string) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.token != "" && c.tokenClientID == clientID && c.clock().Before(c.expires.Add(-tokenEarlyRefresh)) {
-		return c.token, nil
+	if t, ok := c.tokens[igdbTokenKey(clientID, secret)]; ok && c.clock().Before(t.expires.Add(-tokenEarlyRefresh)) {
+		return t.token, nil
 	}
 	return c.fetchToken(ctx, clientID, secret)
+}
+
+// storeToken caches t for key, making room first: expired tokens go, then
+// the one that expires soonest (the oldest), so at most igdbTokenCap stay.
+// The caller holds c.mu.
+func (c *igdbClient) storeToken(key string, t igdbToken) {
+	if c.tokens == nil {
+		c.tokens = map[string]igdbToken{}
+	}
+	delete(c.tokens, key)
+	now := c.clock()
+	for k, v := range c.tokens {
+		if !now.Before(v.expires) {
+			delete(c.tokens, k)
+		}
+	}
+	for len(c.tokens) >= igdbTokenCap {
+		oldest := ""
+		for k, v := range c.tokens {
+			if oldest == "" || v.expires.Before(c.tokens[oldest].expires) {
+				oldest = k
+			}
+		}
+		delete(c.tokens, oldest)
+	}
+	c.tokens[key] = t
 }
 
 func (c *igdbClient) fetchToken(ctx context.Context, clientID, secret string) (string, error) {
@@ -278,14 +323,12 @@ func (c *igdbClient) fetchToken(ctx context.Context, clientID, secret string) (s
 		return "", fmt.Errorf("%w: igdb token response has no access token", plugin.ErrBadResponse)
 	}
 
-	c.token = out.AccessToken
-	c.tokenClientID = clientID
 	ttl := defaultIGDBTokenTTL
 	if out.ExpiresIn > 0 {
 		ttl = time.Duration(out.ExpiresIn) * time.Second
 	}
-	c.expires = c.clock().Add(ttl)
-	return c.token, nil
+	c.storeToken(igdbTokenKey(clientID, secret), igdbToken{token: out.AccessToken, expires: c.clock().Add(ttl)})
+	return out.AccessToken, nil
 }
 
 // clock is the client's current time.
@@ -296,15 +339,16 @@ func (c *igdbClient) clock() time.Time {
 	return time.Now()
 }
 
-// dropToken drops token from the cache unless another caller already replaced
-// it, in which case that newer token is reused.
+// dropToken drops the cache entry that holds token, unless another caller
+// already replaced it, in which case that newer token is reused. Other
+// credentials' tokens stay.
 func (c *igdbClient) dropToken(token string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.token == token {
-		c.token = ""
-		c.tokenClientID = ""
-		c.expires = time.Time{}
+	for k, v := range c.tokens {
+		if v.token == token {
+			delete(c.tokens, k)
+		}
 	}
 }
 

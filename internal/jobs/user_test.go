@@ -228,3 +228,68 @@ func TestJobForCarriesUser(t *testing.T) {
 		}
 	}
 }
+
+type ctxUserKey struct{}
+
+// TestHandlerContextCarriesPayloadUser: WithUserContext puts the payload's
+// positive user_id into the handler's context (source credentials are read
+// from it); a payload without a user, with user 0 or malformed JSON gets the
+// context unchanged, so a source call there can only use the environment key.
+func TestHandlerContextCarriesPayloadUser(t *testing.T) {
+	d := openDB(t)
+	clk := newClock()
+	var calls []int64
+	q := testQueue(t, d, clk, WithUserContext(func(ctx context.Context, id int64) context.Context {
+		calls = append(calls, id)
+		return context.WithValue(ctx, ctxUserKey{}, id)
+	}))
+	var seen []any
+	q.Register("k", func(ctx context.Context, p json.RawMessage) error {
+		seen = append(seen, ctx.Value(ctxUserKey{}))
+		if !json.Valid(p) {
+			return ErrPermanent
+		}
+		return nil
+	})
+	u2 := enqueue(t, q, "k", map[string]any{"user_id": 2, "plugin_id": "book"})
+	if !step(t, q) || row(t, d, u2).State != "done" {
+		t.Fatalf("user 2's job: %+v", row(t, d, u2))
+	}
+	enqueue(t, q, "k", map[string]any{"plugin_id": "book"})
+	enqueue(t, q, "k", map[string]any{"user_id": 0})
+	enqueue(t, q, "k", map[string]any{"user_id": -3})
+	enqueue(t, q, "k", map[string]any{"user_id": "2"})
+	res, err := d.Exec(`INSERT INTO jobs(kind, payload_json, run_after) VALUES ('k', 'not json {', ?)`, q.stamp(clk.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad, _ := res.LastInsertId()
+	for step(t, q) {
+	}
+	if fmt.Sprint(seen) != "[2 <nil> <nil> <nil> <nil> <nil>]" {
+		t.Fatalf("handler contexts carried %v", seen)
+	}
+	if fmt.Sprint(calls) != "[2]" {
+		t.Fatalf("f called with %v, want only user 2", calls)
+	}
+	if row(t, d, bad).State != "failed" {
+		t.Fatalf("malformed job: %+v", row(t, d, bad))
+	}
+}
+
+// TestNoUserContextOptionLeavesContext: without the option the handler's
+// context carries nothing new (the queue never invents a user).
+func TestNoUserContextOptionLeavesContext(t *testing.T) {
+	d := openDB(t)
+	q := testQueue(t, d, newClock())
+	var got any = "unset"
+	q.Register("k", func(ctx context.Context, _ json.RawMessage) error {
+		got = ctx.Value(ctxUserKey{})
+		return nil
+	})
+	enqueue(t, q, "k", map[string]any{"user_id": 2})
+	step(t, q)
+	if got != nil {
+		t.Fatalf("context value %v", got)
+	}
+}

@@ -57,7 +57,6 @@ func (s *server) renderPlugins(w http.ResponseWriter, r *http.Request, status in
 		"Plugins":    s.pluginRows(r.Context()),
 		"Problems":   s.deps.Registry.Problems(),
 		"SourceKeys": keys,
-		"ReadOnly":   !s.managesShared(r.Context()),
 	}
 	if keyError != "" {
 		view["KeyError"] = keyError
@@ -142,15 +141,15 @@ func (s *server) sourceKeyField(ctx context.Context, id, field string) (string, 
 	return s.storedSourceKeyField(ctx, id, field)
 }
 
-// storedSourceKeyField is the value this install stores for one field of
-// source id (never one the environment supplies), so the page can tell a
-// configured source from a removable one. The credentials are the owner's
-// (the plugins read them; phase-1 carry-over), as Deps.SourceKeyField's.
+// storedSourceKeyField is the value the request user stores for one field
+// of source id (never one the environment supplies), so the page can tell a
+// configured source from a removable one. Every user's credentials are their
+// own, as Deps.SourceKeyField's (which reads the user from ctx too).
 func (s *server) storedSourceKeyField(ctx context.Context, id, field string) (string, error) {
 	if s.deps.Settings == nil {
 		return "", nil
 	}
-	return s.ownerSettings().SourceKeyField(ctx, id, field)
+	return s.setFor(ctx).SourceKeyField(ctx, id, field)
 }
 
 // sourceConfigured reports whether si has everything it needs: a source that

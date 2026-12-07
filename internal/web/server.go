@@ -106,12 +106,14 @@ type Deps struct {
 	// Appearance holds the appearance settings and renders /appearance.css;
 	// when nil NewServer uses one over Settings without uploaded fonts.
 	Appearance *appearance.Service
-	// SourceKey resolves the API key to use for a source id: the stored key,
-	// or one the environment supplies. When nil, Settings.SourceKey answers.
+	// SourceKey resolves the API key to use for a source id: the stored key
+	// of the user in ctx, or one the environment supplies. When nil, the
+	// request user's stored key answers.
 	SourceKey func(ctx context.Context, sourceID string) (string, error)
 	// SourceKeyField resolves one named credential field of a multi-field
-	// source (settings key source.<id>.<field>): the stored value, or one the
-	// environment supplies. When nil, Settings.SourceKeyField answers.
+	// source (settings key source.<id>.<field>): the stored value of the user
+	// in ctx, or one the environment supplies. When nil, the request user's
+	// stored value answers.
 	SourceKeyField func(ctx context.Context, sourceID, field string) (string, error)
 	// Notifier sends the test notification and reports the last delivery
 	// (Settings > Notifications; notify.Notifier). When nil the page has no
@@ -309,8 +311,8 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 	mux.HandleFunc("POST /settings/import/cancel", s.postImportCancel)
 	mux.HandleFunc("POST /settings/import/resume", s.postImportResume)
 	mux.HandleFunc("GET /settings/plugins", s.getPlugins)
-	mux.HandleFunc("POST /settings/plugins/{id}", s.ownerOnly(s.postPlugin))
-	mux.HandleFunc("POST /settings/plugins/{source}/key", s.ownerOnly(s.postSourceKey))
+	mux.HandleFunc("POST /settings/plugins/{id}", s.postPlugin)
+	mux.HandleFunc("POST /settings/plugins/{source}/key", s.postSourceKey)
 	mux.HandleFunc("GET /settings/plugins/{id}", s.getPluginSettings)
 	mux.HandleFunc("POST /settings/plugins/{id}/title-language", s.postTitleLanguage)
 	mux.HandleFunc("POST /settings/plugins/{id}/home", s.postHomeSettings)
@@ -380,8 +382,7 @@ func (s *server) pluginsFor(ctx context.Context) *plugin.Switches {
 }
 
 // ownerSettings is the owner's settings, for what phase 1 keeps for the
-// owner alone (see ownerOnly): the source credentials the plugins read and
-// the image sweep's state.
+// owner alone (see ownerOnly): the image sweep's state.
 func (s *server) ownerSettings() *settings.User {
 	return s.deps.Settings.For(auth.OwnerID)
 }
@@ -407,8 +408,7 @@ func (s *server) managesShared(ctx context.Context) bool {
 
 // ownerOnly wraps a route that changes what phase 1 still keeps for the
 // owner (user 1) alone and shares with every user: the appearance and its
-// fonts, the plugins' enabled flags and the source credentials the plugins
-// use (the image sweep is the owner's the same way: sweepAvailable). Any
+// fonts (the image sweep is the owner's the same way: sweepAvailable). Any
 // other user gets the 404 page, so no request of another user changes the
 // owner's settings.
 func (s *server) ownerOnly(h http.HandlerFunc) http.HandlerFunc {

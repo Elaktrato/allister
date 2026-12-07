@@ -73,9 +73,19 @@ func WithPluginGate(allow func(userID int64, pluginID string) bool) Option {
 	return func(q *Queue) { q.gate = allow }
 }
 
+// WithUserContext makes the queue run each handler with f(ctx, userID) when
+// the job's JSON payload has a positive integer "user_id". Any other payload
+// (no user, 0, not an integer, malformed JSON) runs with the queue's context
+// unchanged, so nothing downstream can read a user from it: source
+// credentials then fall back to the environment's (fail closed).
+func WithUserContext(f func(ctx context.Context, userID int64) context.Context) Option {
+	return func(q *Queue) { q.userCtx = f }
+}
+
 // Queue is a persistent job queue.
 type Queue struct {
 	gate        func(int64, string) bool
+	userCtx     func(context.Context, int64) context.Context
 	db          *sql.DB
 	poll        time.Duration
 	minInterval time.Duration
@@ -291,7 +301,7 @@ func (q *Queue) runOnce(ctx context.Context) (bool, error) {
 		q.report(end, kind, payload)
 		return true, err
 	}
-	herr := q.call(ctx, h, json.RawMessage(payload))
+	herr := q.call(q.handlerContext(ctx, payload), h, json.RawMessage(payload))
 	end, err := q.finish(id, kind, attempts, partials, herr, ctx.Err() != nil)
 	q.report(end, kind, payload)
 	return true, err
@@ -372,6 +382,21 @@ func (q *Queue) disabledPlugins(ctx context.Context) ([]gatePair, error) {
 		}
 	}
 	return disabled, nil
+}
+
+// handlerContext is ctx carrying the payload's user when WithUserContext is
+// set and the payload names a positive user_id; otherwise ctx unchanged.
+func (q *Queue) handlerContext(ctx context.Context, payload string) context.Context {
+	if q.userCtx == nil {
+		return ctx
+	}
+	var p struct {
+		UserID int64 `json:"user_id"`
+	}
+	if json.Unmarshal([]byte(payload), &p) != nil || p.UserID <= 0 {
+		return ctx
+	}
+	return q.userCtx(ctx, p.UserID)
 }
 
 func (q *Queue) call(ctx context.Context, h Handler, payload json.RawMessage) (err error) {

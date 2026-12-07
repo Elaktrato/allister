@@ -1127,3 +1127,108 @@ func TestGameReleaseStatus(t *testing.T) {
 		})
 	}
 }
+
+// TestIGDBTokenCachedPerCredential: the OAuth token is cached per (client
+// ID, secret), so two users' credentials alternating do not refetch, and a
+// call with the same client ID but another secret never gets the token the
+// first secret earned.
+func TestIGDBTokenCachedPerCredential(t *testing.T) {
+	rec := &igdbTestRecorder{}
+	var mu sync.Mutex
+	issued := map[string]string{} // token -> client_id/secret it was issued for
+	tokenSrv, dataSrv := newIGDBTestServers(t, rec, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		tok := fmt.Sprintf("token-%d", rec.tokenRequests())
+		mu.Lock()
+		issued[tok] = q.Get("client_id") + "/" + q.Get("client_secret")
+		mu.Unlock()
+		fmt.Fprintf(w, `{"access_token":%q,"expires_in":3600}`, tok)
+	}, func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `[]`)
+	})
+	type credKey struct{}
+	type cred struct{ id, secret string }
+	from := func(f func(cred) string) igdbKeyFunc {
+		return func(ctx context.Context) (string, error) { return f(ctx.Value(credKey{}).(cred)), nil }
+	}
+	c := newIGDBClient(dataSrv.URL, tokenSrv.URL, from(func(c cred) string { return c.id }), from(func(c cred) string { return c.secret }), dataSrv.Client())
+	post := func(id, secret string) {
+		t.Helper()
+		var out []json.RawMessage
+		if err := c.Post(context.WithValue(context.Background(), credKey{}, cred{id, secret}), "games", "fields name;", &out); err != nil {
+			t.Fatalf("Post %s: %v", id, err)
+		}
+		reqs := rec.requests()
+		last := reqs[len(reqs)-1]
+		mu.Lock()
+		owner := issued[strings.TrimPrefix(last.auth, "Bearer ")]
+		mu.Unlock()
+		if owner != id+"/"+secret || last.clientID != id {
+			t.Fatalf("call as %s/%s sent %s's token (Client-ID %s)", id, secret, owner, last.clientID)
+		}
+	}
+	post("idA", "secA")
+	post("idB", "secB")
+	post("idA", "secA")
+	post("idB", "secB")
+	if got := rec.tokenRequests(); got != 2 {
+		t.Fatalf("token requests = %d, want 2 (one per credential)", got)
+	}
+	post("idA", "wrongSecret")
+	if got := rec.tokenRequests(); got != 3 {
+		t.Fatalf("token requests = %d, want a fetch for the other secret", got)
+	}
+	post("idA", "secA")
+	if got := rec.tokenRequests(); got != 3 {
+		t.Fatalf("token requests = %d, secA's token should still be cached", got)
+	}
+}
+
+// TestIGDBTokenCacheIsBounded: at most igdbTokenCap credentials are cached;
+// the oldest goes first, and a dropped token removes only its own entry.
+func TestIGDBTokenCacheIsBounded(t *testing.T) {
+	rec := &igdbTestRecorder{}
+	tokenSrv, dataSrv := newIGDBTestServers(t, rec, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"access_token":"token-%d","expires_in":3600}`, rec.tokenRequests())
+	}, func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `[]`)
+	})
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	id := ""
+	c := newIGDBClient(dataSrv.URL, tokenSrv.URL, func(context.Context) (string, error) { return id, nil }, igdbKey("s"), dataSrv.Client())
+	c.now = func() time.Time { return now }
+	post := func(i int) {
+		t.Helper()
+		id = fmt.Sprintf("id-%d", i)
+		var out []json.RawMessage
+		if err := c.Post(context.Background(), "games", "fields name;", &out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range igdbTokenCap + 1 {
+		now = now.Add(time.Second)
+		post(i)
+	}
+	if n := len(c.tokens); n != igdbTokenCap {
+		t.Fatalf("%d cached tokens, want %d", n, igdbTokenCap)
+	}
+	before := rec.tokenRequests()
+	post(igdbTokenCap) // the newest is cached
+	post(1)            // still cached
+	if rec.tokenRequests() != before {
+		t.Fatalf("cached credentials refetched: %d -> %d", before, rec.tokenRequests())
+	}
+	post(0) // the oldest was dropped
+	if rec.tokenRequests() != before+1 {
+		t.Fatalf("the oldest credential was still cached")
+	}
+	c.dropToken("token-4") // id-3's token (id-1 was evicted for id-0)
+	if n := len(c.tokens); n != igdbTokenCap-1 {
+		t.Fatalf("%d cached tokens after a drop, want %d", n, igdbTokenCap-1)
+	}
+	before = rec.tokenRequests()
+	post(2)
+	if rec.tokenRequests() != before {
+		t.Fatal("dropping one token dropped another")
+	}
+}

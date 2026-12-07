@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -68,8 +69,8 @@ func run() error {
 	defer stopWorker()
 
 	settingsRoot := settings.New(database)
-	// Phase-1 carry-over: every per-user setting the app reads is user 1's
-	// (the owner of Open and Password mode).
+	// Phase-1 carry-over: the appearance and the image sweep still read user
+	// 1's settings (the owner of Open and Password mode).
 	settingsStore := settingsRoot.For(auth.OwnerID)
 	// The optional password lock: TRUSTED_PROXIES must parse, and
 	// ALLISTER_RESET_ACCESS reopens a locked instance on every start while set.
@@ -82,14 +83,14 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	// The stored value of a named credential field wins; when none is saved
-	// the environment still supplies one. Resolved per request, so a key saved
-	// in the settings takes effect without a restart. A lookup failure is
+	// Source credentials are each user's own: the stored value of the
+	// calling user's named credential field wins; when that user saved none,
+	// the environment supplies the instance default. The user is the one in
+	// ctx (the web guard and the job queue put it there); a call without one
+	// gets only the environment value. Resolved per call, so a key saved in
+	// the settings takes effect without a restart. A lookup failure is
 	// returned, never replaced by the environment value.
-	fallback := sourceKeyFallback(cfg)
-	credential := func(ctx context.Context, sourceID, field string) (string, error) {
-		return resolveSourceKeyField(ctx, settingsStore.SourceKeyField, fallback, sourceID, field)
-	}
+	credential := userCredential(settingsRoot, sourceKeyFallback(cfg))
 	// Single-key sources keep the older resolver shape (web.Deps.SourceKey)
 	// over the same per-field resolution of the "key" field, so the two
 	// cannot drift.
@@ -137,10 +138,7 @@ func run() error {
 	}
 
 	// One worker, at least 2s between jobs to respect the sources' rate limits.
-	// A user's jobs of a plugin that user disabled stay pending until they
-	// enable it again; other users' jobs are not affected.
-	queue := jobs.NewQueue(database, jobs.WithMinInterval(2*time.Second),
-		jobs.WithPluginGate(pluginGate(registry)))
+	queue := newQueue(database, registry, 2*time.Second)
 	// The library root: the web layer, the jobs and the checkers reach each
 	// user's library through libStore.For.
 	libStore := library.New(database, registry)
@@ -318,7 +316,7 @@ func run() error {
 			Library:      libStore,
 			// Settings > Users: the entries per user (numbers only)
 			EntryCounts: libStore.EntryCounts,
-			// the same resolver the plugins use: stored key, else the environment
+			// the same resolver the plugins use: the request user's stored key, else the environment
 			SourceKey: sourceKey,
 			// named credential fields (IGDB's Client ID/Secret) resolve the same way
 			SourceKeyField: credential,
@@ -473,6 +471,30 @@ func sourceKeyFallback(cfg config.Config) map[string]map[string]string {
 		"steam":       {"key": cfg.SteamAPIKey},
 		"googlebooks": {"key": cfg.GoogleBooksKey},
 		"anilist":     {"mal_client_id": cfg.MALClientID},
+	}
+}
+
+// newQueue is the job queue as run: at most one job start per minInterval;
+// a user's jobs of a plugin that user disabled stay pending until they enable
+// it again (other users' jobs are not affected); and each handler runs with
+// its payload's user in ctx, so the source calls it makes use that user's
+// credentials (a job without a user gets only the environment's).
+func newQueue(database *sql.DB, registry *plugin.Registry, minInterval time.Duration) *jobs.Queue {
+	return jobs.NewQueue(database, jobs.WithMinInterval(minInterval),
+		jobs.WithPluginGate(pluginGate(registry)),
+		jobs.WithUserContext(auth.WithUser))
+}
+
+// userCredential resolves a source credential field for the user in ctx:
+// their stored value, else fallback[sourceID][field] (the environment's
+// instance default). Without a positive user in ctx no settings are read
+// and only the fallback applies (fail closed: never another user's key).
+func userCredential(root *settings.Store, fallback map[string]map[string]string) func(ctx context.Context, sourceID, field string) (string, error) {
+	return func(ctx context.Context, sourceID, field string) (string, error) {
+		if uid, ok := auth.UserID(ctx); ok && uid > 0 {
+			return resolveSourceKeyField(ctx, root.For(uid).SourceKeyField, fallback, sourceID, field)
+		}
+		return fallback[sourceID][field], nil
 	}
 }
 

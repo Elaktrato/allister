@@ -12,6 +12,7 @@ import (
 	"go/token"
 	"html"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,12 +21,14 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/allister/allister/internal/auth"
 	"github.com/allister/allister/internal/library"
 	"github.com/allister/allister/internal/plugin"
+	"github.com/allister/allister/internal/plugin/plugintest"
 	"github.com/allister/allister/internal/settings"
 )
 
@@ -848,8 +851,8 @@ func TestBackupRoutesAreTheRunnersUser(t *testing.T) {
 }
 
 // TestOwnerOnlyRoutes: the settings phase 1 shares from the owner (the
-// appearance and fonts, the plugins' enabled flags, the source credentials,
-// the image cleanup and the automatic backups) and Settings > Users cannot be
+// appearance and fonts, the image cleanup and the automatic backups) and
+// Settings > Users cannot be
 // reached by another user in Accounts mode: 404, nothing changes.
 func TestOwnerOnlyRoutes(t *testing.T) {
 	fe, _, c1 := accountsEnv(t)
@@ -872,8 +875,6 @@ func TestOwnerOnlyRoutes(t *testing.T) {
 		{"/settings/appearance/palette/reset", url.Values{}},
 		{"/settings/appearance/font", url.Values{"font": {"serif"}}},
 		{"/settings/appearance/fonts/" + font + "/delete", url.Values{}},
-		{"/settings/plugins/book", url.Values{"enabled": {"0"}}},
-		{"/settings/plugins/tvdata/key", url.Values{"key": {"stolen"}}},
 		{"/settings/backup/cleanup", url.Values{}},
 		{"/settings/backup/now", url.Values{}},
 		{"/settings/users", url.Values{"username": {"Third"}, "password": {annaPassword}, "confirm": {annaPassword}}},
@@ -999,29 +1000,135 @@ func TestFontRoutesAreTheOwners(t *testing.T) {
 	}
 }
 
-// TestSourceKeyStatusIsTheOwners: the source credentials are the owner's
-// (the plugins read them), so every user's plugins page shows the owner's
-// stored key, as the production resolver does: read only for anyone but
-// the owner (no form, which would answer 404).
-func TestSourceKeyStatusIsTheOwners(t *testing.T) {
-	e := newFixtureEnv(t).env
-	if rec := e.do("POST", "/settings/plugins/tvdata/key", url.Values{"key": {"abc"}}, false); rec.Code != 303 {
-		t.Fatal(rec.Code)
+// TestSourceKeysArePerUser: every user sets, sees and removes only their
+// own source key; one user's key never shows as configured for another, and
+// a user's plugin switch changes only their own plugins.
+func TestSourceKeysArePerUser(t *testing.T) {
+	fe, _, c1 := accountsEnv(t)
+	e := fe.env
+	c2 := inviteUser(t, e, c1, "Second")
+	before := userOneDump(t, e.d)
+	if rec := e.as(c2, "POST", "/settings/plugins/tvdata/key", url.Values{"key": {"u2-key"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("user 2's key: %d %s", rec.Code, rec.Body.String())
 	}
-	e.lock(t)
-	e.addUser(t, 2)
-	b := e.as(e.sessionOf(t, 2), "GET", "/settings/plugins", nil).Body.String()
-	mustContain(t, b, "A key is configured.")
-	mustNotContain(t, b, "abc", `name="remove" value="1"`)
-	mustContain(t, e.as(e.sessionOf(t, 1), "GET", "/settings/plugins", nil).Body.String(), "A key is configured.", `name="remove" value="1"`)
+	// the plugin switch is user 2's own
+	if rec := e.as(c2, "POST", "/settings/plugins/book", url.Values{"enabled": {"0"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("user 2's switch: %d", rec.Code)
+	}
+	if e.reg.For(2).IsEnabled("book") || !e.reg.For(1).IsEnabled("book") {
+		t.Fatalf("book: user 2 %v user 1 %v", e.reg.For(2).IsEnabled("book"), e.reg.For(1).IsEnabled("book"))
+	}
+	assertUserOneUnchanged(t, e.d, before, "user 2's key and switch")
+	ctx := context.Background()
+	if k, err := e.setStore.For(2).SourceKey(ctx, "tvdata"); err != nil || k != "u2-key" {
+		t.Fatalf("user 2's stored key %q %v", k, err)
+	}
+	if k, err := e.setStore.For(1).SourceKey(ctx, "tvdata"); err != nil || k != "" {
+		t.Fatalf("user 1's stored key %q %v", k, err)
+	}
+	b1 := e.as(c1, "GET", "/settings/plugins", nil).Body.String()
+	mustNotContain(t, b1, "A key is configured.", "u2-key")
+	b2 := e.as(c2, "GET", "/settings/plugins", nil).Body.String()
+	mustContain(t, b2, "A key is configured.", `name="remove" value="1"`)
+	mustNotContain(t, b2, "u2-key", "Your admin manages these settings.")
+
+	// the admin's key is the admin's: user 2 removing theirs leaves it
+	if rec := e.as(c1, "POST", "/settings/plugins/tvdata/key", url.Values{"key": {"u1-key"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("user 1's key: %d", rec.Code)
+	}
+	if rec := e.as(c2, "POST", "/settings/plugins/tvdata/key", url.Values{"remove": {"1"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("user 2's remove: %d", rec.Code)
+	}
+	if k, _ := e.setStore.For(1).SourceKey(ctx, "tvdata"); k != "u1-key" {
+		t.Fatalf("user 1's key after user 2's remove: %q", k)
+	}
+	if k, _ := e.setStore.For(2).SourceKey(ctx, "tvdata"); k != "" {
+		t.Fatalf("user 2's key after their remove: %q", k)
+	}
+	mustNotContain(t, e.as(c2, "GET", "/settings/plugins", nil).Body.String(), "A key is configured.", "u1-key")
+}
+
+// userKeySource is the TV fixture's source resolving its key as the real
+// plugins do (cmd/allister's userCredential): the stored key of the user in
+// ctx, else "env"; without a user only "env". It records every key used.
+type userKeySource struct {
+	*plugintest.FakeSource
+	root *settings.Store // set once the env exists
+	mu   sync.Mutex
+	used []string
+}
+
+func (s *userKeySource) key(ctx context.Context) string {
+	k := "env"
+	if uid, ok := auth.UserID(ctx); ok && uid > 0 {
+		if v, err := s.root.For(uid).SourceKey(ctx, "tvdata"); err == nil && v != "" {
+			k = v
+		}
+	}
+	s.mu.Lock()
+	s.used = append(s.used, k)
+	s.mu.Unlock()
+	return k
+}
+
+func (s *userKeySource) keys() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Compact(slices.Clone(s.used))
+}
+
+func (s *userKeySource) Search(ctx context.Context, kind, q string) ([]plugin.ItemSummary, error) {
+	s.key(ctx)
+	return s.FakeSource.Search(ctx, kind, q)
+}
+
+func (s *userKeySource) Details(ctx context.Context, kind, id string) (plugin.ItemData, error) {
+	s.key(ctx)
+	return s.FakeSource.Details(ctx, kind, id)
+}
+
+// TestSourceCallsUseTheRequestUsersKey: a search and an add by user 2 reach
+// the source with user 2 in ctx, so the source uses user 2's key, never the
+// admin's; the admin's calls use the admin's.
+func TestSourceCallsUseTheRequestUsersKey(t *testing.T) {
+	src := &userKeySource{FakeSource: &plugintest.FakeSource{
+		Summaries: []plugin.ItemSummary{{Source: "tvdata", ID: "5", Kind: "show", Titles: ttl("The Show")}},
+		Data:      tvShow("5", "The Show"),
+	}}
+	fe, _, c1 := accountsEnv(t, func(_, tv *plugintest.Plugin) { tv.Sources["tvdata"] = src })
+	e := fe.env
+	src.root = e.setStore
+	c2 := inviteUser(t, e, c1, "Second")
+	for c, k := range map[*http.Cookie]string{c1: "u1-key", c2: "u2-key"} {
+		if rec := e.as(c, "POST", "/settings/plugins/tvdata/key", url.Values{"key": {k}}); rec.Code != http.StatusSeeOther {
+			t.Fatalf("key %s: %d", k, rec.Code)
+		}
+	}
+	src.used = nil
+	if rec := e.as(c2, "GET", "/tv/search?q=show", nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "The Show") {
+		t.Fatalf("user 2's search: %d", rec.Code)
+	}
+	if rec := e.as(c2, "POST", "/tv/tvdata/5/add", url.Values{"status": {"planned"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("user 2's add: %d %s", rec.Code, rec.Body.String())
+	}
+	if got := src.keys(); fmt.Sprint(got) != "[u2-key]" {
+		t.Fatalf("user 2's calls used %v", got)
+	}
+	src.used = nil
+	if rec := e.as(c1, "GET", "/tv/search?q=show", nil); rec.Code != http.StatusOK {
+		t.Fatalf("user 1's search: %d", rec.Code)
+	}
+	if got := src.keys(); fmt.Sprint(got) != "[u1-key]" {
+		t.Fatalf("user 1's calls used %v", got)
+	}
 }
 
 // accountsEnv is a fixture env with user 1's data, switched to Accounts mode
 // through Settings > Security from Open (admin "Owner" with testPassword). It
 // returns the admin's session from that switch.
-func accountsEnv(t *testing.T) (*fixtureEnv, *userOneFixture, *http.Cookie) {
+func accountsEnv(t *testing.T, mod ...func(book, tv *plugintest.Plugin)) (*fixtureEnv, *userOneFixture, *http.Cookie) {
 	t.Helper()
-	fe := newFixtureEnv(t)
+	fe := newFixtureEnv(t, mod...)
 	f := seedUserOne(t, fe.env)
 	rec := fe.secDo("POST", "/settings/security/accounts", url.Values{"username": {"Owner"}, "password": {testPassword}, "confirm": {testPassword}}, nil)
 	if rec.Code != http.StatusSeeOther {
@@ -1263,14 +1370,13 @@ func TestDeletedUserWalkIsLoggedOut(t *testing.T) {
 }
 
 // ownerOnlyRoutes are the routes that change what is still the admin's
-// (owner's) alone: the appearance and fonts, the plugin switches and source
-// keys, the automatic backups, the replace restore and the image cleanup.
+// (owner's) alone: the appearance and fonts, the automatic backups, the
+// replace restore and the image cleanup.
 // With adminRoutes they answer 404 to every other user.
 var ownerOnlyRoutes = map[string]bool{
 	"POST /settings/appearance/preset": true, "POST /settings/appearance/palette": true,
 	"POST /settings/appearance/palette/reset": true, "POST /settings/appearance/font": true,
 	"POST /settings/appearance/fonts": true, "POST /settings/appearance/fonts/{id}/delete": true,
-	"POST /settings/plugins/{id}": true, "POST /settings/plugins/{source}/key": true,
 	"POST /settings/backup/cleanup": true, "POST /settings/backup/now": true, "POST /settings/backup/schedule": true,
 	"POST /settings/backup/target": true, "POST /settings/backup/password": true, "POST /settings/backup/test": true,
 	"POST /settings/backup/restore/replace": true,
@@ -1320,7 +1426,7 @@ func TestNonAdminSeesNoOwnerForms(t *testing.T) {
 		}
 		mustNotContain(t, rec.Body.String(), "admin-key-secret")
 	}
-	for _, path := range []string{"/settings/plugins", "/settings/appearance"} {
+	for _, path := range []string{"/settings/appearance"} {
 		rec := e.as(c2, "GET", path, nil)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET %s as user 2: %d", path, rec.Code)
@@ -1331,7 +1437,16 @@ func TestNonAdminSeesNoOwnerForms(t *testing.T) {
 		t.Errorf("confirming a replace as user 2: %d, want 404", rec.Code)
 	}
 	plugins := e.as(c2, "GET", "/settings/plugins", nil).Body.String()
-	mustContain(t, plugins, "A key is configured.", `data-plugin="book"`, "enabled")
+	// user 2's own plugins page: their switches and key forms, and the
+	// admin's key is not theirs
+	mustContain(t, plugins, `data-plugin="book"`, "enabled")
+	mustNotContain(t, plugins, "A key is configured.", "Your admin manages these settings.")
+	targets := slices.Collect(maps.Values(postTargets(t, e, plugins)))
+	for _, p := range []string{"POST /settings/plugins/{id}", "POST /settings/plugins/{source}/key"} {
+		if !slices.Contains(targets, p) {
+			t.Errorf("user 2's plugins page offers no form to %s (%v)", p, targets)
+		}
+	}
 	appear := e.as(c2, "GET", "/settings/appearance", nil).Body.String()
 	mustContain(t, appear, "data-appearance-current", "Font</dt>")
 	// the admin keeps every form
