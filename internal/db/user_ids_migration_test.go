@@ -21,10 +21,10 @@ func TestUserIDsMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	if v, err := goose.GetDBVersion(d); err != nil || v != latestVersion || latestVersion != 33 {
+	if v, err := goose.GetDBVersion(d); err != nil || v != latestVersion || latestVersion != 34 {
 		t.Fatalf("version = %d, %v", v, err)
 	}
-	after := dumpTables(t, d, nil)
+	after := dumpTables(t, d, newUsersCols)
 	if got := queryStrings(t, d, `SELECT high FROM user_ids`); len(got) != 1 || got[0] != "5" {
 		t.Errorf("user_ids = %v, want [5]", got)
 	}
@@ -34,7 +34,7 @@ func TestUserIDsMigration(t *testing.T) {
 		t.Error("a NULL high accepted")
 	}
 
-	if err := goose.Down(d, "migrations"); err != nil {
+	if err := goose.DownTo(d, "migrations", 32); err != nil {
 		t.Fatal(err)
 	}
 	if n := rowCount(t, d, `SELECT count(*) FROM sqlite_master WHERE name = 'user_ids'`); n != 0 {

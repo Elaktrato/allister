@@ -260,6 +260,9 @@ func (s *Store) Reset(ctx context.Context) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE settings SET value = '' WHERE key GLOB ?`, calendarTokenGlob); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET profile_link_hash = NULL, profile_link_token = NULL`); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}

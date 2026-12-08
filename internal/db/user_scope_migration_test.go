@@ -402,7 +402,7 @@ func TestUserScopeMigrationRerunIsNoop(t *testing.T) {
 	got := dumpTables(t, d2, keys)
 	delete(got, "invites")
 	delete(got, "user_ids")
-	got["users"] = dumpTables(t, d2, map[string][]string{"users": {"is_admin", "last_active_at"}})["users"]
+	got["users"] = dumpTables(t, d2, map[string][]string{"users": {"is_admin", "last_active_at", "profile_accounts", "profile_link_hash", "profile_link_token"}})["users"]
 	compareDumps(t, beforeValues, got)
 }
 

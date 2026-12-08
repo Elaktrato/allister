@@ -25,7 +25,7 @@ func TestAccountsMigration(t *testing.T) {
 	if v, err := goose.GetDBVersion(d); err != nil || v != latestVersion {
 		t.Fatalf("version = %d, %v", v, err)
 	}
-	after := dumpTables(t, d, map[string][]string{"users": {"is_admin", "last_active_at"}})
+	after := dumpTables(t, d, map[string][]string{"users": {"is_admin", "last_active_at", "profile_accounts", "profile_link_hash", "profile_link_token"}})
 	if n := len(after["invites"]); n != 0 {
 		t.Errorf("invites has %d rows after the migration", n)
 	}
