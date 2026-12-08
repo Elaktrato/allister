@@ -323,3 +323,63 @@ func TestLibraryTitlesAreTheUsers(t *testing.T) {
 		t.Fatalf("user 2 named user 1's item: %q", got)
 	}
 }
+
+// TestReleaseCheckFollowsEachUsersSwitches: a plugin one user switched off
+// silences that user's release alerts only.
+func TestReleaseCheckFollowsEachUsersSwitches(t *testing.T) {
+	e := newReleaseEnv(t)
+	ctx := context.Background()
+	addNotifyUser(t, e.d, 2)
+	store := library.New(e.d, e.reg)
+	root := settings.New(e.d)
+	e.configure(true, t0.Add(-time.Hour))
+	e.show("s1", "Alpha", at(30*time.Minute, 1))
+	two := &releaseEnv{t: t, d: e.d, lib: store.For(2), st: root.For(2), reg: e.reg, out: e.out, now: t0}
+	two.configure(true, t0.Add(-time.Hour))
+	two.show("s2", "Beta", at(30*time.Minute, 4))
+	if err := e.reg.For(1).SetEnabled(ctx, "tv", false); err != nil {
+		t.Fatal(err)
+	}
+	c := NewReleaseChecker(ReleaseDeps{
+		Library:  func(userID int64) ReleaseLibrary { return store.For(userID) },
+		Settings: func(userID int64) ReleaseSettings { return root.For(userID) },
+		Users:    store.UserIDs,
+		Plugins:  e.reg, Out: e.out, Logf: t.Logf,
+		Now: func() time.Time { return t0.Add(time.Hour) },
+	})
+	for _, uid := range []int64{1, 2} {
+		if err := c.Check(ctx, uid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := e.out.take()
+	if len(got) != 1 || got[0].UserID != 2 || !strings.Contains(got[0].Message, "Beta") {
+		t.Fatalf("events %+v, want user 2's only", got)
+	}
+}
+
+// TestSequelPendingCountsTheUsersSwitches: a user's run waits only for the
+// jobs of the plugins that user has on.
+func TestSequelPendingCountsTheUsersSwitches(t *testing.T) {
+	e := newSeqUsers(t)
+	ctx := context.Background()
+	e.queue = []jobs.SequelCheckPayload{{UserID: 1, ItemID: 1, PluginID: "tv"}, {UserID: 2, ItemID: 7, PluginID: "tv"}}
+	if err := e.reg.For(1).SetEnabled(ctx, "tv", false); err != nil {
+		t.Fatal(err)
+	}
+	for uid, want := range map[int64]int{1: 0, 2: 1} {
+		r, err := e.c.forUser(uid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := r.pending(ctx); err != nil || n != want {
+			t.Fatalf("user %d pending %d (%v), want %d", uid, n, err, want)
+		}
+	}
+	if got := e.c.enabledPlugins(2); !slices.Equal(got, []string{"tv"}) {
+		t.Fatalf("user 2's enabled plugins %v", got)
+	}
+	if got := e.c.enabledPlugins(1); len(got) != 0 {
+		t.Fatalf("user 1's enabled plugins %v", got)
+	}
+}

@@ -46,18 +46,20 @@ type rowView struct {
 	StatusKey          string    // the core status class, the card corner's color
 	Cells              []rowCell // the visible columns, in order
 	Updated            string    // the day the entry was last changed (2006-01-02)
-	Progress           []progressCell
-	ShowLabels         bool // more than one track: labels are visible
-	BarPct             int  // the card's progress bar (0-100; -1: no bounded total)
-	CanIncrement       bool
-	IncrementLabel     string
-	Score, ScoreAttr   string
-	Rated              bool // the entry has a rating (0 included): the card shows Score
-	PartialSync        bool
-	Unmatched          bool
-	UnmatchedHint      string
-	Return             string
-	IncrementURL       string
+	// Started and Finished are the entry's calendar days (2006-01-02, "" when unset)
+	Started, Finished string
+	Progress          []progressCell
+	ShowLabels        bool // more than one track: labels are visible
+	BarPct            int  // the card's progress bar (0-100; -1: no bounded total)
+	CanIncrement      bool
+	IncrementLabel    string
+	Score, ScoreAttr  string
+	Rated             bool // the entry has a rating (0 included): the card shows Score
+	PartialSync       bool
+	Unmatched         bool
+	UnmatchedHint     string
+	Return            string
+	IncrementURL      string
 	// NoteURL and NoteLabel: the "Note on <Label> <n>" link of a +1 answer
 	// (the unit just logged); "" everywhere else.
 	NoteURL, NoteLabel string
@@ -394,6 +396,24 @@ func (s *server) rowView(m plugin.Manifest, row library.Row, ret string, cols []
 	if !e.UpdatedAt.IsZero() {
 		v.Updated = e.UpdatedAt.Format("2006-01-02")
 	}
+	v.Progress, v.BarPct = rowProgress(k, row)
+	v.ShowLabels = len(v.Progress) > 1
+	if def, ok := primaryTrack(k, it.ProgressKeys); ok {
+		total, bounded := progressTotal(def, it.Fields)
+		v.CanIncrement = !bounded || e.Progress[def.Key] < total
+		v.IncrementLabel = "Add one " + lowerFirst(def.Label) + " to " + v.Title
+	}
+	v.Score, v.ScoreAttr, v.Rated = rowScore(e)
+	v.RepeatMarker, v.Repeats, v.RepeatsTitle = repeatBadges(k, e)
+	return v
+}
+
+// rowProgress are the progress cells of a row (one per track the item
+// uses, in the kind's order) and the card's bar (0-100; -1: no bounded
+// total). The owner's row and the profile row share it.
+func rowProgress(k plugin.KindDef, row library.Row) (cells []progressCell, barPct int) {
+	it, e := row.Item, row.Entry
+	barPct = -1
 	for _, def := range k.Progress.Eligible {
 		if slices.Contains(it.ProgressKeys, def.Key) {
 			cell := progressCell{Label: def.Label, Value: fmtProgress(def, e.Progress[def.Key], it.Fields)}
@@ -402,25 +422,25 @@ func (s *server) rowView(m plugin.Manifest, row library.Row, ret string, cols []
 			if _, stored := e.Progress[def.Key]; !stored && k.Progress.PrimaryKey != "" && def.Key != k.Progress.PrimaryKey {
 				cell.Value = "–"
 			}
-			v.Progress = append(v.Progress, cell)
+			cells = append(cells, cell)
 		}
 	}
-	v.ShowLabels = len(v.Progress) > 1
 	if def, ok := primaryTrack(k, it.ProgressKeys); ok {
-		total, bounded := progressTotal(def, it.Fields)
-		v.CanIncrement = !bounded || e.Progress[def.Key] < total
-		v.IncrementLabel = "Add one " + lowerFirst(def.Label) + " to " + v.Title
-		if bounded && total > 0 {
-			v.BarPct = min(100, max(0, int(e.Progress[def.Key]/total*100)))
+		if total, bounded := progressTotal(def, it.Fields); bounded && total > 0 {
+			barPct = min(100, max(0, int(e.Progress[def.Key]/total*100)))
 		}
 	}
-	if e.Rating != nil {
-		v.Score = strconv.Itoa(*e.Rating)
-		v.ScoreAttr = v.Score
-		v.Rated = true
+	return cells, barPct
+}
+
+// rowScore is the score cell of an entry, its sort attribute and whether it
+// is rated (an explicit 0 is rated, no rating reads "–").
+func rowScore(e library.Entry) (score, attr string, rated bool) {
+	if e.Rating == nil {
+		return "–", "none", false
 	}
-	v.RepeatMarker, v.Repeats, v.RepeatsTitle = repeatBadges(k, e)
-	return v
+	score = strconv.Itoa(*e.Rating)
+	return score, score, true
 }
 
 // repeatBadges are the repeat marker (an active repeat run) and the repeat

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/allister/allister/internal/autobackup"
@@ -101,7 +102,7 @@ func (s *server) backupPage(ctx context.Context, p backupPage) backupPage {
 func (s *server) getBackup(w http.ResponseWriter, r *http.Request) {
 	var p backupPage
 	if tok := r.URL.Query().Get("done"); tok != "" {
-		if fl, ok := s.flashes.take(s.now(), tok); ok {
+		if fl, ok := s.flashes.take(s.now(), requestUser(r.Context()), tok); ok {
 			p.Notice, p.Error = fl.notice, fl.err
 		}
 	}
@@ -140,7 +141,7 @@ func (s *server) getBackupDownload(w http.ResponseWriter, r *http.Request) {
 		general.TimeZone, _ = s.setFor(r.Context()).StoredTimeZone(r.Context())
 		general.ListPaging, _ = s.setFor(r.Context()).StoredListPaging(r.Context())
 	}
-	err := s.backupWrite(r.Context(), cw, s.libFor(r.Context()), plugins, s.deps.CoversDir, s.ownerAppearance(r.Context()), general, now)
+	err := s.backupWrite(r.Context(), cw, s.libFor(r.Context()), plugins, s.deps.CoversDir, s.appearanceFor(r.Context()), general, now)
 	if err == nil {
 		return
 	}
@@ -250,7 +251,7 @@ func (s *server) postBackupRestore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	opts := backup.Options{
-		Library: s.libFor(r.Context()), CoversDir: s.deps.CoversDir, Appearance: s.ownerAppearance(r.Context()),
+		Library: s.libFor(r.Context()), CoversDir: s.deps.CoversDir, Appearance: s.appearanceFor(r.Context()),
 		// disabled plugins' jobs wait at the queue's gate
 		Enqueue: func(ctx context.Context, itemID int64, pluginID string) { s.enqueueSync(ctx, pluginID, itemID) },
 	}
@@ -259,11 +260,12 @@ func (s *server) postBackupRestore(w http.ResponseWriter, r *http.Request) {
 		opts.ListPaging = s.setFor(r.Context())
 	}
 	rep, err := backup.Restore(r.Context(), f, fi.Size(), opts)
-	if s.deps.Backups != nil && s.backupsUser(r.Context()) {
-		// the restore may have set the time zone the backup schedule is in
-		// (the runner's user's only)
-		s.deps.Backups.Reschedule()
-	}
+	// the restore may have added the user's fonts and settings: their
+	// stylesheet is built again on the next request
+	opts.Appearance.Invalidate()
+	// the restore may have set the time zone the user's backup schedule is
+	// in
+	s.reschedule(r.Context())
 	var rej *backup.RejectError
 	switch {
 	case errors.As(err, &rej):
@@ -409,21 +411,27 @@ func (s *server) decryptUpload(path, password string) (string, error) {
 }
 
 // pendingPrefix names an uploaded backup waiting for the replace
-// confirmation (DATA_DIR/tmp/restore-replace-<token>.zip; the startup
-// clean-up of restore-*.zip removes one left behind).
+// confirmation (DATA_DIR/tmp/restore-replace-<uid>-<token>.zip; the
+// startup clean-up of restore-*.zip removes one left behind).
 const pendingPrefix = "restore-replace-"
 
 var replaceToken = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
-func (s *server) pendingReplace(token string) string {
-	return filepath.Join(s.deps.DataDir, "tmp", pendingPrefix+token+".zip")
+// pendingReplace is the file of user userID's upload waiting under token:
+// the name carries the user, so a token opens only its uploader's file.
+func (s *server) pendingReplace(userID int64, token string) string {
+	return filepath.Join(s.deps.DataDir, "tmp", s.pendingReplacePrefix(userID)+token+".zip")
 }
 
-// canReplace reports whether a replace restore can write its safety backup
-// for the request user: the safety backup is the backup runner's, so only
-// its user can replace (phase-1 carry-over).
+// pendingReplacePrefix starts the names of user userID's pending uploads.
+func (s *server) pendingReplacePrefix(userID int64) string {
+	return pendingPrefix + strconv.FormatInt(userID, 10) + "-"
+}
+
+// canReplace reports whether a replace restore can write the request
+// user's safety backup (into their own backup folder).
 func (s *server) canReplace(ctx context.Context) bool {
-	return s.deps.SafetyBackup != nil && s.backupsUser(ctx)
+	return s.deps.SafetyBackup != nil && requestUser(ctx) > 0
 }
 
 // noSafetyBackup refuses a replace when no safety backup can be written.
@@ -440,30 +448,32 @@ func (s *server) askReplace(w http.ResponseWriter, r *http.Request, path string)
 		refuse(http.StatusUnprocessableEntity, noSafetyBackup)
 		return
 	}
-	s.dropPendingReplaces()
+	uid := requestUser(r.Context())
+	s.dropPendingReplaces(uid)
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		s.internalError(w, r, err)
 		return
 	}
 	token := hex.EncodeToString(b[:])
-	if err := os.Rename(path, s.pendingReplace(token)); err != nil {
+	if err := os.Rename(path, s.pendingReplace(uid, token)); err != nil {
 		s.internalError(w, r, err)
 		return
 	}
 	s.render(w, r, "backup", s.backupPage(r.Context(), backupPage{Confirm: token}))
 }
 
-// dropPendingReplaces removes every upload waiting for a replace
-// confirmation.
-func (s *server) dropPendingReplaces() {
+// dropPendingReplaces removes user userID's uploads waiting for a replace
+// confirmation (never another user's).
+func (s *server) dropPendingReplaces(userID int64) {
+	prefix := s.pendingReplacePrefix(userID)
 	dir := filepath.Join(s.deps.DataDir, "tmp")
 	ents, err := os.ReadDir(dir) // not Glob: DATA_DIR may contain pattern characters
 	if err != nil {
 		return
 	}
 	for _, e := range ents {
-		if n := e.Name(); e.Type().IsRegular() && strings.HasPrefix(n, pendingPrefix) && strings.HasSuffix(n, ".zip") {
+		if n := e.Name(); e.Type().IsRegular() && strings.HasPrefix(n, prefix) && replaceToken.MatchString(strings.TrimSuffix(strings.TrimPrefix(n, prefix), ".zip")) && strings.HasSuffix(n, ".zip") {
 			if err := os.Remove(filepath.Join(dir, n)); err != nil {
 				log.Printf("backup replace: %v", err)
 			}
@@ -489,6 +499,11 @@ func (s *server) postBackupReplace(w http.ResponseWriter, r *http.Request) {
 	refuse := func(status int, msg string) {
 		s.renderStatus(w, r, status, "backup", s.backupPage(r.Context(), backupPage{Error: msg}))
 	}
+	uid := requestUser(r.Context())
+	if uid <= 0 {
+		http.NotFound(w, r)
+		return
+	}
 	if !s.restoreMu.TryLock() {
 		refuse(http.StatusConflict, "A restore or an image cleanup is running. Try again when it has finished.")
 		return
@@ -504,16 +519,31 @@ func (s *server) postBackupReplace(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusUnprocessableEntity, gone)
 		return
 	}
-	path := s.pendingReplace(token)
+	path := s.pendingReplace(uid, token)
 	f, err := os.Open(path) //nolint:gosec // G304: the name is built from a checked hex token in DATA_DIR/tmp
 	if err != nil {
 		refuse(http.StatusUnprocessableEntity, gone)
 		return
 	}
-	// no automatic backup runs during the replace (the safety backup is
-	// written below); a running one keeps the confirmation for a retry
-	if b := s.deps.Backups; b != nil {
-		if err := b.Hold(); err != nil {
+	// no automatic backup of the user runs during the replace (the safety
+	// backup is written below); a running one keeps the confirmation for a
+	// retry. Only the user's own runner is held.
+	if s.deps.Backups != nil {
+		b, err := s.backupRunner(r.Context())
+		if err != nil {
+			// no runner (stopped: the user is being deleted)
+			_ = f.Close()
+			log.Printf("backup replace: %v", err)
+			refuse(http.StatusUnprocessableEntity, noSafetyBackup)
+			return
+		}
+		if err := b.Hold(); errors.Is(err, autobackup.ErrStopped) {
+			// the user is being deleted: nothing will confirm this upload
+			_ = f.Close()
+			_ = os.Remove(path)
+			refuse(http.StatusUnprocessableEntity, noSafetyBackup)
+			return
+		} else if err != nil {
 			_ = f.Close()
 			s.renderStatus(w, r, http.StatusConflict, "backup", s.backupPage(r.Context(), backupPage{
 				Error: "A backup is being written. Nothing was changed: wait for it to finish, then confirm again.", Confirm: token}))
@@ -534,7 +564,7 @@ func (s *server) postBackupReplace(w http.ResponseWriter, r *http.Request) {
 	}
 	// a closed tab must not stop the replace half way
 	ctx := context.WithoutCancel(r.Context())
-	name, err := s.deps.SafetyBackup(ctx)
+	name, err := s.deps.SafetyBackup(ctx, uid)
 	if err != nil {
 		log.Printf("backup replace: safety backup: %v", err)
 		refuse(http.StatusInternalServerError, "The safety backup could not be written (see the log), so the library was not replaced. Nothing was changed.")
@@ -562,11 +592,9 @@ func (s *server) postBackupReplace(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusInternalServerError, "The replace failed and was rolled back (see the log). Nothing was changed. "+safety)
 		return
 	}
-	if s.deps.Backups != nil {
-		// the backup's time zone may have replaced ours: the backup
-		// schedule is a local time in it
-		s.deps.Backups.Reschedule()
-	}
+	// the backup's time zone may have replaced ours: the backup schedule
+	// is a local time in it
+	s.reschedule(ctx)
 	log.Printf("backup replace: the library was replaced (safety backup %s)", name)
 	logRestore(rep, nil)
 	s.render(w, r, "backup", s.backupPage(r.Context(), backupPage{Report: rep, Notice: "Your library was replaced with the backup. " + safety}))

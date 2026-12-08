@@ -2,6 +2,7 @@ package auth
 
 import (
 	"net/netip"
+	"slices"
 	"sync"
 	"time"
 )
@@ -107,16 +108,22 @@ func (t *Throttle) Wait(addr string) time.Duration {
 // calls Reset. Counting before the (slow) password check means parallel
 // guesses cannot exceed the limit.
 func (t *Throttle) Attempt(addr string) time.Duration {
+	wait, _ := t.AttemptAt(addr)
+	return wait
+}
+
+// AttemptAt is Attempt that also returns the timestamp it recorded (zero
+// when it waited and recorded nothing), for ForgiveAt.
+func (t *Throttle) AttemptAt(addr string) (wait time.Duration, at time.Time) {
 	addr = key(addr)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.sweep()
 	list := t.prune(addr)
 	if len(list) >= t.max {
-		return list[len(list)-t.max].Add(t.window).Sub(t.now())
+		return list[len(list)-t.max].Add(t.window).Sub(t.now()), time.Time{}
 	}
-	t.record(addr, list)
-	return 0
+	return 0, t.record(addr, list)
 }
 
 // Fail records a failed attempt.
@@ -128,15 +135,39 @@ func (t *Throttle) Fail(addr string) {
 	t.record(addr, t.prune(addr))
 }
 
-// record appends a failure now to list (addr's pruned failures). Callers hold
-// the lock.
-func (t *Throttle) record(addr string, list []time.Time) {
+// record appends a failure now to list (addr's pruned failures) and returns
+// its timestamp. Callers hold the lock.
+func (t *Throttle) record(addr string, list []time.Time) time.Time {
 	if list == nil && len(t.fails) >= maxKeys {
 		t.evictOldest()
 	}
-	list = append(list, t.now())
+	at := t.now()
+	list = append(list, at)
 	if len(list) > t.max {
 		list = list[len(list)-t.max:]
+	}
+	t.fails[addr] = list
+	return at
+}
+
+// ForgiveAt removes the attempt AttemptAt recorded at at for addr
+// (normalised as Attempt does): a caller whose attempt succeeded but proves
+// too little to Reset (one account's password among several) takes back
+// exactly its own attempt, never another request's. No-op when it is not
+// there any more (pruned, or addr was Reset).
+func (t *Throttle) ForgiveAt(addr string, at time.Time) {
+	addr = key(addr)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	list := t.fails[addr]
+	i := slices.IndexFunc(list, func(x time.Time) bool { return x.Equal(at) })
+	if i < 0 {
+		return
+	}
+	list = slices.Delete(list, i, i+1)
+	if len(list) == 0 {
+		delete(t.fails, addr)
+		return
 	}
 	t.fails[addr] = list
 }

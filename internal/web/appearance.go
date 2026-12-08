@@ -20,28 +20,33 @@ const appearanceMarker = "<!--allister-appearance-->"
 func (s *server) mountAppearance(mux *routeMux) {
 	mux.HandleFunc("GET /appearance.css", s.getAppearanceCSS)
 	mux.HandleFunc("GET /settings/appearance", s.getAppearance)
-	// the appearance is the owner's (phase-1 carry-over, see ownerOnly)
-	mux.HandleFunc("POST /settings/appearance/preset", s.ownerOnly(s.postAppearancePreset))
-	mux.HandleFunc("POST /settings/appearance/palette", s.ownerOnly(s.postAppearancePalette))
-	mux.HandleFunc("POST /settings/appearance/palette/reset", s.ownerOnly(s.postAppearancePaletteReset))
-	mux.HandleFunc("POST /settings/appearance/font", s.ownerOnly(s.postAppearanceFont))
+	// every user changes their own appearance
+	mux.HandleFunc("POST /settings/appearance/preset", s.postAppearancePreset)
+	mux.HandleFunc("POST /settings/appearance/palette", s.postAppearancePalette)
+	mux.HandleFunc("POST /settings/appearance/palette/reset", s.postAppearancePaletteReset)
+	mux.HandleFunc("POST /settings/appearance/font", s.postAppearanceFont)
 	s.mountFonts(mux)
 	s.mountIcons(mux)
 }
 
-// appearanceLink is the render-blocking link to the current stylesheet. Its
-// URL carries the stylesheet's content hash, so a change takes effect on
-// the next page and the file itself can be cached forever.
+// appearanceLink is the render-blocking link to the request user's
+// stylesheet (the admin's on the pages without a user). Its URL carries the
+// stylesheet's content hash, so a change takes effect on the next page and
+// the file itself can be cached forever: the same URL always means the
+// same CSS, whichever user it came from.
 func (s *server) appearanceLink(ctx context.Context) []byte {
-	res, v := s.appearance.Snapshot(ctx) // one state for the stylesheet and the icon colours
+	res, v := s.pageAppearance(ctx).Snapshot(ctx) // one state for the stylesheet and the icon colours
 	return append([]byte(`<link rel="stylesheet" href="/appearance.css?v=`+template.HTMLEscapeString(v)+`">`+"\n  "), s.iconLinks(res, v)...)
 }
 
-// getAppearanceCSS serves the generated stylesheet. The current version
-// (?v= as linked) is immutable; any other URL answers the current CSS but
-// must be revalidated, so an old link never pins stale colours.
+// getAppearanceCSS serves the viewer's stylesheet (see viewerAppearance).
+// The viewer's current version (?v= as linked) is immutable: the version is
+// a hash of the content, so that URL is the same CSS for anyone. Any other
+// URL answers the viewer's current CSS but must be revalidated and varies
+// by cookie, so an old link or another user's version never pins colours,
+// and a shared cache never hands one user's answer to another.
 func (s *server) getAppearanceCSS(w http.ResponseWriter, r *http.Request) {
-	css, v := s.appearance.Stylesheet(r.Context())
+	css, v := s.viewerAppearance(r).Stylesheet(r.Context())
 	h := w.Header()
 	h.Set("Content-Type", "text/css; charset=utf-8")
 	h.Set("X-Content-Type-Options", "nosniff")
@@ -49,6 +54,7 @@ func (s *server) getAppearanceCSS(w http.ResponseWriter, r *http.Request) {
 		h.Set("Cache-Control", "public, max-age=31536000, immutable")
 	} else {
 		h.Set("Cache-Control", "no-cache")
+		h.Add("Vary", "Cookie")
 	}
 	w.Write(css)
 }
@@ -102,8 +108,9 @@ var fontKinds = map[string]string{"system": "system font", "bundled": "bundled",
 // appearancePage prepares the page for the stored settings; typed holds
 // the text fields of a refused palette save (token -> text) to show again.
 func (s *server) appearancePage(ctx context.Context, msg string, typed map[string]string) appearancePage {
-	uploads := s.appearance.Uploads(ctx)
-	res := appearance.Resolve(s.appearance.Config(ctx), uploads)
+	app := s.appearanceFor(ctx)
+	uploads := app.Uploads(ctx)
+	res := appearance.Resolve(app.Config(ctx), uploads)
 	p := appearancePage{Error: msg, Presets: appearance.PresetChoices(), Preset: res.Preset, System: res.Preset == appearance.SystemPreset && !res.Custom,
 		Custom: res.Custom, OpenAdvanced: res.Custom || typed != nil}
 	for _, c := range p.Presets {
@@ -132,7 +139,8 @@ func (s *server) appearancePage(ctx context.Context, msg string, typed map[strin
 	for _, sc := range appearance.Scales {
 		p.Scales = append(p.Scales, scaleRow{ID: sc.ID, Label: sc.Label, Checked: sc.ID == res.Scale.ID})
 	}
-	if s.appearance.Fonts() != nil {
+	// every user's own uploads (see mountFonts)
+	if app.Fonts() != nil {
 		p.Uploads, p.UploadMax, p.NameMax = true, appearance.MaxFonts, appearance.MaxFontName
 		for _, f := range uploads {
 			p.Uploaded = append(p.Uploaded, uploadRow{ID: f.ID, Name: f.Name, Format: formatNames[f.Format], Size: kib(f.Size),
@@ -164,7 +172,7 @@ func (s *server) postAppearancePreset(w http.ResponseWriter, r *http.Request) {
 	if !parseForm(w, r) {
 		return
 	}
-	s.appearanceDone(w, r, s.appearance.SetPreset(r.Context(), r.PostForm.Get("preset")), nil)
+	s.appearanceDone(w, r, s.appearanceFor(r.Context()).SetPreset(r.Context(), r.PostForm.Get("preset")), nil)
 }
 
 // postAppearancePalette saves the edited palette. Each token has three
@@ -213,7 +221,7 @@ func (s *server) postAppearancePalette(w http.ResponseWriter, r *http.Request) {
 			chosen[tk.Name] = v
 		}
 	}
-	s.appearanceDone(w, r, s.appearance.SetPalette(r.Context(), chosen), typed)
+	s.appearanceDone(w, r, s.appearanceFor(r.Context()).SetPalette(r.Context(), chosen), typed)
 }
 
 func appearanceInvalid(msg string) error { return fmt.Errorf("%w: %s", appearance.ErrInvalid, msg) }
@@ -222,7 +230,7 @@ func (s *server) postAppearancePaletteReset(w http.ResponseWriter, r *http.Reque
 	if !parseForm(w, r) {
 		return
 	}
-	s.appearanceDone(w, r, s.appearance.ResetPalette(r.Context()), nil)
+	s.appearanceDone(w, r, s.appearanceFor(r.Context()).ResetPalette(r.Context()), nil)
 }
 
 // postAppearanceFont saves the font and the text size together; both are
@@ -232,8 +240,9 @@ func (s *server) postAppearanceFont(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	app := s.appearanceFor(ctx)
 	font, scale := r.PostForm.Get("font"), r.PostForm.Get("scale")
-	if _, ok := appearance.FontByID(font, s.appearance.Uploads(ctx)); !ok {
+	if _, ok := appearance.FontByID(font, app.Uploads(ctx)); !ok {
 		s.appearanceDone(w, r, appearanceInvalid("please choose one of the fonts"), nil)
 		return
 	}
@@ -241,9 +250,9 @@ func (s *server) postAppearanceFont(w http.ResponseWriter, r *http.Request) {
 		s.appearanceDone(w, r, appearanceInvalid("please choose one of the text sizes"), nil)
 		return
 	}
-	err := s.appearance.SetFont(ctx, font)
+	err := app.SetFont(ctx, font)
 	if err == nil {
-		err = s.appearance.SetScale(ctx, scale)
+		err = app.SetScale(ctx, scale)
 	}
 	s.appearanceDone(w, r, err, nil)
 }

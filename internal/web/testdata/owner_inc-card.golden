@@ -1,0 +1,29 @@
+
+<div data-card class="relative aspect-[2/3] overflow-hidden rounded-lg bg-slate-800">
+  <span class="absolute inset-0 flex items-center justify-center bg-slate-800" aria-hidden="true"><span class="icon text-[2rem] text-slate-500" aria-hidden="true">image</span></span>
+  <label class="absolute top-0 left-0 p-2"><input type="checkbox" name="ids" value="2" form="bulk-form" data-bulk-row class="h-4 w-4 accent-indigo-500"><span class="sr-only">Select Show 2Saga</span></label>
+  
+  
+  <span class="absolute right-0 top-0 h-0 w-0 border-l-[1.5rem] border-t-[1.5rem] border-l-transparent border-t-indigo-500" title="Watching"><span class="sr-only">Watching</span></span>
+  <div class="absolute inset-x-0 bottom-0 bg-slate-950/90 p-2.5">
+    <a href="/tv/tvdata/2Saga" class="line-clamp-2 text-sm font-medium leading-snug text-white hover:underline">Show 2Saga</a>
+    
+    <a href="/tvNORM" title="Part 2 of Saga" class="mt-1 inline-block max-w-full truncate rounded bg-slate-800 px-1.5 text-xs text-indigo-300 hover:underline">2 · Saga</a>
+    
+    <div class="mt-1 flex items-center justify-between gap-2 text-xs text-slate-300">
+      <span class="min-w-0"><span><span class="sr-only">Episode</span> 2 / ?</span></span>
+      <span class="flex shrink-0 items-center gap-1">
+        <a href="/list/2/edit?return=%2Ftv" hx-get="/list/2/edit?return=%2Ftv" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="rounded bg-slate-800/80 p-1 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1rem]" aria-hidden="true">edit</span></a>
+        
+        <form method="post" action="/list/2/increment" hx-post="/list/2/increment" hx-target="closest [data-card]" hx-swap="outerHTML" class="inline shrink-0">
+          <input type="hidden" name="return" value="/tv">
+          <input type="hidden" name="view" value="cards">
+          <button type="submit" class="inline-flex min-h-11 min-w-11 items-center justify-center rounded bg-slate-800/80 px-2 py-0.5 text-sm hover:bg-slate-700 focus:outline-none sm:min-h-0 sm:min-w-0 focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label="Add one episode to Show 2Saga">+1</button>
+        </form>
+        
+        <a href="/list/2/runs/2/notes/episode/2?return=%2Ftv" hx-get="/list/2/runs/2/notes/episode/2?return=%2Ftv" hx-target="#dialog-slot" hx-swap="innerHTML" class="rounded bg-slate-800/80 px-1.5 py-0.5 text-indigo-300 hover:bg-slate-700 hover:underline">Note on Episode 2</a>
+      </span>
+    </div>
+  </div>
+  
+</div>

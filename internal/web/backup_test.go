@@ -112,7 +112,7 @@ func TestBackupDownloadStreamsZipWithHeaders(t *testing.T) {
 	e.addFixture(t, "book", "book", d, library.Entry{Status: library.Active})
 	e.addFixture(t, "tv", "show", tvShow("2", "Show"), library.Entry{Status: library.Planned})
 	// a disabled plugin's data is part of the backup
-	if err := e.reg.SetEnabled(context.Background(), "tv", false); err != nil {
+	if err := e.reg.For(1).SetEnabled(context.Background(), "tv", false); err != nil {
 		t.Fatal(err)
 	}
 	rec := e.get("/settings/backup/download")
@@ -183,13 +183,13 @@ func TestBackupRestoreViaPageEnqueuesSyncAndCleansUp(t *testing.T) {
 	m.Source = "manual"
 	a.addFixture(t, "book", "book", m, library.Entry{Status: library.Planned}, library.WithSyncState("done"))
 	a.addFixture(t, "tv", "show", tvShow("2", "Show"), library.Entry{Status: library.Planned})
-	if err := a.reg.SetEnabled(context.Background(), "tv", false); err != nil {
+	if err := a.reg.For(1).SetEnabled(context.Background(), "tv", false); err != nil {
 		t.Fatal(err)
 	}
 	data := a.download(t)
 
 	b := backupEnv(t)
-	if err := b.reg.SetEnabled(context.Background(), "tv", false); err != nil {
+	if err := b.reg.For(1).SetEnabled(context.Background(), "tv", false); err != nil {
 		t.Fatal(err)
 	}
 	var spooled os.FileMode

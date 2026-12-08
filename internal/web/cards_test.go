@@ -62,7 +62,7 @@ func TestCardShowsEveryActiveTrackInDeclaredOrder(t *testing.T) {
 func newMangaEnv(t *testing.T) *env {
 	t.Helper()
 	e := newEnvWith(t, withPlugins(manga.New(manga.Options{Provider: sampleAnimeProvider()})))
-	if err := e.reg.SetEnabled(context.Background(), manga.PluginID, true); err != nil {
+	if err := e.reg.For(1).SetEnabled(context.Background(), manga.PluginID, true); err != nil {
 		t.Fatal(err)
 	}
 	return e

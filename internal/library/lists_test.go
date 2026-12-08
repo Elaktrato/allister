@@ -376,7 +376,7 @@ func TestListHidesDisabledPlugins(t *testing.T) {
 	b := addTitledBook(t, e.lib, "h-1", "Book", Entry{Status: Completed})
 	s := addTitledShow(t, e.lib, "h-2", "Show", Entry{Status: Completed})
 	addToList(t, e.lib, ls.ID, b, s)
-	if err := e.reg.SetEnabled(bg, "tv", false); err != nil {
+	if err := e.reg.For(1).SetEnabled(bg, "tv", false); err != nil {
 		t.Fatal(err)
 	}
 	if got := listTitles(t, e.lib, ls.ID, "title"); !reflect.DeepEqual(got, []string{"Book"}) {
@@ -388,7 +388,7 @@ func TestListHidesDisabledPlugins(t *testing.T) {
 	if n := count(t, e.db, `SELECT count(*) FROM list_items WHERE list_id = ?`, ls.ID); n != 2 {
 		t.Fatalf("stored members = %d, want 2", n)
 	}
-	if err := e.reg.SetEnabled(bg, "tv", true); err != nil {
+	if err := e.reg.For(1).SetEnabled(bg, "tv", true); err != nil {
 		t.Fatal(err)
 	}
 	if got := listTitles(t, e.lib, ls.ID, "title"); !reflect.DeepEqual(got, []string{"Book", "Show"}) {
@@ -427,7 +427,7 @@ func TestSearchLibrary(t *testing.T) {
 	if g := got("100%", 10); len(g) != 0 {
 		t.Fatalf("literal percent = %q", g)
 	}
-	if err := e.reg.SetEnabled(bg, "tv", false); err != nil {
+	if err := e.reg.For(1).SetEnabled(bg, "tv", false); err != nil {
 		t.Fatal(err)
 	}
 	if g := got("kingdom", 10); !reflect.DeepEqual(g, []string{"Kingdom Book"}) {

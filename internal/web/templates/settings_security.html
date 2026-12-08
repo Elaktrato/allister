@@ -4,7 +4,11 @@
   {{settingsTabsMarker}}
   <div class="min-w-0 flex-1">
     <h1 class="mb-2 text-2xl font-semibold">Security</h1>
-    <p class="mb-6 max-w-2xl text-sm text-slate-300">By default anyone who can reach Allister can use it. With the password lock on, every page asks for the password first. Calendar apps cannot log in, so they use a private link instead.</p>
+    {{if .Admin}}
+    <p class="mb-6 max-w-2xl text-sm text-slate-300">By default anyone who can reach Allister can use it. With the password lock on, every page asks for the password first; with accounts, everyone logs in with their own username and password. Calendar apps cannot log in, so they use a private link instead.</p>
+    {{else}}
+    <p class="mb-6 max-w-2xl text-sm text-slate-300">You log in with your own username and password. Calendar apps cannot log in, so they use a private link instead.</p>
+    {{end}}
     {{if .Error}}
     <div class="mb-4 max-w-2xl rounded border border-amber-700 bg-amber-950 p-3 text-amber-200" role="alert">
       <p class="break-words">{{.Error}}</p>
@@ -21,6 +25,27 @@
     </div>
     {{end}}
 
+    {{if .Admin}}
+    {{if eq .Mode "accounts"}}
+    <section aria-labelledby="security-accounts-heading" class="mb-8 max-w-2xl">
+      <h2 id="security-accounts-heading" class="mb-2 text-lg font-semibold">Accounts: on</h2>
+      <p class="mb-3 text-sm text-slate-300">Everyone logs in with their own username and password and keeps their own lists.</p>
+      {{if .OtherUsers}}
+      <p class="rounded border border-amber-700 bg-amber-950 p-3 text-sm text-amber-200" role="note" data-other-users>Delete the other users first: Accounts can be switched off only while you are the only user.</p>
+      {{else}}
+      <form method="post" action="/settings/security/accounts/off" class="flex flex-col gap-3 text-sm" autocomplete="off">
+        <fieldset class="flex flex-col gap-2">
+          <legend class="mb-1 text-slate-300">Switch Accounts off</legend>
+          <label class="flex items-center gap-2"><input type="radio" name="to" value="password" checked> <span>To the password lock (your password stays)</span></label>
+          <label class="flex items-center gap-2"><input type="radio" name="to" value="open"> <span>To open (no password)</span></label>
+        </fieldset>
+        <label class="flex flex-col gap-1"><span class="text-slate-300">Current password</span>
+          <input type="password" name="current" required autocomplete="current-password" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+        <div><button type="submit" class="rounded-md border border-slate-700 px-3 py-2 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Switch Accounts off</button></div>
+      </form>
+      {{end}}
+    </section>
+    {{else}}
     <section aria-labelledby="security-mode-heading" class="mb-8 max-w-2xl">
       <h2 id="security-mode-heading" class="mb-2 text-lg font-semibold">Password lock: {{if .Locked}}on{{else}}off{{end}}</h2>
       {{if .Locked}}
@@ -31,6 +56,8 @@
       </form>
       {{else if .Reset}}
       <p class="rounded border border-amber-700 bg-amber-950 p-3 text-sm text-amber-200" role="note" data-reset-note>The password lock was reset by <code>ALLISTER_RESET_ACCESS</code>. Remove that variable and restart Allister to lock again.</p>
+      {{else if .OtherUsers}}
+      <p class="rounded border border-amber-700 bg-amber-950 p-3 text-sm text-amber-200" role="note" data-other-users>Other users exist. Switch Accounts on to manage them.</p>
       {{else}}
       <p class="mb-3 text-sm text-slate-300">Choose a password of at least {{.MinLen}} characters. You stay logged in on this device. Existing calendar subscriptions stop working until you give them the new calendar link.</p>
       <form method="post" action="/settings/security/enable" class="flex flex-col gap-3 text-sm" autocomplete="off">
@@ -43,7 +70,35 @@
       {{end}}
     </section>
 
+    <section aria-labelledby="security-accounts-heading" class="mb-8 max-w-2xl">
+      <h2 id="security-accounts-heading" class="mb-2 text-lg font-semibold">{{if .Locked}}Switch to accounts{{else}}Accounts: off{{end}}</h2>
+      {{if .Reset}}
+      <p class="rounded border border-amber-700 bg-amber-950 p-3 text-sm text-amber-200" role="note">Accounts were reset by <code>ALLISTER_RESET_ACCESS</code>. Remove that variable and restart Allister to switch them on.</p>
+      {{else}}
+      <p class="mb-3 text-sm text-slate-300">With accounts, everyone logs in with their own username and password and keeps their own lists. Your library becomes yours as the admin; you add the other users in Settings &gt; Users.{{if .Locked}} You stay logged in on this device; every other device is logged out.{{else}} You stay logged in on this device. Existing calendar subscriptions stop working until you give them the new calendar link.{{end}}</p>
+      <form method="post" action="/settings/security/accounts" class="flex flex-col gap-3 text-sm" autocomplete="off">
+        <label class="flex flex-col gap-1"><span class="text-slate-300">Your username</span>
+          <input type="text" name="username" required maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false"{{with .StoredUsername}} value="{{.}}" readonly{{end}} class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+        {{if .Locked}}
+        <label class="flex flex-col gap-1"><span class="text-slate-300">Current password</span>
+          <input type="password" name="current" required autocomplete="current-password" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+        {{else}}
+        <label class="flex flex-col gap-1"><span class="text-slate-300">Password</span>
+          <input type="password" name="password" required minlength="{{.MinLen}}" autocomplete="new-password" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+        <label class="flex flex-col gap-1"><span class="text-slate-300">Repeat the password</span>
+          <input type="password" name="confirm" required minlength="{{.MinLen}}" autocomplete="new-password" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+        {{end}}
+        <div><button type="submit" class="rounded-md bg-indigo-600 px-3 py-2 font-medium text-white hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Switch accounts on</button></div>
+      </form>
+      {{end}}
+    </section>
+    {{end}}
+    {{end}}
+
     {{if .Locked}}
+    {{if eq .Mode "accounts"}}
+    <p class="mb-6 max-w-2xl text-sm text-slate-300" data-username>Logged in as <span class="font-semibold text-slate-100">{{.Username}}</span>{{if .Admin}} (admin){{end}}</p>
+    {{end}}
     <section aria-labelledby="security-password-heading" class="mb-8 max-w-2xl">
       <h2 id="security-password-heading" class="mb-2 text-lg font-semibold">Change password</h2>
       <p class="mb-3 text-sm text-slate-300">Every other device is logged out.</p>

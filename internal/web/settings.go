@@ -54,7 +54,7 @@ func (s *server) renderPlugins(w http.ResponseWriter, r *http.Request, status in
 		return
 	}
 	view := map[string]any{
-		"Plugins":    s.pluginRows(),
+		"Plugins":    s.pluginRows(r.Context()),
 		"Problems":   s.deps.Registry.Problems(),
 		"SourceKeys": keys,
 	}
@@ -141,15 +141,15 @@ func (s *server) sourceKeyField(ctx context.Context, id, field string) (string, 
 	return s.storedSourceKeyField(ctx, id, field)
 }
 
-// storedSourceKeyField is the value this install stores for one field of
-// source id (never one the environment supplies), so the page can tell a
-// configured source from a removable one. The credentials are the owner's
-// (the plugins read them; phase-1 carry-over), as Deps.SourceKeyField's.
+// storedSourceKeyField is the value the request user stores for one field
+// of source id (never one the environment supplies), so the page can tell a
+// configured source from a removable one. Every user's credentials are their
+// own, as Deps.SourceKeyField's (which reads the user from ctx too).
 func (s *server) storedSourceKeyField(ctx context.Context, id, field string) (string, error) {
 	if s.deps.Settings == nil {
 		return "", nil
 	}
-	return s.ownerSettings().SourceKeyField(ctx, id, field)
+	return s.setFor(ctx).SourceKeyField(ctx, id, field)
 }
 
 // sourceConfigured reports whether si has everything it needs: a source that
@@ -327,8 +327,8 @@ func (s *server) storeSourceKeyFields(w http.ResponseWriter, r *http.Request, si
 
 // importAvailable reports whether Settings offers the import page: there is
 // one and an enabled plugin has an importer.
-func (s *server) importAvailable() bool {
-	return s.deps.Imports != nil && len(s.importerOptions("")) > 0
+func (s *server) importAvailable(ctx context.Context) bool {
+	return s.deps.Imports != nil && len(s.importerOptions(ctx, "")) > 0
 }
 
 // settingsTabsView is the data of the settings section tabs.
@@ -336,10 +336,12 @@ type settingsTabsView struct {
 	Current  string // the section of the page shown (settingsSection)
 	Import   bool   // the Import tab is offered
 	Security bool   // the Security tab is offered (the access store is wired)
+	Profile  bool   // the Profile tab is offered (the same condition)
+	Users    bool   // the Users tab is offered (the admin, in Accounts mode)
 }
 
 // settingsSections are the paths of the settings section pages.
-var settingsSections = []string{"/settings", "/settings/appearance", "/settings/plugins", "/settings/import", "/settings/tags", "/settings/backup", "/settings/notify", "/settings/security"}
+var settingsSections = []string{"/settings", "/settings/appearance", "/settings/plugins", "/settings/import", "/settings/tags", "/settings/backup", "/settings/notify", "/settings/security", "/settings/profile", "/settings/users"}
 
 // settingsSection is the section a settings path belongs to: the longest
 // section path it is or lies under, so a page answering a POST below its
@@ -359,7 +361,7 @@ func settingsSection(path string) string {
 // import of a plugin switched off meanwhile is still reported there).
 func (s *server) settingsTabs(r *http.Request) settingsTabsView {
 	cur := settingsSection(r.URL.Path)
-	return settingsTabsView{Current: cur, Security: s.securityAvailable(), Import: s.importAvailable() || (s.deps.Imports != nil && cur == "/settings/import")}
+	return settingsTabsView{Current: cur, Security: s.securityAvailable(), Profile: s.securityAvailable(), Users: s.isAdmin(r.Context()) && s.accountsMode(r), Import: s.importAvailable(r.Context()) || (s.deps.Imports != nil && cur == "/settings/import")}
 }
 
 // settingsTab is one rendered section tab.

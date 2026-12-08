@@ -48,7 +48,7 @@ func newSyncEnv(t *testing.T) *syncEnv {
 	t.Cleanup(srv.Close)
 	d := openDB(t)
 	tv, book := plugintest.TVPlugin(), plugintest.BookPlugin()
-	reg := plugin.NewRegistry(plugintest.NewMemEnabled())
+	reg := plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))
 	for _, p := range []plugin.Plugin{tv, book} {
 		if err := reg.Register(p); err != nil {
 			t.Fatal(err)
@@ -372,7 +372,7 @@ func TestSyncItemBadPayloadAndMissingSource(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 	// an item of a plugin that is not installed is a plain error
-	e.deps.Registry = plugin.NewRegistry(plugintest.NewMemEnabled())
+	e.deps.Registry = plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))
 	other := e.saveID(t, "tvdata", "43", "")
 	if err := e.run(other); err == nil || errors.Is(err, ErrRetryLater) {
 		t.Fatalf("err = %v", err)

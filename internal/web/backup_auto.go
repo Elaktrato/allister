@@ -17,6 +17,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/allister/allister/internal/auth"
 	"github.com/allister/allister/internal/autobackup"
 	"github.com/allister/allister/internal/settings"
 )
@@ -38,8 +39,14 @@ type BackupRunner interface {
 	Hold() error
 	// Release ends Hold.
 	Release()
-	// UserID is the user whose library the runner backs up.
-	UserID() int64
+}
+
+// BackupRunners gives each user's automatic backup runner
+// (autobackup.Runners through an adapter in cmd/allister).
+type BackupRunners interface {
+	// For is the user's runner (an error for no user or a user without a
+	// backup folder, such as one being deleted).
+	For(ctx context.Context, userID int64) (BackupRunner, error)
 }
 
 const (
@@ -59,6 +66,9 @@ const (
 type autoBackupView struct {
 	Available bool
 	Running   bool
+	// Folder is the user's folder below the backup folder ("" for the
+	// admin, whose backups are in the backup folder itself)
+	Folder string
 	// schedule
 	Enabled  bool
 	Weekly   bool
@@ -83,19 +93,53 @@ type weekdayOption struct {
 	Name  string
 }
 
-// autoAvailable reports whether the automatic backups are wired and are the
-// request user's. One runner backs up one user (phase-1 carry-over), so its
-// page section and routes are there for that user only; every other user
-// gets no section and 404.
+// autoAvailable reports whether the automatic backups are wired for the
+// request user: every user schedules their own, into their own folder.
 func (s *server) autoAvailable(ctx context.Context) bool {
-	return s.deps.Backups != nil && s.deps.Settings != nil && s.backupsUser(ctx)
+	return s.deps.Backups != nil && s.deps.Settings != nil && requestUser(ctx) > 0
 }
 
-// backupsUser reports whether the request user is the backup runner's (true
-// without a runner, which has no user).
-func (s *server) backupsUser(ctx context.Context) bool {
+// backupRunner is the request user's automatic backup runner. A runner
+// stopped meanwhile (its user is being deleted) counts as none.
+func (s *server) backupRunner(ctx context.Context) (BackupRunner, error) {
+	if s.deps.Backups == nil {
+		return nil, errNoRunner
+	}
 	uid := requestUser(ctx)
-	return uid > 0 && (s.deps.Backups == nil || uid == s.deps.Backups.UserID())
+	if uid <= 0 {
+		return nil, errNoRunner
+	}
+	return s.deps.Backups.For(ctx, uid)
+}
+
+var errNoRunner = errors.New("backup: no runner for the request user")
+
+// reschedule makes the request user's runner read the schedule (and the
+// time zone) again; without one there is nothing to do.
+func (s *server) reschedule(ctx context.Context) {
+	if s.deps.Backups == nil {
+		return
+	}
+	r, err := s.backupRunner(ctx)
+	if err != nil {
+		log.Printf("backup: reschedule: %v", err)
+		return
+	}
+	r.Reschedule()
+}
+
+// backupFolder names the request user's backup folder below BACKUP_DIR:
+// "" for the admin (the folder itself), else their username.
+func (s *server) backupFolder(ctx context.Context) (string, error) {
+	uid := requestUser(ctx)
+	if uid == auth.OwnerID || s.deps.Access == nil {
+		return "", nil
+	}
+	u, err := s.deps.Access.User(ctx, uid)
+	if err != nil {
+		return "", err
+	}
+	return u.Username, nil
 }
 
 // fillAuto loads the automatic backup section of p.
@@ -103,6 +147,14 @@ func (s *server) fillAuto(ctx context.Context, p *backupPage) error {
 	v := &p.Auto
 	if !s.autoAvailable(ctx) {
 		return nil
+	}
+	runner, err := s.backupRunner(ctx)
+	if err != nil {
+		return err
+	}
+	folder, err := s.backupFolder(ctx)
+	if err != nil {
+		return err
 	}
 	set := s.setFor(ctx)
 	cfg, err := set.BackupConfig(ctx)
@@ -114,7 +166,7 @@ func (s *server) fillAuto(ctx context.Context, p *backupPage) error {
 		return err
 	}
 	*v = autoBackupView{
-		Available: true, Running: s.deps.Backups.Running(),
+		Available: true, Running: runner.Running(), Folder: folder,
 		Enabled: cfg.Enabled, Weekly: cfg.Weekly, Weekday: int(cfg.Weekday),
 		Time: fmt.Sprintf("%02d:%02d", cfg.Hour, cfg.Minute), Keep: strconv.Itoa(cfg.Keep),
 		Target: cfg.Target, WebDAVURL: cfg.WebDAVURL, WebDAVUser: cfg.WebDAVUser,
@@ -183,14 +235,17 @@ func humanSize(n int64) string {
 	return "" // unreachable
 }
 
-// flash is a one-time notice or error shown after a redirect.
+// flash is a one-time notice or error shown after a redirect; link is a
+// link shown once with the notice (a new invite link on Settings > Users).
 type flash struct {
-	notice, err string
-	at          time.Time
+	notice, err, link string
+	at                time.Time
+	user              int64 // the user whose request made it
 }
 
 // flashStore keeps flashes for the page a POST redirects to, under a random
-// token in the URL (so the shown text never comes from the URL).
+// token in the URL (so the shown text never comes from the URL). A flash is
+// its user's: another user's token reads as absent and is not used up.
 type flashStore struct {
 	mu sync.Mutex
 	m  map[string]flash
@@ -201,13 +256,16 @@ const (
 	flashMax = 32
 )
 
-func (f *flashStore) put(now time.Time, fl flash) string {
+func (f *flashStore) put(now time.Time, userID int64, fl flash) string {
+	if userID <= 0 {
+		return ""
+	}
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return ""
 	}
 	tok := hex.EncodeToString(b[:])
-	fl.at = now
+	fl.at, fl.user = now, userID
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.m == nil {
@@ -228,12 +286,15 @@ func (f *flashStore) put(now time.Time, fl flash) string {
 	return tok
 }
 
-func (f *flashStore) take(now time.Time, tok string) (flash, bool) {
+func (f *flashStore) take(now time.Time, userID int64, tok string) (flash, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	fl, ok := f.m[tok]
+	if !ok || userID <= 0 || fl.user != userID {
+		return flash{}, false
+	}
 	delete(f.m, tok)
-	if !ok || now.Sub(fl.at) > flashTTL {
+	if now.Sub(fl.at) > flashTTL {
 		return flash{}, false
 	}
 	return fl, true
@@ -243,7 +304,7 @@ func (f *flashStore) take(now time.Time, tok string) (flash, bool) {
 // redirect to the page showing notice (or errMsg) once.
 func (s *server) redirectBackup(w http.ResponseWriter, r *http.Request, notice, errMsg string) {
 	target := "/settings/backup"
-	if tok := s.flashes.put(s.now(), flash{notice: notice, err: errMsg}); tok != "" {
+	if tok := s.flashes.put(s.now(), requestUser(r.Context()), flash{notice: notice, err: errMsg}); tok != "" {
 		target += "?done=" + tok
 	}
 	http.Redirect(w, r, target+"#automatic", http.StatusSeeOther)
@@ -337,7 +398,7 @@ func (s *server) postBackupSchedule(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	s.deps.Backups.Reschedule()
+	s.reschedule(ctx)
 	s.redirectBackup(w, r, "The schedule was saved.", "")
 }
 
@@ -604,12 +665,17 @@ func (s *server) postBackupNow(w http.ResponseWriter, r *http.Request) {
 	}
 	// a closed tab must not stop the backup half way
 	ctx := context.WithoutCancel(r.Context())
-	err := s.deps.Backups.BackupNow(ctx)
+	runner, err := s.backupRunner(ctx)
+	if err == nil {
+		err = runner.BackupNow(ctx)
+	}
 	switch {
 	case errors.Is(err, autobackup.ErrRunning):
 		s.redirectBackup(w, r, "", "A backup is already running.")
 	case errors.Is(err, autobackup.ErrHeld):
 		s.redirectBackup(w, r, "", "A restore is running. Try again when it has finished.")
+	case errors.Is(err, autobackup.ErrStopped):
+		s.redirectBackup(w, r, "", "Automatic backups are not available for this account.")
 	case err != nil:
 		s.redirectBackup(w, r, "", "The backup failed: "+err.Error())
 	default:
@@ -641,7 +707,7 @@ func (s *server) postBackupTest(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), testTimeout)
 	defer cancel()
-	t, err := s.deps.BackupTarget(ctx)
+	t, err := s.deps.BackupTarget(ctx, requestUser(ctx))
 	if err == nil {
 		err = autobackup.TestTarget(ctx, t)
 	}

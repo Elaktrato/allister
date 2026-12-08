@@ -34,7 +34,17 @@ func fileName(now time.Time, suffix string) string {
 // synced to disk, then renamed to its final name, so a crash never leaves a
 // file that looks like a good backup. It does not take the run lock and does
 // not apply retention; a suffix other than "" keeps the file out of retention.
+// With Deps.Serial it writes only while no runner sharing it does; once the
+// runner is stopped it returns ErrStopped and writes nothing.
 func (r *Runner) WriteLocal(ctx context.Context, suffix string) (name string, size int64, err error) {
+	if err := r.enter(); err != nil {
+		return "", 0, err
+	}
+	defer r.leave()
+	if r.d.Serial != nil {
+		r.d.Serial.Lock()
+		defer r.d.Serial.Unlock()
+	}
 	now := r.now()
 	name = fileName(now, suffix)
 	if err := os.MkdirAll(r.d.Dir, 0o750); err != nil {
@@ -79,6 +89,25 @@ func (r *Runner) WriteLocal(ctx context.Context, suffix string) (name string, si
 	ok = true
 	syncDir(r.d.Dir)
 	return name, st.Size(), nil
+}
+
+// enter counts a WriteLocal call in progress, unless the runner is stopped.
+func (r *Runner) enter() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stopped {
+		return ErrStopped
+	}
+	r.writes++
+	return nil
+}
+
+// leave ends a WriteLocal call counted by enter.
+func (r *Runner) leave() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.writes--
+	r.idle.Broadcast()
 }
 
 // track counts a .part file WriteLocal is writing (delta 1) or has finished

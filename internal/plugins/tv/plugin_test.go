@@ -22,7 +22,7 @@ func TestNewProvidesDeclaredSourcesAndImporter(t *testing.T) {
 	if _, err := p.Source(SourceTMDB).Details(context.Background(), KindShow, "1"); !errors.Is(err, plugin.ErrNotConfigured) {
 		t.Fatalf("no-key details err = %v, want ErrNotConfigured", err)
 	}
-	reg := plugin.NewRegistry(plugintest.NewMemEnabled())
+	reg := plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))
 	if err := reg.Register(p); err != nil {
 		t.Fatal(err)
 	}

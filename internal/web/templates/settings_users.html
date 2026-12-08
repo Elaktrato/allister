@@ -1,0 +1,102 @@
+{{define "title"}}Users - Allister{{end}}
+{{define "content"}}
+<div class="md:flex md:items-start md:gap-8">
+  {{settingsTabsMarker}}
+  <div class="min-w-0 flex-1">
+    <h1 class="mb-2 text-2xl font-semibold">Users</h1>
+    <p class="mb-6 max-w-2xl text-sm text-slate-300">Everyone here logs in with their own username and password and keeps their own lists. You see how many entries each user has, never what they are.</p>
+    {{if .Error}}
+    <div class="mb-4 max-w-2xl rounded border border-amber-700 bg-amber-950 p-3 text-amber-200" role="alert">
+      <p class="break-words">{{.Error}}</p>
+    </div>
+    {{end}}
+    {{if .Notice}}
+    <div class="mb-4 max-w-2xl rounded border border-emerald-500 bg-slate-900 p-3 text-slate-200" role="status" data-notice>
+      <p class="break-words">{{.Notice}}</p>
+      {{if .Link}}
+      <div class="mt-2 flex flex-col gap-2 text-sm sm:flex-row sm:items-center">
+        <input id="invite-link" type="text" readonly value="{{.Link}}" aria-label="Invite link" class="w-full min-w-0 rounded-md border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-slate-200 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+        <button type="button" data-copy="invite-link" data-copied-label="Copied" class="shrink-0 rounded-md border border-slate-700 px-3 py-2 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Copy</button>
+      </div>
+      <p class="mt-2 text-sm text-slate-400">Copy it now: it is not shown again.</p>
+      {{end}}
+    </div>
+    {{end}}
+
+    <section aria-labelledby="users-list-heading" class="mb-8 max-w-2xl">
+      <h2 id="users-list-heading" class="mb-2 text-lg font-semibold">Users</h2>
+      <ul class="divide-y divide-slate-800 rounded border border-slate-800 text-sm" data-users>
+        {{range .Users}}
+        <li class="flex flex-col gap-2 p-3" data-user="{{.ID}}">
+          <div class="min-w-0">
+            <p class="break-words text-slate-100"><span class="font-semibold">{{.Username}}</span>{{if .Admin}} <span class="text-slate-400">(admin)</span>{{end}}</p>
+            <dl class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-400">
+              <div class="flex gap-1"><dt>Entries</dt><dd data-entries="{{.ID}}">{{.Entries}}</dd></div>
+              <div class="flex gap-1"><dt>Created</dt><dd>{{.Created}}</dd></div>
+              <div class="flex gap-1"><dt>Last active</dt><dd>{{.LastActive}}</dd></div>
+            </dl>
+          </div>
+          {{if not .Admin}}
+          <details class="text-sm">
+            <summary class="cursor-pointer text-slate-300">Reset password</summary>
+            <form method="post" action="/settings/users/{{.ID}}/password" class="mt-2 flex flex-col gap-3" autocomplete="off">
+              <p class="text-slate-400">{{.Username}} is logged out everywhere and logs in with the new password.</p>
+              <label class="flex flex-col gap-1"><span class="text-slate-300">New password</span>
+                <input type="password" name="password" required minlength="{{$.MinLen}}" autocomplete="new-password" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+              <label class="flex flex-col gap-1"><span class="text-slate-300">Repeat the new password</span>
+                <input type="password" name="confirm" required minlength="{{$.MinLen}}" autocomplete="new-password" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+              <div><button type="submit" class="rounded-md border border-slate-700 px-3 py-2 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Reset password</button></div>
+            </form>
+          </details>
+          <details class="text-sm">
+            <summary class="cursor-pointer text-slate-300">Delete user</summary>
+            <form method="post" action="/settings/users/{{.ID}}/delete" class="mt-2 flex flex-col gap-3" autocomplete="off">
+              <p class="text-amber-200">This deletes {{.Username}} and all their data (lists, history, settings and devices). It cannot be undone.</p>
+              <label class="flex flex-col gap-1"><span class="text-slate-300">Type <span class="font-mono text-slate-100">{{.Username}}</span> to confirm</span>
+                <input type="text" name="confirm" required maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+              <div><button type="submit" class="rounded-md border border-amber-700 px-3 py-2 text-amber-200 hover:bg-amber-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Delete {{.Username}}</button></div>
+            </form>
+          </details>
+          {{end}}
+        </li>
+        {{end}}
+      </ul>
+      <p class="mt-2 text-sm text-slate-400">You change your own password on <a href="/settings/security" class="text-indigo-400 hover:underline">Security</a>.</p>
+    </section>
+
+    <section aria-labelledby="users-create-heading" class="mb-8 max-w-2xl">
+      <h2 id="users-create-heading" class="mb-2 text-lg font-semibold">Add a user</h2>
+      <p class="mb-3 text-sm text-slate-300">A username has 3 to 32 letters, digits, '-', '_' or '.', and starts with a letter or digit. It cannot be changed later. Give the user their password; they can change it on Security.</p>
+      <form method="post" action="/settings/users" class="flex flex-col gap-3 text-sm" autocomplete="off">
+        <label class="flex flex-col gap-1"><span class="text-slate-300">Username</span>
+          <input type="text" name="username" required maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" value="{{.Username}}" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+        <label class="flex flex-col gap-1"><span class="text-slate-300">Password</span>
+          <input type="password" name="password" required minlength="{{.MinLen}}" autocomplete="new-password" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+        <label class="flex flex-col gap-1"><span class="text-slate-300">Repeat the password</span>
+          <input type="password" name="confirm" required minlength="{{.MinLen}}" autocomplete="new-password" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+        <div><button type="submit" class="rounded-md bg-indigo-600 px-3 py-2 font-medium text-white hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Add user</button></div>
+      </form>
+    </section>
+
+    <section aria-labelledby="users-invites-heading" class="mb-8 max-w-2xl">
+      <h2 id="users-invites-heading" class="mb-2 text-lg font-semibold">Invite links</h2>
+      <p class="mb-3 text-sm text-slate-300">An invite link lets one person choose their own username and password. It works once and expires after 7 days. The link is shown only once, right after you create it.</p>
+      {{if .Invites}}
+      <ul class="mb-4 divide-y divide-slate-800 rounded border border-slate-800 text-sm" data-invites>
+        {{range .Invites}}
+        <li class="flex flex-wrap items-center justify-between gap-2 p-3" data-invite="{{.ID}}">
+          <p class="text-xs text-slate-400">Created {{.Created}} · Expires {{.Expires}}</p>
+          <form method="post" action="/settings/users/invites/{{.ID}}/cancel">
+            <button type="submit" class="rounded-md border border-slate-700 px-3 py-1.5 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Cancel</button>
+          </form>
+        </li>
+        {{end}}
+      </ul>
+      {{end}}
+      <form method="post" action="/settings/users/invites" class="text-sm">
+        <button type="submit" class="rounded-md border border-slate-700 px-3 py-2 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Create an invite link</button>
+      </form>
+    </section>
+  </div>
+</div>
+{{end}}

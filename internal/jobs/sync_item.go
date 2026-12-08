@@ -91,6 +91,11 @@ func isRemote(p string) bool {
 // payload's user, so another user's item reads as deleted; a payload
 // without a user fails at once.
 func SyncItem(deps SyncDeps) Handler {
+	return endIfUserGone(deps.Library, syncItem(deps))
+}
+
+// syncItem is SyncItem without the end for a deleted user.
+func syncItem(deps SyncDeps) Handler {
 	return func(ctx context.Context, raw json.RawMessage) error {
 		var p SyncPayload
 		if err := json.Unmarshal(raw, &p); err != nil {

@@ -46,10 +46,11 @@ type ReleaseSettings interface {
 	HideAdult(ctx context.Context, id string) bool
 }
 
-// ReleasePlugins lists the installed plugins (plugin.Registry).
+// ReleasePlugins lists the installed plugins and gives each user's switches
+// (plugin.Registry).
 type ReleasePlugins interface {
 	Manifests() []plugin.Manifest
-	IsEnabled(id string) bool
+	For(userID int64) *plugin.Switches
 }
 
 // Sink takes the events a check finds (*Notifier).
@@ -187,8 +188,9 @@ func (c *releaseRun) send(ctx context.Context, from, to time.Time) error {
 		return err
 	}
 	byID := map[string]plugin.Manifest{}
+	on := c.d.Plugins.For(c.userID)
 	for _, m := range c.d.Plugins.Manifests() {
-		if c.d.Plugins.IsEnabled(m.ID) {
+		if on.IsEnabled(m.ID) {
 			byID[m.ID] = m
 		}
 	}

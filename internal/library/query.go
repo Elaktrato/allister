@@ -1190,6 +1190,30 @@ func (l *Library) Counts(ctx context.Context, q Query) (map[Status]int, error) {
 	return out, nil
 }
 
+// CoverShown reports whether an entry q lists (on any page; the sort and
+// the paging do not matter) has an item whose cover file is name. q is
+// compiled like List, so its plugin, kind, status, filters and HideField
+// apply, and the user is bound like every query of the view. Series covers,
+// person images and banners never count. An empty name is false without a
+// query.
+func (l *Library) CoverShown(ctx context.Context, q Query, name string) (bool, error) {
+	if name == "" {
+		return false, nil
+	}
+	c, err := l.compile(q)
+	if err != nil {
+		return false, err
+	}
+	whereSQL, args := c.where()
+	var shown bool
+	//nolint:gosec // G202: constant SQL and placeholders; values are bound
+	if err := l.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1`+fromSQL+whereSQL+` AND items.cover_path = ?)`,
+		l.userArgs(append(args, name)...)...).Scan(&shown); err != nil {
+		return false, fmt.Errorf("cover shown: %w", err)
+	}
+	return shown, nil
+}
+
 // Terms returns the genres (kind "genre") or tags (kind "tag") of the
 // matching entries with their item counts, for a filter bar: the items are
 // those matching q WITHOUT that term type's own filter (genre counts ignore

@@ -72,25 +72,23 @@ type Deps struct {
 	// DataDir is DATA_DIR: a backup restore spools its upload to
 	// DATA_DIR/tmp. When empty the restore form is not offered.
 	DataDir string
-	// SafetyBackup writes a backup of the current library to the backup
+	// SafetyBackup writes a backup of the user's library to their backup
 	// folder before a replace restore changes anything and returns its file
-	// name (cmd/allister: the automatic backups' WriteLocal with the suffix
-	// "-before-replace"). It is the backup runner's (Backups) user's, so
-	// only that user can replace; when nil a replace restore is refused.
-	SafetyBackup func(ctx context.Context) (string, error)
-	// Backups runs the automatic backups (Settings > Backup: schedule, "Back
-	// up now"); when nil the page says automatic backups are not available
-	// and their routes answer 404. The runner backs up one user
-	// (BackupRunner.UserID); for every other user the section is absent and
-	// the routes answer 404 (phase-1 carry-over).
-	Backups BackupRunner
+	// name (cmd/allister: autobackup.Runners.SafetyBackup, the user's
+	// runner's WriteLocal with the suffix "-before-replace"); when nil a
+	// replace restore is refused.
+	SafetyBackup func(ctx context.Context, userID int64) (string, error)
+	// Backups gives each user's automatic backup runner (Settings > Backup:
+	// schedule, "Back up now"); when nil the page says automatic backups
+	// are not available and their routes answer 404.
+	Backups BackupRunners
 	// RestoreLock is shared with the image sweeper: a restore and a sweep never
 	// overlap. When nil the server uses a lock of its own.
 	RestoreLock *sync.Mutex
-	// BackupTarget builds the remote target from the saved settings for the
-	// test button (autobackup.TargetUploader.ConfiguredTarget); when nil the
-	// test route answers 404.
-	BackupTarget func(ctx context.Context) (autobackup.Target, error)
+	// BackupTarget builds the remote target from the user's saved settings
+	// for the test button (autobackup.Runners.ConfiguredTarget); when nil
+	// the test route answers 404.
+	BackupTarget func(ctx context.Context, userID int64) (autobackup.Target, error)
 	// Imports runs the imports of every plugin's importers (/settings/import);
 	// when nil the import pages answer 404.
 	Imports *importer.Runner
@@ -103,15 +101,28 @@ type Deps struct {
 	// (cmd/allister builds it over the database and Registry); handlers reach
 	// the request user's library only through libFor.
 	Library *library.Store
-	// Appearance holds the appearance settings and renders /appearance.css;
-	// when nil NewServer uses one over Settings without uploaded fonts.
-	Appearance *appearance.Service
-	// SourceKey resolves the API key to use for a source id: the stored key,
-	// or one the environment supplies. When nil, Settings.SourceKey answers.
+	// Appearance holds every user's appearance settings and renders
+	// /appearance.css (one cached service per user); when nil NewServer uses
+	// one over Settings without uploaded fonts.
+	Appearance *appearance.Services
+	// UserDeleting runs right before Settings > Users deletes a user (after
+	// the confirmation), with a context that outlives the request
+	// (cmd/allister: stops the user's backup runner, so no backup of theirs
+	// is written while their rows go). Optional.
+	UserDeleting func(ctx context.Context, userID int64)
+	// UserDeleted runs after Settings > Users deleted a user (never for a
+	// refused delete), with a context that outlives the request: it removes
+	// what the database cascade cannot (cmd/allister: the cached appearance
+	// and the font files no other user references). Optional.
+	UserDeleted func(ctx context.Context, userID int64, username string)
+	// SourceKey resolves the API key to use for a source id: the stored key
+	// of the user in ctx, or one the environment supplies. When nil, the
+	// request user's stored key answers.
 	SourceKey func(ctx context.Context, sourceID string) (string, error)
 	// SourceKeyField resolves one named credential field of a multi-field
-	// source (settings key source.<id>.<field>): the stored value, or one the
-	// environment supplies. When nil, Settings.SourceKeyField answers.
+	// source (settings key source.<id>.<field>): the stored value of the user
+	// in ctx, or one the environment supplies. When nil, the request user's
+	// stored value answers.
 	SourceKeyField func(ctx context.Context, sourceID, field string) (string, error)
 	// Notifier sends the test notification and reports the last delivery
 	// (Settings > Notifications; notify.Notifier). When nil the page has no
@@ -135,6 +146,10 @@ type Deps struct {
 	// was reopened at start and must not be locked again (Settings >
 	// Security).
 	AccessReset bool
+	// EntryCounts returns the number of entries per user (numbers only, no
+	// titles), for the admin's list on Settings > Users
+	// (library.Store.EntryCounts). When nil the Users page answers 404.
+	EntryCounts func(ctx context.Context) (map[int64]int, error)
 }
 
 // SequelChecks is what Settings > Notifications needs from the sequel
@@ -177,7 +192,9 @@ type server struct {
 	// refusals logs a throttled address once per wait period.
 	refusals refusalLog
 	pages    map[string]*template.Template
-	cache    *detailCache
+	// publicPages are the pages of the public profile layout (renderPublic).
+	publicPages map[string]*template.Template
+	cache       *detailCache
 	// recs caches recommendation results; recTimeout bounds one source
 	// call (tests shorten it).
 	recs       *recCache
@@ -206,8 +223,9 @@ type server struct {
 	// backupSecret reads a stored backup secret (Settings.BackupSecret;
 	// tests replace it).
 	backupSecret func(ctx context.Context, field string) (string, error)
-	// appearance is Deps.Appearance (or the default one).
-	appearance *appearance.Service
+	// appearances is Deps.Appearance (or the default one); handlers reach a
+	// user's service through appearanceFor or viewerAppearance.
+	appearances *appearance.Services
 	// rand returns a uniform number in [0, n) for n > 0 (the randomiser's
 	// draw); tests replace it with a fixed one.
 	rand func(n int) int
@@ -215,7 +233,7 @@ type server struct {
 
 // pageNames lists every page template (templates/<name>.html). Add a page by
 // dropping its file in templates/ and listing it here.
-var pageNames = []string{"calendar", "stats", "settings", "settings_appearance", "settings_plugins_page", "settings_plugin", "search", "item", "list", "series", "person", "manual_form", "details_form", "import", "error", "recommendations", "backup", "home", "settings_tags", "lists", "list_page", "changes", "bulk_confirm", "duplicates", "attention", "merge_pick", "settings_notify", "settings_security", "goals", "review"}
+var pageNames = []string{"calendar", "stats", "settings", "settings_appearance", "settings_plugins_page", "settings_plugin", "search", "item", "list", "series", "person", "manual_form", "details_form", "import", "error", "recommendations", "backup", "home", "settings_tags", "lists", "list_page", "changes", "bulk_confirm", "duplicates", "attention", "merge_pick", "settings_notify", "settings_security", "settings_users", "settings_profile", "goals", "review", "profile", "profile_list"}
 
 // pagePartials lists extra template files a page needs (also rendered alone
 // for htmx requests).
@@ -224,7 +242,7 @@ var pagePartials = map[string][]string{
 	"settings_plugins_page": {"templates/settings_plugins.html"},
 	"item":                  {"templates/search_added.html", "templates/sections.html", "templates/add_dialog.html", "templates/progress_inputs.html", "templates/match_dialog.html", "templates/run_history.html", "templates/timeline.html", "templates/list_picker.html"},
 	"series":                {"templates/series_candidates.html", "templates/series_edit.html", "templates/item_inputs.html"},
-	"list":                  {"templates/list_row.html", "templates/list_cards.html", "templates/series_rows.html", "templates/filter_bar.html", "templates/entry_dialog.html", "templates/progress_inputs.html", "templates/bulk_bar.html", "templates/pick_result.html"},
+	"list":                  {"templates/list_shared.html", "templates/list_row.html", "templates/list_cards.html", "templates/series_rows.html", "templates/filter_bar.html", "templates/entry_dialog.html", "templates/progress_inputs.html", "templates/bulk_bar.html", "templates/pick_result.html"},
 	"manual_form":           {"templates/item_inputs.html", "templates/progress_inputs.html"},
 	"details_form":          {"templates/item_inputs.html"},
 	"stats":                 {"templates/filter_bar.html", "templates/goal_list.html"},
@@ -233,6 +251,8 @@ var pagePartials = map[string][]string{
 	"attention":             {"templates/item_inputs.html"},
 	"list_page":             {"templates/list_cards.html"},
 	"bulk_confirm":          {"templates/bulk_bar.html"},
+	"profile":               {"templates/list_cards.html", "templates/profile_parts.html"},
+	"profile_list":          {"templates/list_row.html", "templates/list_cards.html", "templates/list_shared.html", "templates/profile_parts.html"},
 }
 
 // parsePages builds one template set per page, each cloned from base.html plus
@@ -259,15 +279,16 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 		deps.Registry = emptyRegistry(deps)
 	}
 	if deps.Appearance == nil {
-		var st appearance.Store
-		if deps.Settings != nil { // the appearance is user 1's (phase-1 carry-over)
-			st = deps.Settings.For(auth.OwnerID)
+		var stores func(int64) appearance.Store
+		if deps.Settings != nil {
+			root := deps.Settings
+			stores = func(id int64) appearance.Store { return root.For(id) }
 		}
-		deps.Appearance = appearance.NewService(st, nil)
+		deps.Appearance = appearance.NewServices(stores, nil)
 	}
-	s := &server{deps: deps, pages: parsePages(), cache: newDetailCache(now, cacheMaxEntries, cacheTTL),
+	s := &server{deps: deps, pages: parsePages(), publicPages: parsePublicPages(), cache: newDetailCache(now, cacheMaxEntries, cacheTTL),
 		recs: newRecCache(now, recCacheMaxEntries, cacheTTL), recTimeout: recTimeout, now: now, pickCap: defaultPickCap, rand: rand.IntN, maxBackupBody: maxBackupBody, backupWrite: backup.Write, restoreMu: deps.RestoreLock,
-		appearance: deps.Appearance}
+		appearances: deps.Appearance}
 	if deps.Library != nil {
 		s.listedLookup = func(ctx context.Context, userID int64, pluginID, kind, source string, ids []string) (map[string]bool, error) {
 			return deps.Library.For(userID).ListedSourceIDs(ctx, pluginID, kind, source, ids)
@@ -305,8 +326,8 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 	mux.HandleFunc("POST /settings/import/cancel", s.postImportCancel)
 	mux.HandleFunc("POST /settings/import/resume", s.postImportResume)
 	mux.HandleFunc("GET /settings/plugins", s.getPlugins)
-	mux.HandleFunc("POST /settings/plugins/{id}", s.ownerOnly(s.postPlugin))
-	mux.HandleFunc("POST /settings/plugins/{source}/key", s.ownerOnly(s.postSourceKey))
+	mux.HandleFunc("POST /settings/plugins/{id}", s.postPlugin)
+	mux.HandleFunc("POST /settings/plugins/{source}/key", s.postSourceKey)
 	mux.HandleFunc("GET /settings/plugins/{id}", s.getPluginSettings)
 	mux.HandleFunc("POST /settings/plugins/{id}/title-language", s.postTitleLanguage)
 	mux.HandleFunc("POST /settings/plugins/{id}/home", s.postHomeSettings)
@@ -327,7 +348,7 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 	mux.HandleFunc("POST /settings/backup/target", s.postBackupTarget)
 	mux.HandleFunc("POST /settings/backup/password", s.postBackupPassword)
 	mux.HandleFunc("POST /settings/backup/now", s.postBackupNow)
-	mux.HandleFunc("POST /settings/backup/cleanup", s.postBackupCleanup)
+	mux.HandleFunc("POST /settings/backup/cleanup", s.adminOnly(s.postBackupCleanup))
 	mux.HandleFunc("POST /settings/backup/test", s.postBackupTest)
 	mux.HandleFunc("GET /settings/notify", s.getNotify)
 	mux.HandleFunc("POST /settings/notify/target", s.postNotifyTarget)
@@ -341,6 +362,9 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 	s.mountAppearance(mux)
 	s.mountAccess(mux)
 	s.mountSecurity(mux)
+	s.mountUsers(mux)
+	s.mountProfileSettings(mux)
+	s.mountProfiles(mux)
 	return s, refuseCrossOrigin(s.guard(mux))
 }
 
@@ -368,38 +392,90 @@ func (s *server) setFor(ctx context.Context) *settings.User {
 	return s.deps.Settings.For(requestUser(ctx))
 }
 
-// ownerSettings is the owner's settings, for what phase 1 keeps for the
-// owner alone (see ownerOnly): the source credentials the plugins read and
-// the image sweep's state.
-func (s *server) ownerSettings() *settings.User {
+// pluginsFor is the request user's plugin switches, the only way handlers
+// ask whether a plugin is switched on (a test pins it).
+func (s *server) pluginsFor(ctx context.Context) *plugin.Switches {
+	return s.deps.Registry.For(requestUser(ctx))
+}
+
+// adminSettings is the admin's settings (the admin is always user 1): they
+// hold the instance-wide image sweep's state (see sweepAvailable).
+func (s *server) adminSettings() *settings.User {
 	return s.deps.Settings.For(auth.OwnerID)
 }
 
-// ownerAppearance is the appearance service for a backup or restore of the
-// request user: the appearance and its fonts are the owner's (phase-1
-// carry-over), so another user's backup leaves them out and that user's
-// restore does not write them (nil: not available).
-func (s *server) ownerAppearance(ctx context.Context) *appearance.Service {
-	if requestUser(ctx) != auth.OwnerID {
-		return nil
-	}
-	return s.appearance
+// appearanceFor is the request user's appearance. A request without a user
+// gets the defaults, which refuse every change and have no fonts (fail
+// closed): never the admin's. Public pages read the admin's through
+// pageAppearance only.
+func (s *server) appearanceFor(ctx context.Context) *appearance.Service {
+	return s.appearances.For(requestUser(ctx))
 }
 
-// ownerOnly wraps a route that changes what phase 1 still keeps for the
-// owner (user 1) alone and shares with every user: the appearance and its
-// fonts, the plugins' enabled flags and the source credentials the plugins
-// use (the image sweep is the owner's the same way: sweepAvailable). Any
-// other user gets the 404 page, so no request of another user changes the
-// owner's settings.
-func (s *server) ownerOnly(h http.HandlerFunc) http.HandlerFunc {
+// pageAppearance is the appearance a rendered page links: the request
+// user's, and on a page without a user (the login and invite pages, which
+// the guard passes as public) the admin's. It is only read.
+func (s *server) pageAppearance(ctx context.Context) *appearance.Service {
+	if uid := requestUser(ctx); uid > 0 {
+		return s.appearances.For(uid)
+	}
+	return s.appearances.For(auth.OwnerID)
+}
+
+// viewerAppearance is the appearance of whoever views a public route the
+// guard passes without a user (the stylesheet, the icons, the manifest):
+// without an access store or in Open mode the owner's; when locked, the
+// user of a valid session cookie, else the admin's (auth.OwnerID). A mode
+// that cannot be read counts as locked (a session still decides).
+func (s *server) viewerAppearance(r *http.Request) *appearance.Service {
+	if uid := requestUser(r.Context()); uid > 0 {
+		return s.appearances.For(uid)
+	}
+	if s.deps.Access == nil || !s.locked(r) {
+		return s.appearances.For(auth.OwnerID)
+	}
+	if uid, _, ok := s.session(r); ok && uid > 0 {
+		return s.appearances.For(uid)
+	}
+	return s.appearances.For(auth.OwnerID)
+}
+
+// isAdmin reports whether the request user is the admin: the owner without
+// an access store, else the user's stored admin flag (user 1 is the admin
+// from migration 00032 on). A read error counts as not the admin.
+func (s *server) isAdmin(ctx context.Context) bool {
+	uid := requestUser(ctx)
+	if s.deps.Access == nil {
+		return uid == auth.OwnerID
+	}
+	ok, err := s.deps.Access.IsAdmin(ctx, uid)
+	if err != nil {
+		log.Printf("access: admin flag: %s", logSafe(err))
+		return false
+	}
+	return ok
+}
+
+// adminOnly wraps a route that changes the instance for everyone (the
+// access mode and its switches): anyone but the admin gets the 404 page.
+func (s *server) adminOnly(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if requestUser(r.Context()) != auth.OwnerID {
+		if !s.isAdmin(r.Context()) {
 			s.errorPage(w, r, http.StatusNotFound, "Not found", "This page does not exist.", "")
 			return
 		}
 		h(w, r)
 	}
+}
+
+// accountsMode reports whether the instance is in Accounts mode (a read
+// error counts as not).
+func (s *server) accountsMode(r *http.Request) bool {
+	if s.deps.Access == nil {
+		return false
+	}
+	mode, err := s.deps.Access.Mode(r.Context())
+	return err == nil && mode == auth.ModeAccounts
 }
 
 // routeMux is the server's router. It records every pattern registered on it,
@@ -604,6 +680,23 @@ func (c *coverWriter) Write(b []byte) (int, error) {
 		c.WriteHeader(http.StatusOK)
 	}
 	return c.ResponseWriter.Write(b)
+}
+
+// openCoverFile opens the regular file name directly in dir, for an answer
+// that writes it whole (the profile link's covers). name is a stored cover
+// name (no path); os.OpenInRoot keeps even a symbolic link inside dir. A
+// missing file, a directory or anything else is ok false.
+func openCoverFile(dir, name string) (f *os.File, size int64, ok bool) {
+	f, err := os.OpenInRoot(dir, name)
+	if err != nil {
+		return nil, 0, false
+	}
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		f.Close()
+		return nil, 0, false
+	}
+	return f, fi.Size(), true
 }
 
 // noDirFS hides directories, so neither listings nor redirects to them occur.

@@ -48,6 +48,11 @@ type ScheduleDeps struct {
 // and finishes done. It works on the payload's user's library (another
 // user's item reads as deleted); a payload without a user fails at once.
 func Schedule(deps ScheduleDeps) Handler {
+	return endIfUserGone(deps.Library, schedule(deps))
+}
+
+// schedule is Schedule without the end for a deleted user.
+func schedule(deps ScheduleDeps) Handler {
 	return func(ctx context.Context, raw json.RawMessage) error {
 		var p SchedulePayload
 		if err := json.Unmarshal(raw, &p); err != nil {

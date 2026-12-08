@@ -80,7 +80,7 @@ func TestExportEntriesFilterByKindAndOrderByItem(t *testing.T) {
 	comic := p.M.Kinds[0]
 	comic.Key, comic.Label, comic.LabelPlural = "comic", "Comic", "Comics"
 	p.M.Kinds = append(p.M.Kinds, comic)
-	reg := plugin.NewRegistry(plugintest.NewMemEnabled())
+	reg := plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))
 	if err := reg.Register(p); err != nil {
 		t.Fatal(err)
 	}

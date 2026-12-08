@@ -105,7 +105,30 @@ func (s *User) Set(ctx context.Context, key, value string) error {
 	if err := s.writable(); err != nil {
 		return err
 	}
-	return set(ctx, s.db, s.key(key), value)
+	return s.put(ctx, s.db, key, value)
+}
+
+// put stores the user's value for key through ex, in one statement that
+// writes only while the user's row exists: a write for a user that is gone
+// (deleted, its settings purged) or never was is refused with ErrNoUser and
+// leaves no row behind.
+func (s *User) put(ctx context.Context, ex interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}, key, value string) error {
+	res, err := ex.ExecContext(ctx,
+		`INSERT INTO settings(key, value) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ?)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, s.key(key), value, s.userID)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return fmt.Errorf("%w: user %d is gone", ErrNoUser, s.userID)
+	}
+	return nil
 }
 
 func get(ctx context.Context, db *sql.DB, key string) (value string, ok bool, err error) {
@@ -440,10 +463,7 @@ func (s *User) SetSourceKeyFields(ctx context.Context, sourceID string, values m
 	}
 	defer tx.Rollback()
 	for _, field := range slices.Sorted(maps.Keys(values)) {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO settings(key, value) VALUES(?, ?)
-			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-			s.key(sourceFieldKey(sourceID, field)), strings.TrimSpace(values[field])); err != nil {
+		if err := s.put(ctx, tx, sourceFieldKey(sourceID, field), strings.TrimSpace(values[field])); err != nil {
 			return err
 		}
 	}
@@ -862,9 +882,7 @@ func (s *User) setWithSecrets(ctx context.Context, key, value string, secrets ma
 	}
 	defer func() { _ = tx.Rollback() }()
 	for _, k := range slices.Sorted(maps.Keys(rows)) {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO settings(key, value) VALUES(?, ?)
-			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, s.key(k), rows[k]); err != nil {
+		if err := s.put(ctx, tx, k, rows[k]); err != nil {
 			return err
 		}
 	}

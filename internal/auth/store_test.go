@@ -87,16 +87,16 @@ func TestEnableChangeDisable(t *testing.T) {
 		t.Fatal(err)
 	}
 	other, _ := s.CreateSession(bg, 1, "other")
-	if err := s.ChangePassword(bg, "wrong", "second password", keep); !errors.Is(err, ErrWrongPassword) {
+	if err := s.ChangePassword(bg, OwnerID, "wrong", "second password", keep); !errors.Is(err, ErrWrongPassword) {
 		t.Errorf("wrong current err = %v", err)
 	}
-	if err := s.ChangePassword(bg, "first password", "tiny", keep); !errors.Is(err, ErrWeakPassword) {
+	if err := s.ChangePassword(bg, OwnerID, "first password", "tiny", keep); !errors.Is(err, ErrWeakPassword) {
 		t.Errorf("weak new err = %v", err)
 	}
 	if !s.Check(bg, "first password") {
 		t.Error("refused change altered the password")
 	}
-	if err := s.ChangePassword(bg, "first password", "second password", keep); err != nil {
+	if err := s.ChangePassword(bg, OwnerID, "first password", "second password", keep); err != nil {
 		t.Fatal(err)
 	}
 	if s.Check(bg, "first password") || !s.Check(bg, "second password") {
@@ -355,7 +355,7 @@ func TestNewPasswordLength(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, pw := range []string{"short", long} {
-		if err := s.ChangePassword(bg, "long enough", pw, ""); !errors.Is(err, ErrWeakPassword) {
+		if err := s.ChangePassword(bg, OwnerID, "long enough", pw, ""); !errors.Is(err, ErrWeakPassword) {
 			t.Errorf("change %d bytes: %v", len(pw), err)
 		}
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -68,9 +69,8 @@ func run() error {
 	defer stopWorker()
 
 	settingsRoot := settings.New(database)
-	// Phase-1 carry-over: every per-user setting the app reads is user 1's
-	// (the owner of Open and Password mode).
-	settingsStore := settingsRoot.For(auth.OwnerID)
+	// The admin (always user 1) holds the instance-wide image sweep's state.
+	adminSettings := settingsRoot.For(auth.OwnerID)
 	// The optional password lock: TRUSTED_PROXIES must parse, and
 	// ALLISTER_RESET_ACCESS reopens a locked instance on every start while set.
 	trusted, err := trustedProxies(cfg.TrustedProxies)
@@ -82,14 +82,14 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	// The stored value of a named credential field wins; when none is saved
-	// the environment still supplies one. Resolved per request, so a key saved
-	// in the settings takes effect without a restart. A lookup failure is
+	// Source credentials are each user's own: the stored value of the
+	// calling user's named credential field wins; when that user saved none,
+	// the environment supplies the instance default. The user is the one in
+	// ctx (the web guard and the job queue put it there); a call without one
+	// gets only the environment value. Resolved per call, so a key saved in
+	// the settings takes effect without a restart. A lookup failure is
 	// returned, never replaced by the environment value.
-	fallback := sourceKeyFallback(cfg)
-	credential := func(ctx context.Context, sourceID, field string) (string, error) {
-		return resolveSourceKeyField(ctx, settingsStore.SourceKeyField, fallback, sourceID, field)
-	}
+	credential := userCredential(settingsRoot, sourceKeyFallback(cfg))
 	// Single-key sources keep the older resolver shape (web.Deps.SourceKey)
 	// over the same per-field resolution of the "key" field, so the two
 	// cannot drift.
@@ -97,7 +97,9 @@ func run() error {
 		return credential(ctx, sourceID, "key")
 	}
 	tmdbKey := func(ctx context.Context) (string, error) { return credential(ctx, "tmdb", "key") }
-	registry := plugin.NewRegistry(settingsStore)
+	// Each user's plugin switches live in their own settings; an existing
+	// install's switches are user 1's.
+	registry := plugin.NewRegistry(func(id int64) plugin.EnabledStore { return settingsRoot.For(id) })
 	if err := registry.Register(manga.New(manga.Options{Credential: credential})); err != nil {
 		log.Printf("startup: %v", err)
 	}
@@ -135,10 +137,7 @@ func run() error {
 	}
 
 	// One worker, at least 2s between jobs to respect the sources' rate limits.
-	// A user's jobs of a plugin that user disabled stay pending until it is
-	// enabled again.
-	queue := jobs.NewQueue(database, jobs.WithMinInterval(2*time.Second),
-		jobs.WithPluginGate(pluginGate(registry, settingsRoot)))
+	queue := newQueue(database, registry, 2*time.Second)
 	// The library root: the web layer, the jobs and the checkers reach each
 	// user's library through libStore.For.
 	libStore := library.New(database, registry)
@@ -204,35 +203,21 @@ func run() error {
 	} else if n > 0 {
 		log.Printf("startup: queued %d unfinished item syncs", n)
 	}
-	// uploaded fonts live in DATA_DIR/fonts next to the covers
-	appearanceService := appearance.NewService(settingsStore, appearance.NewFontStore(database, filepath.Join(cfg.DataDir, "fonts")).For(auth.OwnerID))
+	// one cached appearance per user; uploaded fonts live in DATA_DIR/fonts
+	// next to the covers
+	appearances := appearance.NewServices(func(id int64) appearance.Store { return settingsRoot.For(id) },
+		appearance.NewFontStore(database, filepath.Join(cfg.DataDir, "fonts")))
 	// Automatic backups run beside the job queue (an upload must not hold up
-	// syncs) and stop with it, after the HTTP drain. Phase-1 carry-over: one
-	// runner, for the owner (user 1); per-user runners come later.
-	backupUser := auth.OwnerID
-	backupSettings := settingsRoot.For(backupUser)
-	uploader := autobackup.NewUploader(backupSettings, cfg.BackupDir, nil)
-	backups := autobackup.New(autobackup.Deps{
-		UserID:   backupUser,
-		Dir:      cfg.BackupDir,
-		Settings: backupSettings,
-		Write:    backupWriter(registry, libStore, settingsRoot, backupUser, coversDir, appearanceService),
-		// each new backup goes to the target in the settings at upload time
-		Upload: uploader,
-		// every failed run or upload notifies the runner's user
-		Notify: func(title, message string) { notifyAs(notify.Backup)(backupUser, title, message) },
-	})
-	// a replace restore writes this safety backup before it changes anything
-	var safetyBackup func(context.Context) (string, error)
-	// Settings > Backup: schedule, "Back up now" and the target test
-	var backupRunner web.BackupRunner
-	var backupTarget func(context.Context) (autobackup.Target, error)
+	// syncs) and stop with it, after the HTTP drain: one runner per user,
+	// each in their own folder (the admin's is BACKUP_DIR itself).
+	backups := newBackupRunners(cfg.BackupDir, registry, libStore, settingsRoot, access, coversDir, appearances, notifyAs(notify.Backup))
+	// Settings > Backup: schedule, "Back up now", the target test and the
+	// replace restore's safety backup; none without a backup folder
+	var backupRunner web.BackupRunners
+	var backupTarget func(context.Context, int64) (autobackup.Target, error)
+	var safetyBackup func(context.Context, int64) (string, error)
 	if cfg.BackupDir != "" {
-		backupRunner, backupTarget = backups, uploader.ConfiguredTarget
-		safetyBackup = func(ctx context.Context) (string, error) {
-			name, _, err := backups.WriteLocal(ctx, "-before-replace")
-			return name, err
-		}
+		backupRunner, backupTarget, safetyBackup = backupRunners{backups}, backups.ConfiguredTarget, backups.SafetyBackup
 	}
 	// Releases of active entries are checked every 15 minutes (the first a
 	// minute after start), each user in turn, and handed to the notifier.
@@ -278,14 +263,16 @@ func run() error {
 	}()
 	go func() {
 		defer wg.Done()
-		backups.Run(workerCtx)
+		if cfg.BackupDir != "" {
+			backups.Run(workerCtx)
+		}
 	}()
 	// Unused images are swept daily; a restore holds the same lock, so the two
 	// never overlap.
 	restoreLock := new(sync.Mutex)
 	go func() {
 		defer wg.Done()
-		sweepLoop(workerCtx, restoreLock, libStore, settingsStore, coversDir)
+		sweepLoop(workerCtx, restoreLock, libStore, adminSettings, coversDir, appearances.Fonts())
 	}()
 
 	// No Read/WriteTimeout: uploads and slow responses must not be cut off.
@@ -314,11 +301,18 @@ func run() error {
 			BackupTarget: backupTarget,
 			Imports:      imports,
 			Library:      libStore,
-			// the same resolver the plugins use: stored key, else the environment
+			// Settings > Users: the entries per user (numbers only)
+			EntryCounts: libStore.EntryCounts,
+			// the same resolver the plugins use: the request user's stored key, else the environment
 			SourceKey: sourceKey,
 			// named credential fields (IGDB's Client ID/Secret) resolve the same way
 			SourceKeyField: credential,
-			Appearance:     appearanceService,
+			Appearance:     appearances,
+			// a user's backup runner stops before their rows go
+			UserDeleting: userDeleting(backups),
+			// a deleted user's cached appearance and unshared font files go,
+			// their backup folder is set aside
+			UserDeleted: userDeleted(appearances, backups, notifier, cfg.BackupDir, log.Printf),
 			// Settings > Notifications: the test button and the last delivery
 			Notifier:     notifier,
 			SequelChecks: sequels,
@@ -356,7 +350,7 @@ func trustedProxies(v string) ([]netip.Prefix, error) {
 
 // applyAccessReset applies ALLISTER_RESET_ACCESS (value v): when set to a
 // true value, the password lock is switched off (open mode, no password, no
-// sessions, no calendar token) and a warning is logged, on every start while
+// sessions, no calendar token, no profile link) and a warning is logged, on every start while
 // it is set. It reports whether the reset is active; Settings > Security then
 // refuses to lock again. A value that is not a boolean stops the start.
 func applyAccessReset(ctx context.Context, v string, st *auth.Store, logf func(string, ...any)) (bool, error) {
@@ -370,7 +364,7 @@ func applyAccessReset(ctx context.Context, v string, st *auth.Store, logf func(s
 	if !on {
 		return false, nil
 	}
-	if err := st.Reset(ctx); err != nil {
+	if err := st.ResetAccess(ctx); err != nil {
 		return false, fmt.Errorf("ALLISTER_RESET_ACCESS: %w", err)
 	}
 	logf("WARNING: ALLISTER_RESET_ACCESS is set: the password lock is off and every session has ended. Remove the variable and restart to be able to lock Allister again.")
@@ -403,9 +397,10 @@ const (
 	sweepEvery = 24 * time.Hour
 )
 
-// sweepLoop removes the unused images of coversDir until ctx ends. A round
-// that finds a restore running is skipped.
-func sweepLoop(ctx context.Context, lock *sync.Mutex, libStore *library.Store, st *settings.User, coversDir string) {
+// sweepLoop removes the unused images of coversDir and the font files no
+// user references until ctx ends. An image round that finds a restore
+// running is skipped.
+func sweepLoop(ctx context.Context, lock *sync.Mutex, libStore *library.Store, st *settings.User, coversDir string, fonts *appearance.FontStore) {
 	wait := sweepFirst
 	for {
 		t := time.NewTimer(wait)
@@ -425,7 +420,96 @@ func sweepLoop(ctx context.Context, lock *sync.Mutex, libStore *library.Store, s
 		case res.Removed > 0:
 			log.Printf("image sweep: removed %d files (%d bytes)", res.Removed, res.Bytes)
 		}
+		sweepFonts(ctx, fonts, log.Printf)
 	}
+}
+
+// sweepFonts removes the font files no user references (nil fonts: uploads
+// are off) and logs what it did.
+func sweepFonts(ctx context.Context, fonts *appearance.FontStore, logf func(string, ...any)) {
+	if fonts == nil {
+		return
+	}
+	switch n, err := fonts.SweepFiles(ctx); {
+	case err != nil:
+		logf("font sweep: %v", err)
+	case n > 0:
+		logf("font sweep: removed %d unused font files", n)
+	}
+}
+
+// userDeleting runs before a user is deleted (web.Deps.UserDeleting): their
+// backup runner stops for good, after a backup of theirs being written has
+// finished, so nothing writes into their folder while their rows go.
+func userDeleting(backups *autobackup.Runners) func(ctx context.Context, userID int64) {
+	return func(_ context.Context, userID int64) {
+		backups.Forget(userID)
+	}
+}
+
+// userDeleted is the clean-up after a user was deleted (web.Deps.UserDeleted):
+// the database cascade removed their rows, so their cached appearance is
+// dropped, the font files no other user references are removed (a file
+// another user shares stays), a backup runner made since userDeleting is
+// stopped (a later one cannot be made: their name is gone), their waiting
+// notifications are dropped (notifier may be nil) and their backup
+// folder is set aside, never deleted (backups may be nil and backupDir
+// empty: no automatic backups).
+func userDeleted(appearances *appearance.Services, backups *autobackup.Runners, notifier *notify.Notifier, backupDir string, logf func(string, ...any)) func(ctx context.Context, userID int64, username string) {
+	return func(ctx context.Context, userID int64, username string) {
+		appearances.Forget(userID)
+		notifier.Forget(userID) // their waiting notifications are dropped, their delivery stopped
+		sweepFonts(ctx, appearances.Fonts(), logf)
+		if backups != nil {
+			backups.Forget(userID)
+		}
+		if backupDir != "" {
+			if err := autobackup.SetAside(backupDir, username, userID); err != nil {
+				logf("backup: set aside the folder of user %d: %v", userID, err)
+			}
+		}
+	}
+}
+
+// newBackupRunners is the automatic backups of every user over dir
+// (BACKUP_DIR): each user's runner reads that user's settings, writes that
+// user's backup (their library, General settings and appearance) into their
+// folder, uploads to their own target with their own secrets and notifies
+// them.
+func newBackupRunners(dir string, reg *plugin.Registry, libStore *library.Store, root *settings.Store, access *auth.Store, coversDir string,
+	appearances *appearance.Services, notify func(userID int64, title, message string)) *autobackup.Runners {
+	return autobackup.NewRunners(autobackup.RunnersDeps{
+		Dir:   dir,
+		Users: libStore.UserIDs,
+		Username: func(ctx context.Context, userID int64) (string, error) {
+			u, err := access.User(ctx, userID)
+			return u.Username, err
+		},
+		Runner: func(userID int64, userDir string) autobackup.Deps {
+			set := root.For(userID)
+			return autobackup.Deps{
+				UserID:   userID,
+				Settings: set,
+				Write:    backupWriter(reg, libStore, root, userID, coversDir, appearances.For(userID)),
+				// each new backup goes to the user's target in their
+				// settings at upload time
+				Upload: autobackup.NewUploader(set, userDir, nil),
+				// every failed run or upload notifies the runner's user
+				Notify: func(title, message string) { notify(userID, title, message) },
+			}
+		},
+	})
+}
+
+// backupRunners adapts autobackup.Runners to web.BackupRunners.
+type backupRunners struct{ rs *autobackup.Runners }
+
+func (b backupRunners) For(ctx context.Context, userID int64) (web.BackupRunner, error) {
+	r, err := b.rs.For(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	return r, nil
 }
 
 // digestGiveUp hands a sync job that gave up after its retries to failed
@@ -469,6 +553,30 @@ func sourceKeyFallback(cfg config.Config) map[string]map[string]string {
 		"steam":       {"key": cfg.SteamAPIKey},
 		"googlebooks": {"key": cfg.GoogleBooksKey},
 		"anilist":     {"mal_client_id": cfg.MALClientID},
+	}
+}
+
+// newQueue is the job queue as run: at most one job start per minInterval;
+// a user's jobs of a plugin that user disabled stay pending until they enable
+// it again (other users' jobs are not affected); and each handler runs with
+// its payload's user in ctx, so the source calls it makes use that user's
+// credentials (a job without a user gets only the environment's).
+func newQueue(database *sql.DB, registry *plugin.Registry, minInterval time.Duration) *jobs.Queue {
+	return jobs.NewQueue(database, jobs.WithMinInterval(minInterval),
+		jobs.WithPluginGate(pluginGate(registry)),
+		jobs.WithUserContext(auth.WithUser))
+}
+
+// userCredential resolves a source credential field for the user in ctx:
+// their stored value, else fallback[sourceID][field] (the environment's
+// instance default). Without a positive user in ctx no settings are read
+// and only the fallback applies (fail closed: never another user's key).
+func userCredential(root *settings.Store, fallback map[string]map[string]string) func(ctx context.Context, sourceID, field string) (string, error) {
+	return func(ctx context.Context, sourceID, field string) (string, error) {
+		if uid, ok := auth.UserID(ctx); ok && uid > 0 {
+			return resolveSourceKeyField(ctx, root.For(uid).SourceKeyField, fallback, sourceID, field)
+		}
+		return fallback[sourceID][field], nil
 	}
 }
 
@@ -547,21 +655,13 @@ func scheduleJobs(reg *plugin.Registry) map[string]func(userID, itemID int64) (k
 	return out
 }
 
-// pluginGate is the job queue's gate: whether the user has the plugin
-// enabled (their own switch, else the manifest's default; a failed read
-// falls back to the default, as plugin.Registry does). A plugin that is not
-// installed is never enabled.
-func pluginGate(reg *plugin.Registry, st *settings.Store) func(userID int64, pluginID string) bool {
+// pluginGate is the job queue's gate: whether the job's user has the
+// plugin enabled (their own switch, else the manifest's default; a failed
+// read falls back to the default). One user's switch never holds or runs
+// another user's jobs, and a plugin that is not installed is never enabled.
+func pluginGate(reg *plugin.Registry) func(userID int64, pluginID string) bool {
 	return func(userID int64, pluginID string) bool {
-		m, ok := reg.Manifest(pluginID)
-		if !ok {
-			return false
-		}
-		on, err := st.For(userID).IsEnabled(context.Background(), pluginID, m.DefaultEnabled)
-		if err != nil {
-			return m.DefaultEnabled
-		}
-		return on
+		return reg.For(userID).IsEnabled(pluginID)
 	}
 }
 

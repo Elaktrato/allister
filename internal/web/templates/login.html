@@ -1,8 +1,9 @@
 <!doctype html>
 {{/* The login page of the password lock. A page of its own, not base.html:
      someone who is not logged in sees no navigation (no list or plugin
-     names). The username field of later multi-user logins goes above the
-     password. */}}
+     names). In Accounts mode it asks for the username above the password;
+     a refused login does not echo it (the answer is the same page whether
+     the username exists or not). */}}
 <html lang="en" class="h-full">
 <head>
   <meta charset="utf-8">
@@ -20,9 +21,15 @@
       {{with .Error}}<p class="mb-4 rounded border border-amber-700 bg-amber-950 px-3 py-2 text-sm text-amber-200" role="alert">{{.}}</p>{{end}}
       <form method="post" action="/login" class="space-y-4">
         <input type="hidden" name="next" value="{{.Next}}">
+        {{if .Accounts}}
+        <label class="block">
+          <span class="mb-1 block text-sm font-medium text-slate-300">Username</span>
+          <input type="text" name="username" required autofocus maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false" class="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+        </label>
+        {{end}}
         <label class="block">
           <span class="mb-1 block text-sm font-medium text-slate-300">Password</span>
-          <input type="password" name="password" required autofocus autocomplete="current-password" class="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+          <input type="password" name="password" required{{if not .Accounts}} autofocus{{end}} autocomplete="current-password" class="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500">
         </label>
         <button type="submit" class="w-full rounded-md bg-indigo-600 px-3 py-2 font-medium text-white hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Log in</button>
       </form>

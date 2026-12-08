@@ -204,14 +204,14 @@ func TestManifestIsFreshPerCall(t *testing.T) {
 }
 
 func TestPluginRegistersInRegistry(t *testing.T) {
-	reg := plugin.NewRegistry(plugintest.NewMemEnabled())
+	reg := plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))
 	if err := reg.Register(New(Options{})); err != nil {
 		t.Fatal(err)
 	}
 	if got, ok := reg.Get("anime"); !ok || got == nil {
 		t.Fatal("anime not registered")
 	}
-	if !reg.IsEnabled("anime") {
+	if !reg.For(1).IsEnabled("anime") {
 		t.Error("anime must be enabled by default")
 	}
 	if len(reg.Problems()) != 0 {

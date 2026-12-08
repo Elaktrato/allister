@@ -541,7 +541,7 @@ func TestSourceSanitisesHostileData(t *testing.T) {
 
 func testRegistry(t *testing.T, p plugin.Plugin) *plugin.Registry {
 	t.Helper()
-	reg := plugin.NewRegistry(plugintest.NewMemEnabled())
+	reg := plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))
 	if err := reg.Register(p); err != nil {
 		t.Fatal(err)
 	}

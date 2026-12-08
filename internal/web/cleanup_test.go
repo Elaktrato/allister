@@ -2,6 +2,9 @@ package web
 
 import (
 	"context"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net/http"
 	"net/url"
 	"os"
@@ -166,5 +169,80 @@ func TestSweepKeepsFilesOfEveryUser(t *testing.T) {
 	}
 	if st, _ := e.set.CoverSweep(ctx); st.Removed != 1 {
 		t.Fatalf("user 1's result %+v", st)
+	}
+}
+
+// TestImageCleanupIsTheAdmins: in Accounts mode only the admin sees and
+// reaches the image cleanup; another user gets no section and a 404, and no
+// sweep state of theirs is written.
+func TestImageCleanupIsTheAdmins(t *testing.T) {
+	fe, _, c1 := accountsEnv(t)
+	e := fe.env
+	c2 := inviteUser(t, e, c1, "Second")
+	p := e.oldImage(t, "c", 64)
+	mustNotContain(t, e.as(c2, "GET", "/settings/backup", nil).Body.String(), "data-cleanup-status")
+	if rec := e.as(c2, "POST", "/settings/backup/cleanup", url.Values{}); rec.Code != http.StatusNotFound {
+		t.Fatalf("user 2's cleanup: %d, want 404", rec.Code)
+	}
+	if _, err := os.Stat(p); err != nil {
+		t.Fatalf("user 2's cleanup removed an image: %v", err)
+	}
+	covers := func(like string) int {
+		var n int
+		if err := e.d.QueryRow(`SELECT COUNT(*) FROM settings WHERE key LIKE ?`, like).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := covers("u.%.covers.%"); n != 0 {
+		t.Fatalf("%d sweep rows written by a refused request", n)
+	}
+	mustContain(t, e.as(c1, "GET", "/settings/backup", nil).Body.String(), "data-cleanup-status")
+	if rec := e.as(c1, "POST", "/settings/backup/cleanup", url.Values{}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("the admin's cleanup: %d", rec.Code)
+	}
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Fatalf("the admin's cleanup left the image: %v", err)
+	}
+	if n, m := covers("u.1.covers.%"), covers("u.2.covers.%"); n == 0 || m != 0 {
+		t.Fatalf("sweep rows: user 1 %d (want some), user 2 %d (want 0)", n, m)
+	}
+}
+
+// TestNoOwnerOnlyGateLeft: the phase-1 owner-only helpers and the read-only
+// note are gone.
+func TestNoOwnerOnlyGateLeft(t *testing.T) {
+	gone := map[string]bool{"ownerOnly": true, "managesShared": true, "ownerSettings": true, "ownerAppearance": true}
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			if fn, ok := d.(*ast.FuncDecl); ok && gone[fn.Name.Name] {
+				t.Errorf("%s still declares %s", name, fn.Name.Name)
+			}
+		}
+	}
+	tpls, err := filepath.Glob("templates/*.html")
+	if err != nil || len(tpls) == 0 {
+		t.Fatalf("templates: %v %v", tpls, err)
+	}
+	for _, name := range tpls {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), "Your admin manages these settings.") {
+			t.Errorf("%s still has the read-only note", name)
+		}
 	}
 }

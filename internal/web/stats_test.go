@@ -475,7 +475,7 @@ func TestStatsPageAllMediaIgnoresFieldFilters(t *testing.T) {
 
 func TestStatsPageEmpty(t *testing.T) {
 	// no plugin enabled: the page explains where to switch one on
-	none := newEnvWith(t, func(es plugin.EnabledStore) *plugin.Registry { return plugin.NewRegistry(es) })
+	none := newEnvWith(t, func(es enabledStores) *plugin.Registry { return plugin.NewRegistry(es) })
 	rec := none.get("/stats")
 	if rec.Code != 200 {
 		t.Fatalf("no plugins: %d", rec.Code)

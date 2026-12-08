@@ -340,7 +340,7 @@ func TestPersonPageOfDisabledPlugin404(t *testing.T) {
 	if c := e.get(animePerson).Code; c != 404 {
 		t.Fatalf("anime person with anime disabled: %d", c)
 	}
-	if err := e.reg.SetEnabled(context.Background(), "tv", true); err != nil {
+	if err := e.reg.For(1).SetEnabled(context.Background(), "tv", true); err != nil {
 		t.Fatal(err)
 	}
 	if c := e.get(actor).Code; c != 200 {

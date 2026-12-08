@@ -24,7 +24,7 @@ func newTestServer(t *testing.T) (http.Handler, *settings.User, *sql.DB) {
 	}
 	t.Cleanup(func() { d.Close() })
 	st := settings.New(d).For(1)
-	reg := animeRegistry(t, st, nil)
+	reg := animeRegistry(t, userStores(settings.New(d)), nil)
 	return NewServer(Deps{Settings: settings.New(d), Registry: reg, Library: library.New(d, reg)}), st, d
 }
 

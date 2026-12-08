@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -15,6 +16,7 @@ import (
 const (
 	ModeOpen     = "open"
 	ModePassword = "password"
+	ModeAccounts = "accounts"
 )
 
 const (
@@ -52,6 +54,9 @@ type Store struct {
 	set     SettingsStore
 	perUser func(userID int64) SettingsStore
 	now     func() time.Time
+	// modeMu serialises DisableAccounts (from its check that the admin is
+	// alone to its mode write) and EnableAccounts with creating users.
+	modeMu sync.Mutex
 }
 
 // SessionInfo describes a session for the Security page. Hash is the storage
@@ -65,14 +70,19 @@ type SessionInfo struct {
 
 // NewStore returns the store over the database, the instance settings st
 // (access.mode) and perUser, which gives a user's settings (the calendar
-// token is per user).
+// token is per user). It makes the login's dummy hash (once per process).
 func NewStore(db *sql.DB, st SettingsStore, perUser func(userID int64) SettingsStore, now func() time.Time) *Store {
+	// made here, at startup, so the first refused login does not take
+	// longer than the others by making it
+	dummyHash()
 	return &Store{db: db, set: st, perUser: perUser, now: now}
 }
 
 func (s *Store) stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
-// Mode returns "open" (the default) or "password".
+// Mode returns "open" (the default), "password" or "accounts". Any other
+// stored value is an error, which the web guard answers with 503 (fail
+// closed).
 func (s *Store) Mode(ctx context.Context) (string, error) {
 	v, ok, err := s.set.Get(ctx, keyMode)
 	if err != nil {
@@ -83,22 +93,31 @@ func (s *Store) Mode(ctx context.Context) (string, error) {
 		return ModeOpen, nil
 	case v == ModePassword:
 		return ModePassword, nil
+	case v == ModeAccounts:
+		return ModeAccounts, nil
 	}
 	return "", fmt.Errorf("auth: unknown access mode %q", v)
 }
 
-func (s *Store) hash(ctx context.Context) (string, error) {
+func (s *Store) hash(ctx context.Context, userID int64) (string, error) {
 	var h sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id = ?`, OwnerID).Scan(&h)
+	err := s.db.QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id = ?`, userID).Scan(&h)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
 	return h.String, err
 }
 
-// Check reports whether pw is the password (false when none is set).
+// Check reports whether pw is the owner's password (false when none is
+// set).
 func (s *Store) Check(ctx context.Context, pw string) bool {
-	h, err := s.hash(ctx)
+	return s.CheckUser(ctx, OwnerID, pw)
+}
+
+// CheckUser reports whether pw is userID's password (false when the user is
+// unknown or has none).
+func (s *Store) CheckUser(ctx context.Context, userID int64, pw string) bool {
+	h, err := s.hash(ctx, userID)
 	if err != nil || h == "" {
 		return false
 	}
@@ -107,20 +126,22 @@ func (s *Store) Check(ctx context.Context, pw string) bool {
 
 // EnablePassword stores the password on the owner and switches to password
 // mode with a new calendar token. It refuses while the lock is already on
-// (use ChangePassword).
+// (use ChangePassword) and in Accounts mode (ErrAlreadyEnabled), and while
+// users other than the owner exist (ErrOtherUsers, left over from a reset in
+// Accounts mode): the password lock is single-user. The mode and the users
+// are read inside the write transaction, under the lock the other switches
+// and user creation hold, and the mode is written before that lock is let
+// go.
 func (s *Store) EnablePassword(ctx context.Context, pw string) error {
 	if err := CheckNewPassword(pw); err != nil {
 		return err
-	}
-	if m, err := s.Mode(ctx); err != nil {
-		return err
-	} else if m == ModePassword {
-		return ErrAlreadyEnabled
 	}
 	enc, err := HashPassword(pw)
 	if err != nil {
 		return err
 	}
+	s.modeMu.Lock()
+	defer s.modeMu.Unlock()
 	if err := s.setHashEndSessions(ctx, enc); err != nil {
 		return err
 	}
@@ -130,7 +151,8 @@ func (s *Store) EnablePassword(ctx context.Context, pw string) error {
 	return s.set.Set(ctx, keyMode, ModePassword)
 }
 
-// setHashEndSessions stores the hash and deletes every session in one
+// setHashEndSessions checks that the mode is Open and the owner is the only
+// user, then stores the hash and deletes every session, all in one
 // transaction, so nothing issued before can be valid under the new password.
 func (s *Store) setHashEndSessions(ctx context.Context, enc string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -138,8 +160,27 @@ func (s *Store) setHashEndSessions(ctx context.Context, enc string) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	// the first write takes the write lock before the reads below, so no
+	// other writer can change what they see before the commit
 	if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, enc, OwnerID); err != nil {
 		return err
+	}
+	var mode string
+	if err := tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, keyMode).Scan(&mode); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if mode != "" && mode != ModeOpen {
+		if mode == ModePassword || mode == ModeAccounts {
+			return ErrAlreadyEnabled
+		}
+		return fmt.Errorf("auth: unknown access mode %q", mode)
+	}
+	var users int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&users); err != nil {
+		return err
+	}
+	if users > 1 {
+		return ErrOtherUsers
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions`); err != nil {
 		return err
@@ -147,10 +188,11 @@ func (s *Store) setHashEndSessions(ctx context.Context, enc string) error {
 	return tx.Commit()
 }
 
-// ChangePassword replaces the password after checking current. Every session
-// except the one whose plain token is keepToken ends.
-func (s *Store) ChangePassword(ctx context.Context, current, next, keepToken string) error {
-	if !s.Check(ctx, current) {
+// ChangePassword replaces userID's password after checking current. Every
+// session of userID except the one whose plain token is keepToken ends;
+// other users' sessions are untouched.
+func (s *Store) ChangePassword(ctx context.Context, userID int64, current, next, keepToken string) error {
+	if !s.CheckUser(ctx, userID, current) {
 		return ErrWrongPassword
 	}
 	if err := CheckNewPassword(next); err != nil {
@@ -165,26 +207,40 @@ func (s *Store) ChangePassword(ctx context.Context, current, next, keepToken str
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, enc, OwnerID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, enc, userID); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash != ?`, HashToken(keepToken)); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ? AND token_hash != ?`, userID, HashToken(keepToken)); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-// Disable switches back to open mode after checking current.
+// Disable switches back to open mode after checking current. In Accounts
+// mode it is DisableAccounts to Open, with its rules (only while the admin is
+// the only user).
 func (s *Store) Disable(ctx context.Context, current string) error {
+	if m, err := s.Mode(ctx); err != nil {
+		return err
+	} else if m == ModeAccounts {
+		return s.DisableAccounts(ctx, current, ModeOpen, "")
+	}
 	if !s.Check(ctx, current) {
 		return ErrWrongPassword
 	}
 	return s.Reset(ctx)
 }
 
-// Reset switches to open mode without a password check (the reset variable):
-// the password, all sessions and every user's calendar token are gone. An
-// error means the reset is incomplete: the instance may already be open.
+// Reset switches to open mode without a password check (in any mode; the
+// switch to Open and the undo of a failed switch): the owner's password, all
+// sessions and every user's calendar token are gone and pending invites are
+// cancelled. Profile links stay (they work in every mode); ResetAccess, the
+// reset variable, revokes them too. Other users (Accounts
+// mode) keep their accounts, data and passwords; their data is unreachable
+// in Open mode and they can log in again once Accounts mode is switched on.
+// The mode is written first, so a stop part-way leaves the instance open (the
+// reset's purpose); a later switch ends the sessions left. An error means the
+// reset is incomplete: the instance may already be open.
 func (s *Store) Reset(ctx context.Context) error {
 	if err := s.set.Set(ctx, keyMode, ModeOpen); err != nil {
 		return err
@@ -194,7 +250,10 @@ func (s *Store) Reset(ctx context.Context) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = NULL`); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = NULL WHERE id = ?`, OwnerID); err != nil {
+		return err
+	}
+	if err := s.cancelInvites(ctx, tx); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions`); err != nil {
@@ -209,18 +268,41 @@ func (s *Store) Reset(ctx context.Context) error {
 	return s.perUser(OwnerID).Set(ctx, keyCalendarToken, "")
 }
 
+// ResetAccess is the lockout recovery of ALLISTER_RESET_ACCESS: Reset, then
+// every user's profile link is revoked (the profile switches stay), so a
+// link shared before the recovery is dead and a new one must be made. The
+// instance is open first, as with Reset; an error means the links may still
+// work.
+func (s *Store) ResetAccess(ctx context.Context) error {
+	if err := s.Reset(ctx); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE users SET profile_link_hash = NULL, profile_link_token = NULL`)
+	return err
+}
+
 // CreateSession starts a session for userID and returns the plain token for
-// the cookie; only its hash is stored.
+// the cookie; only its hash is stored. It records userID's last activity.
 func (s *Store) CreateSession(ctx context.Context, userID int64, label string) (string, error) {
 	plain, hash, err := NewToken()
 	if err != nil {
 		return "", err
 	}
 	now := s.now()
-	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO sessions(token_hash, user_id, created_at, last_seen_at, expires_at, label) VALUES(?, ?, ?, ?, ?, ?)`,
-		hash, userID, s.stamp(now), s.stamp(now), s.stamp(now.Add(SessionLifetime)), label)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
+		return "", err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO sessions(token_hash, user_id, created_at, last_seen_at, expires_at, label) VALUES(?, ?, ?, ?, ?, ?)`,
+		hash, userID, s.stamp(now), s.stamp(now), s.stamp(now.Add(SessionLifetime)), label); err != nil {
+		return "", err
+	}
+	if err := s.touchUser(ctx, tx, userID, now); err != nil {
+		return "", err
+	}
+	if err := tx.Commit(); err != nil {
 		return "", err
 	}
 	return plain, nil
@@ -228,7 +310,8 @@ func (s *Store) CreateSession(ctx context.Context, userID int64, label string) (
 
 // Session resolves a plain token. An expired session is deleted and refused.
 // A valid one is renewed (last use and expiry) when the last renewal is an
-// hour old, so a busy session costs one write per hour.
+// hour old, so a busy session costs one write per hour; the renewal also
+// records the user's last activity.
 func (s *Store) Session(ctx context.Context, plain string) (userID int64, ok bool, err error) {
 	if plain == "" {
 		return 0, false, nil
@@ -248,12 +331,29 @@ func (s *Store) Session(ctx context.Context, plain string) (userID int64, ok boo
 		return 0, false, s.DeleteSessionByHash(ctx, hash)
 	}
 	if seen, perr := time.Parse(time.RFC3339, lastSeen); perr != nil || now.Sub(seen) >= SessionRenewEvery {
-		if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE token_hash = ?`,
-			s.stamp(now), s.stamp(now.Add(SessionLifetime)), hash); err != nil {
+		if err := s.renew(ctx, hash, userID, now); err != nil {
 			return 0, false, err
 		}
 	}
 	return userID, true, nil
+}
+
+// renew moves a session's last use and expiry and the user's last activity
+// to now, in one transaction.
+func (s *Store) renew(ctx context.Context, hash string, userID int64, now time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE token_hash = ?`,
+		s.stamp(now), s.stamp(now.Add(SessionLifetime)), hash); err != nil {
+		return err
+	}
+	if err := s.touchUser(ctx, tx, userID, now); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) DeleteSession(ctx context.Context, plain string) error {

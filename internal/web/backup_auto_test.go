@@ -73,8 +73,52 @@ func (f *fakeBackups) BackupNow(ctx context.Context) error {
 	return f.set.SetBackupState(ctx, settings.BackupState{LastRun: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC), LastFile: f.file, LastSize: 2048})
 }
 
-// UserID is the user of the settings the fake writes.
-func (f *fakeBackups) UserID() int64 { return f.set.UserID() }
+// fakeRunners stands in for the automatic backup runners: one fake per
+// user, made on first use over that user's settings (store nil: only the
+// fakes given).
+type fakeRunners struct {
+	mu    sync.Mutex
+	m     map[int64]*fakeBackups
+	store *settings.Store
+	asked []int64 // the users For was asked for
+}
+
+// runnersOf is the runners holding only fs (each for its settings' user).
+func runnersOf(fs ...*fakeBackups) *fakeRunners {
+	r := &fakeRunners{m: map[int64]*fakeBackups{}}
+	for _, f := range fs {
+		r.m[f.set.UserID()] = f
+	}
+	return r
+}
+
+func (r *fakeRunners) For(_ context.Context, userID int64) (BackupRunner, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.asked = append(r.asked, userID)
+	if userID <= 0 {
+		return nil, autobackup.ErrNoFolder
+	}
+	if f, ok := r.m[userID]; ok {
+		return f, nil
+	}
+	if r.store == nil {
+		return nil, fmt.Errorf("no runner for user %d", userID)
+	}
+	f := &fakeBackups{set: r.store.For(userID), file: "allister-backup-20260101-120000.zip"}
+	r.m[userID] = f
+	return f, nil
+}
+
+// get is user userID's fake (a zero one when none was made: nothing ran).
+func (r *fakeRunners) get(userID int64) *fakeBackups {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if f, ok := r.m[userID]; ok {
+		return f
+	}
+	return &fakeBackups{}
+}
 
 func (f *fakeBackups) Reschedule() {
 	f.mu.Lock()
@@ -92,8 +136,11 @@ func autoEnv(t *testing.T) (*env, *fakeBackups) {
 	t.Helper()
 	e := newEnv(t)
 	f := &fakeBackups{set: e.set, file: "allister-backup-20260101-120000.zip"}
-	e.srv.deps.Backups = f
-	e.srv.deps.BackupTarget = autobackup.NewUploader(e.set, t.TempDir(), nil).ConfiguredTarget
+	e.srv.deps.Backups = runnersOf(f)
+	dir := t.TempDir()
+	e.srv.deps.BackupTarget = func(ctx context.Context, userID int64) (autobackup.Target, error) {
+		return autobackup.NewUploader(e.setStore.For(userID), dir, nil).ConfiguredTarget(ctx)
+	}
 	return e, f
 }
 
@@ -667,7 +714,7 @@ func TestMergeRestoreReschedulesBackups(t *testing.T) {
 	data := a.download(t)
 	b := backupEnv(t)
 	f := &fakeBackups{set: b.set}
-	b.srv.deps.Backups = f
+	b.srv.deps.Backups = runnersOf(f)
 	if rec := b.restoreUpload(t, data); rec.Code != 200 {
 		t.Fatalf("restore: %d %s", rec.Code, rec.Body.String())
 	}

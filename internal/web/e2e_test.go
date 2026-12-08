@@ -34,7 +34,7 @@ func (s searchProvider) Search(ctx context.Context, typ, q string) ([]anilist.Se
 func newE2EEnv(t *testing.T) *env {
 	t.Helper()
 	e := newEnv(t)
-	reg := animeRegistry(t, e.set, searchProvider{e.fp})
+	reg := animeRegistry(t, e.stores(), searchProvider{e.fp})
 	_, e.h = newServer(Deps{
 		Settings: e.setStore, Jobs: e.jobs, SyncJobs: testSyncJobs(), CoversDir: e.covers,
 		Registry: reg, Library: library.New(e.d, reg),
@@ -674,7 +674,7 @@ type switchOffSource struct {
 
 func (s switchOffSource) Lookup(ctx context.Context, kind, idType, value string) (plugin.ItemData, error) {
 	if value == s.value {
-		if err := (*s.reg).SetEnabled(ctx, "book", false); err != nil {
+		if err := (*s.reg).For(1).SetEnabled(ctx, "book", false); err != nil {
 			return plugin.ItemData{}, err
 		}
 	}

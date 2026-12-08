@@ -25,6 +25,7 @@ type safetyFake struct {
 	calls int
 	items []int // the library's item count at each call
 	err   error
+	users []int64 // the user of each call
 }
 
 const safetyName = "allister-backup-20261130-120000-before-replace.zip"
@@ -32,8 +33,9 @@ const safetyName = "allister-backup-20261130-120000-before-replace.zip"
 func (f *safetyFake) install(t *testing.T, e *env) {
 	t.Helper()
 	f.dir = t.TempDir()
-	e.srv.deps.SafetyBackup = func(ctx context.Context) (string, error) {
+	e.srv.deps.SafetyBackup = func(ctx context.Context, userID int64) (string, error) {
 		f.calls++
+		f.users = append(f.users, userID)
 		n := 0
 		if err := e.lib.BackupItems(ctx, 200, func(library.BackupItem) error { n++; return nil }); err != nil {
 			return "", err
@@ -120,8 +122,8 @@ func TestRestoreReplaceNeedsConfirm(t *testing.T) {
 		t.Fatalf("confirm status %d: %s", rec.Code, rec.Body.String())
 	}
 	body = rec.Body.String()
-	if safety.calls != 1 || safety.items[0] != 2 {
-		t.Fatalf("safety backup calls %d, items then %v", safety.calls, safety.items)
+	if safety.calls != 1 || safety.items[0] != 2 || safety.users[0] != 1 {
+		t.Fatalf("safety backup calls %d, items then %v, users %v", safety.calls, safety.items, safety.users)
 	}
 	if got := strings.Join(e.sourceIDs(t), ","); got != "1" {
 		t.Fatalf("items = %s", got)
@@ -228,14 +230,14 @@ func TestRestoreReplaceTokenIsChecked(t *testing.T) {
 func TestRestoreReplaceHoldsTheBackups(t *testing.T) {
 	e, data := replaceFixture(t)
 	f := &fakeBackups{set: e.set}
-	e.srv.deps.Backups = f
+	e.srv.deps.Backups = runnersOf(f)
 	var safety safetyFake
 	safety.install(t, e)
 	heldDuringSafety := false
 	inner := e.srv.deps.SafetyBackup
-	e.srv.deps.SafetyBackup = func(ctx context.Context) (string, error) {
+	e.srv.deps.SafetyBackup = func(ctx context.Context, userID int64) (string, error) {
 		heldDuringSafety = f.isHeld()
-		return inner(ctx)
+		return inner(ctx, userID)
 	}
 	token := confirmToken(t, e.replaceUpload(t, data).Body.String())
 
@@ -271,5 +273,46 @@ func TestRestoreReplaceHoldsTheBackups(t *testing.T) {
 	// the backup's time zone may have replaced ours: the schedule is read again
 	if f.rescheds != 1 {
 		t.Fatalf("rescheduled %d times after the replace, want 1", f.rescheds)
+	}
+}
+
+// A runner stopped between the confirmation and the replace (the user is
+// being deleted) leaves no pending upload on disk.
+func TestRestoreReplaceStoppedRunnerRemovesThePendingUpload(t *testing.T) {
+	e, data := replaceFixture(t)
+	f := &fakeBackups{set: e.set, holdErr: autobackup.ErrStopped}
+	e.srv.deps.Backups = runnersOf(f)
+	var safety safetyFake
+	safety.install(t, e)
+	token := confirmToken(t, e.replaceUpload(t, data).Body.String())
+	rec := e.do("POST", "/settings/backup/restore/replace", url.Values{"token": {token}}, false)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	if left := e.tmpFiles(t); len(left) != 0 {
+		t.Fatalf("temp files left: %v", left)
+	}
+	if safety.calls != 0 {
+		t.Fatalf("safety backup written %d times", safety.calls)
+	}
+}
+
+// dropPendingReplaces of user 1 never matches user 11's files.
+func TestDropPendingReplacesKeepsOtherUsersFiles(t *testing.T) {
+	e := newEnv(t)
+	tok := strings.Repeat("a", 32)
+	tmp := filepath.Join(e.srv.deps.DataDir, "tmp")
+	if err := os.MkdirAll(tmp, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{1, 11} {
+		if err := os.WriteFile(e.srv.pendingReplace(id, tok), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.srv.dropPendingReplaces(1)
+	left := e.tmpFiles(t)
+	if want := filepath.Base(e.srv.pendingReplace(11, tok)); len(left) != 1 || left[0] != want {
+		t.Fatalf("left %v, want only %s", left, want)
 	}
 }

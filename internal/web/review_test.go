@@ -236,7 +236,7 @@ func TestReviewCompareCountsVisibleGoals(t *testing.T) {
 	if got := dataText(t, cmp, "data-goals-reached"); got != "1 of 4" {
 		t.Errorf("goals reached %q", got)
 	}
-	if err := e.reg.SetEnabled(ctx, "tv", false); err != nil {
+	if err := e.reg.For(1).SetEnabled(ctx, "tv", false); err != nil {
 		t.Fatal(err)
 	}
 	cmp = reviewSection(t, e.get("/review/2026").Body.String(), "data-compare")

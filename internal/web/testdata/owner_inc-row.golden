@@ -1,0 +1,41 @@
+
+<tr data-row class="border-b border-slate-800 align-middle">
+  <td class="w-8 py-2 pr-3"><input type="checkbox" name="ids" value="2" form="bulk-form" data-bulk-row aria-label="Select Show 2Saga" class="h-4 w-4 accent-indigo-500"></td>
+  <td class="w-14 py-2 pr-3">
+    <span class="block h-20 w-14 rounded bg-slate-800" aria-hidden="true"></span>
+  </td>
+  <td class="min-w-40 py-2 pr-3">
+    <a href="/tv/tvdata/2Saga" class="font-medium text-indigo-300 hover:underline">Show 2Saga</a>
+    <div class="mt-1 flex flex-wrap gap-1 text-xs">
+      <a href="/tvNORM" title="Part 2 of Saga" class="rounded bg-slate-800 px-2 py-0.5 text-indigo-300 hover:underline">2 · Saga</a>
+      <span title="Some details are still being downloaded in the background" class="rounded bg-slate-800 px-2 py-0.5 text-amber-300">partially synced</span>
+      
+      
+    </div>
+  </td>
+  
+  <td class="hidden py-2 pr-3 text-slate-300 sm:table-cell">series</td>
+  <td class="hidden py-2 pr-3 text-slate-300 md:table-cell">2019</td>
+  <td class="py-2 pr-3 whitespace-nowrap">
+    <span class="inline-flex flex-wrap items-center gap-2">
+      <span><span class="sr-only">Episode</span><span>1 / ?</span></span>
+      
+      <form method="post" action="/list/2/increment" hx-post="/list/2/increment" hx-target="closest tr" hx-swap="outerHTML" class="inline">
+        <input type="hidden" name="return" value="/tv">
+        <button type="submit" class="inline-flex min-h-11 min-w-11 items-center justify-center rounded bg-slate-800 px-2 py-0.5 text-sm hover:bg-slate-700 sm:min-h-0 sm:min-w-0" aria-label="Add one episode to Show 2Saga">+1</button>
+      </form>
+      
+      <a href="/list/2/runs/2/notes/episode/1?return=%2Ftv" hx-get="/list/2/runs/2/notes/episode/1?return=%2Ftv" hx-target="#dialog-slot" hx-swap="innerHTML" class="text-xs text-indigo-300 hover:underline">Note on Episode 1</a>
+    </span>
+  </td>
+  <td class="hidden py-2 pr-3 sm:table-cell" data-score="none">–</td>
+  <td class="py-2 pr-3 whitespace-nowrap">Watching</td>
+  <td class="hidden py-2 pr-3 whitespace-nowrap text-slate-400 lg:table-cell"><time datetime="NORM">NORM</time></td>
+  <td class="py-2 text-right whitespace-nowrap">
+    <a href="/list/2/edit?return=%2Ftv" hx-get="/list/2/edit?return=%2Ftv" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="mr-2 inline-flex rounded p-1 text-indigo-300 hover:bg-slate-800 hover:text-indigo-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">edit</span></a>
+    <form method="post" action="/list/2/remove" hx-post="/list/2/remove" hx-confirm="Remove this show and all its saved details from your list?" class="inline">
+      <input type="hidden" name="return" value="/tv">
+      <button type="submit" aria-label="Remove from list" title="Remove from list" class="rounded p-1 text-red-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">delete</span></button>
+    </form>
+  </td>
+</tr>

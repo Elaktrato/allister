@@ -1061,3 +1061,13 @@ func TestValidateKindExtras(t *testing.T) {
 		}
 	}
 }
+
+func TestProfilePrefixesAreReserved(t *testing.T) {
+	for _, id := range []string{"u", "p"} {
+		m := plugintest.BookPlugin().M
+		m.ID = id
+		if err := plugin.Validate(m); err == nil || !strings.Contains(err.Error(), "reserved") {
+			t.Errorf("plugin id %q accepted: %v", id, err)
+		}
+	}
+}

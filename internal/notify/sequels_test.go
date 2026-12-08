@@ -100,7 +100,7 @@ func newSeqEnv(t *testing.T) *seqEnv {
 		plugin.FieldDef{Key: "rated", Label: "Rated", Type: plugin.FieldEnum, EnumValues: []string{"yes", "no"}})
 	k.AdultField = "rated"
 	book := plugintest.BookPlugin(plugintest.WithDefaultEnabled(false))
-	reg := plugin.NewRegistry(plugintest.NewMemEnabled())
+	reg := plugin.NewRegistry(memStores())
 	for _, p := range []plugin.Plugin{tv, book} {
 		if err := reg.Register(p); err != nil {
 			t.Fatal(err)

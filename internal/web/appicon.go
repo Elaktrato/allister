@@ -236,37 +236,55 @@ var iconAssets = map[string]struct {
 	}},
 }
 
-// iconCache keeps the rendered assets of the newest appearance version.
+// iconCacheVersions caps the appearance versions iconCache keeps: every
+// user has their own, and users who view in turn should not render each
+// other's icons away.
+const iconCacheVersions = 8
+
+// iconCache keeps the rendered assets of the newest appearance versions (a
+// version is a content hash, so one version's files are the same for any
+// user).
 type iconCache struct {
-	mu      sync.Mutex
-	version string
-	files   map[string][]byte
+	mu    sync.Mutex
+	order []string // versions, oldest first
+	files map[string]map[string][]byte
 }
 
 func (c *iconCache) get(version, path string, render func() []byte) []byte {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.version != version || c.files == nil {
-		c.version, c.files = version, map[string][]byte{}
+	if c.files == nil {
+		c.files = map[string]map[string][]byte{}
 	}
-	if b, ok := c.files[path]; ok {
+	files, ok := c.files[version]
+	if !ok {
+		if len(c.order) >= iconCacheVersions {
+			delete(c.files, c.order[0])
+			c.order = c.order[1:]
+		}
+		files = map[string][]byte{}
+		c.files[version], c.order = files, append(c.order, version)
+	}
+	if b, ok := files[path]; ok {
 		return b
 	}
 	b := render()
-	c.files[path] = b
+	files[path] = b
 	return b
 }
 
 var iconFiles iconCache
 
 // serveVersioned answers an appearance-derived file: an ETag of the
-// appearance version, revalidated on every use (the page links carry ?v=,
-// but the manifest and a bookmarked icon may not), 304 on a match.
+// viewer's appearance version, revalidated on every use (the page links
+// carry ?v=, but the manifest and a bookmarked icon may not), 304 on a
+// match. It varies by cookie: each user has their own appearance.
 func serveVersioned(w http.ResponseWriter, r *http.Request, version, ctype string, body func() []byte) {
 	h := w.Header()
 	etag := `"` + version + `"`
 	h.Set("ETag", etag)
 	h.Set("Cache-Control", "no-cache")
+	h.Add("Vary", "Cookie")
 	h.Set("X-Content-Type-Options", "nosniff")
 	if inm := r.Header.Get("If-None-Match"); inm != "" && (inm == etag || inm == "W/"+etag) {
 		w.WriteHeader(http.StatusNotModified)
@@ -282,7 +300,7 @@ func (s *server) mountIcons(mux *routeMux) {
 	for path, a := range iconAssets {
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
 			// one snapshot: the version and the colours come from the same state
-			res, v := s.appearance.Snapshot(r.Context())
+			res, v := s.viewerAppearance(r).Snapshot(r.Context())
 			serveVersioned(w, r, v, a.ctype, func() []byte {
 				return iconFiles.get(v, path, func() []byte { return a.render(kitOf(res)) })
 			})
@@ -292,7 +310,7 @@ func (s *server) mountIcons(mux *routeMux) {
 }
 
 func (s *server) getManifest(w http.ResponseWriter, r *http.Request) {
-	res, v := s.appearance.Snapshot(r.Context())
+	res, v := s.viewerAppearance(r).Snapshot(r.Context())
 	k := kitOf(res)
 	serveVersioned(w, r, v, "application/manifest+json", func() []byte {
 		type icon struct {

@@ -303,3 +303,42 @@ func (s *FontStore) fileReferenced(ctx context.Context, file string) (bool, erro
 	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM fonts WHERE file = ?`, file).Scan(&n)
 	return n > 0, err
 }
+
+// SweepFiles removes every stored font file of the fonts dir that no
+// user's font row names any more (a deleted user's fonts, a file left by a
+// crash) and returns how many it removed. Only regular files with a stored
+// font name are considered; other names and directories are left alone. A
+// file another user still references always stays. A missing dir is
+// nothing to sweep. It works on any view of the store (the files are
+// shared).
+func (s *FontStore) SweepFiles(ctx context.Context) (removed int, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entries, err := os.ReadDir(s.dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	for _, e := range entries {
+		if !e.Type().IsRegular() || !IsStoredFontName(e.Name()) {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return removed, err
+		}
+		used, err := s.fileReferenced(ctx, e.Name())
+		if err != nil {
+			return removed, err
+		}
+		if used {
+			continue
+		}
+		if err := os.Remove(filepath.Join(s.dir, e.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return removed, err
+		}
+		removed++
+	}
+	return removed, nil
+}

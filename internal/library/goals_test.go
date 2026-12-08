@@ -98,7 +98,7 @@ func TestSaveGoalValidation(t *testing.T) {
 			t.Errorf("%s: got %v, want ErrInvalid", name, err)
 		}
 	}
-	if err := e.reg.SetEnabled(ctx, "paged", false); err != nil {
+	if err := e.reg.For(1).SetEnabled(ctx, "paged", false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.lib.SaveGoal(ctx, Goal{Year: 2026, PluginID: "paged", Metric: GoalFinished, Target: 1}); !errors.Is(err, ErrInvalid) {
@@ -147,7 +147,7 @@ func TestGoalMetrics(t *testing.T) {
 		t.Errorf("singular unit label of everything %q", got)
 	}
 	// without any kind measuring time, everything has no hours
-	if err := e.reg.SetEnabled(context.Background(), "timed", false); err != nil {
+	if err := e.reg.For(1).SetEnabled(context.Background(), "timed", false); err != nil {
 		t.Fatal(err)
 	}
 	if got := e.lib.GoalMetrics(""); slices.Contains(got, GoalHours) {
@@ -170,7 +170,7 @@ func TestGoalHiddenForDisabledPlugin(t *testing.T) {
 	if _, err := e.db.Exec(`INSERT INTO goals(year, plugin_id, metric, target, label, created_at) VALUES (2026, 'gone', 'finished', 5, '', 't')`); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.reg.SetEnabled(ctx, "paged", false); err != nil {
+	if err := e.reg.For(1).SetEnabled(ctx, "paged", false); err != nil {
 		t.Fatal(err)
 	}
 	got, err := e.lib.Goals(ctx, 2026)
@@ -190,7 +190,7 @@ func TestGoalHiddenForDisabledPlugin(t *testing.T) {
 	if err := e.db.QueryRow(`SELECT count(*) FROM goals`).Scan(&n); err != nil || n != 3 {
 		t.Fatalf("stored goals %d, %v", n, err)
 	}
-	if err := e.reg.SetEnabled(ctx, "paged", true); err != nil {
+	if err := e.reg.For(1).SetEnabled(ctx, "paged", true); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := e.lib.Goals(ctx, 2026); len(got) != 2 || got[0] != g {

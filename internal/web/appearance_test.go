@@ -2,12 +2,18 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/allister/allister/internal/appearance"
+	"github.com/allister/allister/internal/auth"
 )
 
 // stylesheetLink returns the version of the /appearance.css link of a full
@@ -26,7 +32,7 @@ func stylesheetLink(t *testing.T, body string) string {
 // other (or none) must be revalidated.
 func TestAppearanceStylesheetServed(t *testing.T) {
 	e := newEnv(t)
-	css, v := e.srv.appearance.Stylesheet(context.Background())
+	css, v := e.srv.appearances.For(1).Stylesheet(context.Background())
 	rec := e.get("/appearance.css?v=" + v)
 	if rec.Code != 200 || rec.Body.String() != string(css) {
 		t.Fatalf("got %d %q", rec.Code, rec.Body.String())
@@ -58,7 +64,7 @@ func TestAppearanceStylesheetServed(t *testing.T) {
 // version on the next page.
 func TestEveryPageLinksTheVersionedStylesheet(t *testing.T) {
 	e := newEnv(t)
-	_, v := e.srv.appearance.Stylesheet(context.Background())
+	_, v := e.srv.appearances.For(1).Stylesheet(context.Background())
 	for _, target := range []string{"/anime", "/settings", "/settings/backup", "/settings/plugins", "/people/999"} {
 		rec := e.get(target)
 		body := rec.Body.String()
@@ -73,7 +79,7 @@ func TestEveryPageLinksTheVersionedStylesheet(t *testing.T) {
 	if rec := e.get("/people/999"); rec.Code != 404 {
 		t.Fatalf("error page status %d", rec.Code)
 	}
-	if err := e.srv.appearance.SetPreset(context.Background(), "paper"); err != nil {
+	if err := e.srv.appearances.For(1).SetPreset(context.Background(), "paper"); err != nil {
 		t.Fatal(err)
 	}
 	if got := stylesheetLink(t, e.get("/settings").Body.String()); got == v {
@@ -197,4 +203,192 @@ func accentViolations(body string) []string {
 		}
 	}
 	return out
+}
+
+// presetBg is the background colour of a preset.
+func presetBg(id string) string {
+	return appearance.Resolve(appearance.Config{Preset: id}, nil).Colors["bg"]
+}
+
+// TestAppearanceIsPerUser: in Accounts mode each user sets their own
+// appearance; their pages, stylesheet and manifest show their own colours,
+// and a request without a session gets the admin's, revalidated and varying
+// by cookie, whatever version it names.
+func TestAppearanceIsPerUser(t *testing.T) {
+	fe, _, c1 := accountsEnv(t)
+	e := fe.env
+	c2 := inviteUser(t, e, c1, "Second")
+	before := userOneDump(t, e.d)
+	if rec := e.as(c2, "POST", "/settings/appearance/preset", url.Values{"preset": {"sand"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("user 2's preset: %d", rec.Code)
+	}
+	assertUserOneUnchanged(t, e.d, before, "user 2's appearance change")
+	var n int
+	if err := e.d.QueryRow(`SELECT COUNT(*) FROM settings WHERE key LIKE 'u.2.appearance.%'`).Scan(&n); err != nil || n == 0 {
+		t.Fatalf("user 2's appearance rows: %d (%v)", n, err)
+	}
+	v1 := stylesheetLink(t, e.as(c1, "GET", "/settings", nil).Body.String())
+	v2 := stylesheetLink(t, e.as(c2, "GET", "/settings", nil).Body.String())
+	if v1 == v2 {
+		t.Fatalf("both users link version %s", v1)
+	}
+	sand, admin := presetBg("sand"), presetBg("")
+	if sand == admin {
+		t.Fatal("test needs a preset that differs from the default")
+	}
+	css := func(c *http.Cookie, v string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "/appearance.css?v="+v, nil)
+		if c != nil {
+			r.AddCookie(c)
+		}
+		return e.serve(r)
+	}
+	sandCSS, adminCSS := string(appearance.CSS(appearance.Config{Preset: "sand"}, nil)), string(appearance.CSS(appearance.Config{}, nil))
+	if rec := css(c2, v2); rec.Code != 200 || !strings.Contains(rec.Header().Get("Cache-Control"), "immutable") || rec.Body.String() != sandCSS {
+		t.Fatalf("user 2's stylesheet: %d %q sand %v", rec.Code, rec.Header().Get("Cache-Control"), rec.Body.String() == sandCSS)
+	}
+	if rec := css(c1, v1); rec.Code != 200 || !strings.Contains(rec.Header().Get("Cache-Control"), "immutable") || rec.Body.String() != adminCSS {
+		t.Fatalf("user 1's stylesheet: %d %q", rec.Code, rec.Header().Get("Cache-Control"))
+	}
+	// user 1 asking for user 2's version gets their own, not immutable
+	if rec := css(c1, v2); rec.Body.String() != adminCSS || rec.Header().Get("Cache-Control") != "no-cache" {
+		t.Fatalf("user 1 with user 2's version: %q admin's %v", rec.Header().Get("Cache-Control"), rec.Body.String() == adminCSS)
+	}
+	for _, v := range []string{v2, ""} {
+		rec := css(nil, v)
+		if rec.Code != 200 || rec.Body.String() != adminCSS || rec.Header().Get("Cache-Control") != "no-cache" {
+			t.Fatalf("anonymous ?v=%s: %d %q admin's %v", v, rec.Code, rec.Header().Get("Cache-Control"), rec.Body.String() == adminCSS)
+		}
+		if !slices.Contains(rec.Header().Values("Vary"), "Cookie") {
+			t.Errorf("anonymous ?v=%s: Vary %v lacks Cookie", v, rec.Header().Values("Vary"))
+		}
+	}
+	manifest := func(c *http.Cookie) (string, string) {
+		r := httptest.NewRequest("GET", "/manifest.webmanifest", nil)
+		if c != nil {
+			r.AddCookie(c)
+		}
+		rec := e.serve(r)
+		var doc struct {
+			ThemeColor string `json:"theme_color"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc.ThemeColor, rec.Header().Get("ETag")
+	}
+	if got, etag := manifest(c2); got != sand || etag != `"`+v2+`"` {
+		t.Errorf("user 2's manifest: theme %s etag %s, want %s %q", got, etag, sand, v2)
+	}
+	if got, etag := manifest(c1); got != admin || etag != `"`+v1+`"` {
+		t.Errorf("user 1's manifest: theme %s etag %s, want %s %q", got, etag, admin, v1)
+	}
+	if got, _ := manifest(nil); got != admin {
+		t.Errorf("anonymous manifest: theme %s, want the admin's %s", got, admin)
+	}
+	// an icon follows its viewer too (the ETag is the viewer's version)
+	r := httptest.NewRequest("GET", "/favicon.svg", nil)
+	r.AddCookie(c2)
+	sandAccent := appearance.Resolve(appearance.Config{Preset: "sand"}, nil).Colors["accent"]
+	if rec := e.serve(r); rec.Header().Get("ETag") != `"`+v2+`"` || !strings.Contains(rec.Body.String(), sandAccent) {
+		t.Errorf("user 2's favicon: etag %s", rec.Header().Get("ETag"))
+	} else if !slices.Contains(rec.Header().Values("Vary"), "Cookie") {
+		t.Errorf("user 2's favicon: Vary %v lacks Cookie", rec.Header().Values("Vary"))
+	}
+	// user 2's share card file is drawn in user 2's colours (writeShareSVG)
+	if got := e.srv.appearanceFor(auth.WithUser(context.Background(), 2)).Resolved(context.Background()).Colors["bg"]; got != sand {
+		t.Errorf("appearanceFor(user 2) bg %s", got)
+	}
+}
+
+// TestLoginPageUsesTheAdminsTheme: the login and invite pages, which have no
+// user, link the admin's stylesheet version.
+func TestLoginPageUsesTheAdminsTheme(t *testing.T) {
+	fe, _, c1 := accountsEnv(t)
+	e := fe.env
+	if rec := e.as(c1, "POST", "/settings/appearance/preset", url.Values{"preset": {"paper"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("the admin's preset: %d", rec.Code)
+	}
+	c2 := inviteUser(t, e, c1, "Second")
+	if rec := e.as(c2, "POST", "/settings/appearance/preset", url.Values{"preset": {"sand"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("user 2's preset: %d", rec.Code)
+	}
+	admin := stylesheetLink(t, e.as(c1, "GET", "/settings", nil).Body.String())
+	if v2 := stylesheetLink(t, e.as(c2, "GET", "/settings", nil).Body.String()); v2 == admin {
+		t.Fatal("user 2 links the admin's version")
+	}
+	tok := e.invite(t, c1)
+	for _, target := range []string{"/login", "/invite/" + tok} {
+		rec := e.serve(htmlReq(target))
+		if rec.Code != 200 {
+			t.Fatalf("GET %s: %d", target, rec.Code)
+		}
+		if got := stylesheetLink(t, rec.Body.String()); got != admin {
+			t.Errorf("GET %s links %s, want the admin's %s", target, got, admin)
+		}
+	}
+}
+
+// TestAppearanceForWithoutUserFailsClosed: a request without a user reads
+// the defaults and changes nothing, never the admin's appearance; only the
+// stylesheet link of a public page names the admin's.
+func TestAppearanceForWithoutUserFailsClosed(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if err := e.srv.appearances.For(1).SetPreset(ctx, "sand"); err != nil {
+		t.Fatal(err)
+	}
+	for _, uid := range []int64{0, -1} {
+		uctx := ctx
+		if uid != 0 {
+			uctx = auth.WithUser(ctx, uid)
+		}
+		app := e.srv.appearanceFor(uctx)
+		if app == e.srv.appearances.For(1) || app.Resolved(uctx).Preset == "sand" {
+			t.Fatalf("user %d reads the admin's appearance", uid)
+		}
+		if err := app.SetPreset(uctx, "paper"); err == nil {
+			t.Fatalf("user %d's write was not refused", uid)
+		}
+		if app.Fonts() != nil {
+			t.Fatalf("user %d has fonts", uid)
+		}
+	}
+	if p, _, _ := e.setStore.For(1).Get(ctx, appearance.KeyPreset); p != "sand" {
+		t.Fatalf("the admin's preset %q", p)
+	}
+	_, v := e.srv.appearances.For(1).Snapshot(ctx)
+	if link := string(e.srv.appearanceLink(ctx)); !strings.Contains(link, "?v="+v) {
+		t.Fatalf("a public page's link %q, want the admin's version %s", link, v)
+	}
+}
+
+// TestAppearanceStylesheetFallsBackToTheAdmins: a request whose session
+// cookie is invalid, expired (the user is gone) or stale in Open mode gets
+// the admin's stylesheet, never a 5xx.
+func TestAppearanceStylesheetFallsBackToTheAdmins(t *testing.T) {
+	e := newEnv(t)
+	if err := e.srv.appearances.For(1).SetPreset(context.Background(), "sand"); err != nil {
+		t.Fatal(err)
+	}
+	adminCSS := string(appearance.CSS(appearance.Config{Preset: "sand"}, nil))
+	check := func(name string, c *http.Cookie) {
+		t.Helper()
+		r := httptest.NewRequest("GET", "/appearance.css", nil)
+		r.AddCookie(c)
+		rec := e.serve(r)
+		if rec.Code != 200 || rec.Body.String() != adminCSS {
+			t.Errorf("%s: %d, admin's stylesheet %v", name, rec.Code, rec.Body.String() == adminCSS)
+		}
+	}
+	// Open mode with a stale cookie
+	check("open mode, stale cookie", &http.Cookie{Name: sessionCookieName, Value: "stale"})
+	// a locked instance: an invalid cookie and one of a deleted user
+	e.accounts(t)
+	id, anna := e.anna(t)
+	check("locked, invalid cookie", &http.Cookie{Name: sessionCookieName, Value: "invalid"})
+	if err := e.acc.DeleteUser(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	check("locked, deleted user's cookie", anna)
 }

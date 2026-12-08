@@ -78,7 +78,7 @@ func TestAttentionPageEmptyAndDisabled(t *testing.T) {
 	fe := attentionEnv(t)
 	fe.addFixture(t, "book", "book", fullBook("f1", "Fine"), library.Entry{Status: library.Active})
 	mustContain(t, fe.get("/book/attention").Body.String(), "Nothing needs attention")
-	if err := fe.srv.deps.Registry.SetEnabled(context.Background(), "book", false); err != nil {
+	if err := fe.srv.deps.Registry.For(1).SetEnabled(context.Background(), "book", false); err != nil {
 		t.Fatal(err)
 	}
 	if c := fe.get("/book/attention").Code; c != http.StatusNotFound {

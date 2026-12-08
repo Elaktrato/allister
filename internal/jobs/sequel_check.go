@@ -52,6 +52,11 @@ func QueuedSequelChecks(ctx context.Context, q *Queue) ([]SequelCheckPayload, er
 // payload's user's library (another user's item reads as gone); a payload
 // without a user fails at once.
 func SequelCheck(deps SyncDeps) Handler {
+	return endIfUserGone(deps.Library, sequelCheck(deps))
+}
+
+// sequelCheck is SequelCheck without the end for a deleted user.
+func sequelCheck(deps SyncDeps) Handler {
 	return func(ctx context.Context, raw json.RawMessage) error {
 		var p SequelCheckPayload
 		if err := json.Unmarshal(raw, &p); err != nil {

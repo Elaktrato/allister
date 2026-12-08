@@ -50,7 +50,7 @@ func newEnvWith(t *testing.T, extra ...plugin.Plugin) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { d.Close() })
-	reg := plugin.NewRegistry(plugintest.NewMemEnabled())
+	reg := plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))
 	nop := richBook(plugintest.WithID("nop")) // a kind without a primary progress key
 	nop.M.Kinds[0].Progress.PrimaryKey = ""
 	for _, p := range append([]plugin.Plugin{richBook(), richBook(plugintest.WithID("book2")), plugintest.TVPlugin(), nop}, extra...) {

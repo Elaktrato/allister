@@ -99,9 +99,21 @@ type env struct {
 
 func newEnv(t *testing.T) *env { return newEnvWith(t, nil) }
 
+// enabledStores gives each user's plugin switches (plugin.NewRegistry).
+type enabledStores = func(userID int64) plugin.EnabledStore
+
+// userStores keeps each user's plugin switches in their own settings, as
+// cmd/allister does.
+func userStores(st *settings.Store) enabledStores {
+	return func(id int64) plugin.EnabledStore { return st.For(id) }
+}
+
+// stores is userStores over the env's settings.
+func (e *env) stores() enabledStores { return userStores(e.setStore) }
+
 // newEnvWith is newEnv with a custom plugin registry (built over the env's
 // settings store). A nil mk gets the default registry holding the real anime plugin.
-func newEnvWith(t *testing.T, mk func(es plugin.EnabledStore) *plugin.Registry) *env {
+func newEnvWith(t *testing.T, mk func(es enabledStores) *plugin.Registry) *env {
 	t.Helper()
 	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
@@ -114,13 +126,13 @@ func newEnvWith(t *testing.T, mk func(es plugin.EnabledStore) *plugin.Registry) 
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	e.now = &now
 	if mk != nil {
-		e.reg = mk(e.set)
+		e.reg = mk(e.stores())
 	} else {
-		e.reg = animeRegistry(t, e.set, e.fp)
+		e.reg = animeRegistry(t, e.stores(), e.fp)
 	}
 	e.libStore = library.New(d, e.reg)
 	e.lib = e.libStore.For(1)
-	fonts := appearance.NewFontStore(d, filepath.Join(filepath.Dir(e.covers), "fonts")).For(1)
+	fonts := appearance.NewFontStore(d, filepath.Join(filepath.Dir(e.covers), "fonts"))
 	e.acc = auth.NewStore(d, settings.New(d), func(id int64) auth.SettingsStore { return settings.New(d).For(id) }, func() time.Time { return *e.now })
 	trusted, err := auth.ParseTrustedProxies("10.0.0.0/8")
 	if err != nil {
@@ -133,8 +145,9 @@ func newEnvWith(t *testing.T, mk func(es plugin.EnabledStore) *plugin.Registry) 
 		ScheduleImport: func(userID int64, pluginID, importerID string) (string, any) {
 			return "scheduled_import", map[string]any{"user_id": userID, "plugin_id": pluginID, "importer_id": importerID}
 		},
-		Registry: e.reg, Library: e.libStore, Appearance: appearance.NewService(e.set, fonts),
-		Access: e.acc, Throttle: auth.NewThrottle(5, 15*time.Minute, func() time.Time { return *e.now }), TrustedProxies: trusted,
+		Registry: e.reg, Library: e.libStore, Appearance: appearance.NewServices(func(id int64) appearance.Store { return e.setStore.For(id) }, fonts),
+		EntryCounts: e.libStore.EntryCounts,
+		Access:      e.acc, Throttle: auth.NewThrottle(5, 15*time.Minute, func() time.Time { return *e.now }), TrustedProxies: trusted,
 	}, func() time.Time { return *e.now })
 	return e
 }

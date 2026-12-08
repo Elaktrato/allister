@@ -42,13 +42,21 @@ type enabler interface {
 // (a replace restore runs).
 var ErrHeld = errors.New("a restore is running")
 
+// ErrStopped is returned by BackupNow, Hold and WriteLocal once the runner
+// has been stopped for good (its user was deleted).
+var ErrStopped = errors.New("the automatic backups of this user have stopped")
+
 // Deps are the runner's collaborators.
 type Deps struct {
 	// UserID is the user whose library the runner backs up; Settings must
 	// be that user's (New refuses anything else).
 	UserID int64
-	// Dir is the local backup folder (BACKUP_DIR).
-	Dir      string
+	// Dir is the local backup folder: BACKUP_DIR for the admin, the user's
+	// folder in it for everyone else (see UserDir).
+	Dir string
+	// Serial, when set, is held around writing each local file (rename
+	// included), so the runners sharing it write one backup at a time.
+	Serial   *sync.Mutex
 	Settings *settings.User
 	// Write writes one universal backup zip of the user's library to w,
 	// stamped now.
@@ -77,11 +85,15 @@ type Runner struct {
 	mu      sync.Mutex
 	running bool            // a local backup is being written (the run lock)
 	held    bool            // Hold holds the run lock (a replace restore)
+	stopped bool            // stopped for good: nothing starts any more
+	writes  int             // WriteLocal calls in progress
+	idle    *sync.Cond      // on mu: signalled when running or writes drop
 	life    context.Context // Run's context, for uploads that outlive a request
 	lastRun time.Time       // the latest start, in case the state could not be stored
 	parts   map[string]int  // .part files WriteLocal is writing now
 	upBusy  bool            // an upload runs
 	upNext  string          // the newest backup waiting for the upload
+	upName  string          // the backup uploading now
 
 	stateMu sync.Mutex // serialises read-modify-write of the stored state
 	uploads sync.WaitGroup
@@ -102,7 +114,30 @@ func New(d Deps) *Runner {
 	if d.Logf == nil {
 		d.Logf = log.Printf
 	}
-	return &Runner{d: d, wake: make(chan struct{}, 1), after: time.After, parts: map[string]int{}}
+	r := &Runner{d: d, wake: make(chan struct{}, 1), after: time.After, parts: map[string]int{}}
+	r.idle = sync.NewCond(&r.mu)
+	return r
+}
+
+// stop stops the runner for good and returns once no local backup is being
+// written any more: afterwards BackupNow, Hold and WriteLocal return
+// ErrStopped and nothing new is written to its folder. It does not wait for
+// an upload; the caller cancels Run's context and waits for that.
+func (r *Runner) stop() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.stopped = true
+	for r.running || r.writes > 0 {
+		r.idle.Wait()
+	}
+}
+
+// setLife sets the context uploads run in before Run does (a runner that
+// is used before its Run starts).
+func (r *Runner) setLife(ctx context.Context) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.life = ctx
 }
 
 func (r *Runner) now() time.Time { return r.d.Now() }
@@ -170,6 +205,8 @@ func (r *Runner) Run(ctx context.Context) {
 			var ok bool
 			at, ok, err = r.next(ctx, set)
 			switch {
+			case err != nil && ctx.Err() != nil:
+				// stopping: the select below returns
 			case err != nil:
 				r.d.Logf("backup: %v", err)
 				timer = r.after(retryDelay)
@@ -250,6 +287,8 @@ func (r *Runner) start() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	switch {
+	case r.stopped:
+		return ErrStopped
 	case r.running:
 		return ErrRunning
 	case r.held:
@@ -267,6 +306,8 @@ func (r *Runner) Hold() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	switch {
+	case r.stopped:
+		return ErrStopped
 	case r.running:
 		return ErrRunning
 	case r.held:
@@ -289,6 +330,7 @@ func (r *Runner) finish() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.running = false
+	r.idle.Broadcast()
 }
 
 // run does one backup under the run lock taken by start and releases the
@@ -306,6 +348,10 @@ func (r *Runner) run(ctx context.Context) error {
 		r.d.Logf("backup: remove unfinished files: %v", err)
 	}
 	name, size, err := r.WriteLocal(ctx, "")
+	if errors.Is(err, ErrStopped) {
+		// stopped for good (the user was deleted): nothing to record
+		return err
+	}
 	if err != nil && ctx.Err() != nil {
 		// cut off by shutdown: not recorded, so the slot runs at the next start
 		r.d.Logf("backup: interrupted: %v", err)
@@ -371,7 +417,9 @@ func (r *Runner) resumeUpload(ctx context.Context) {
 	}
 	st, err := r.d.Settings.BackupState(ctx)
 	if err != nil {
-		r.d.Logf("backup: %v", err)
+		if ctx.Err() == nil { // stopping is no error
+			r.d.Logf("backup: %v", err)
+		}
 		return
 	}
 	name := st.PendingUpload
@@ -425,15 +473,19 @@ func (r *Runner) uploadContext(ctx context.Context) context.Context {
 
 // queueUpload uploads name, one upload at a time: while one runs, name waits
 // and replaces an older backup that is still waiting (only the newest
-// matters).
+// matters). A name that is uploading now or already waiting is ignored.
 func (r *Runner) queueUpload(ctx context.Context, name string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if name == r.upName || name == r.upNext {
+		return
+	}
 	if r.upBusy {
 		r.upNext = name
 		return
 	}
 	r.upBusy = true
+	r.upName = name
 	r.uploads.Add(1)
 	go r.uploadLoop(ctx, name)
 }
@@ -449,9 +501,11 @@ func (r *Runner) uploadLoop(ctx context.Context, name string) {
 		r.upNext = ""
 		if next == "" || ctx.Err() != nil {
 			r.upBusy = false
+			r.upName = ""
 			r.mu.Unlock()
 			return
 		}
+		r.upName = next
 		r.mu.Unlock()
 		name = next
 	}

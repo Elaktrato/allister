@@ -155,7 +155,7 @@ func (s *server) getNotify(w http.ResponseWriter, r *http.Request) {
 	}
 	var p notifyPage
 	if tok := r.URL.Query().Get("done"); tok != "" {
-		if fl, ok := s.flashes.take(s.now(), tok); ok {
+		if fl, ok := s.flashes.take(s.now(), requestUser(r.Context()), tok); ok {
 			p.Notice, p.Error = fl.notice, fl.err
 		}
 	}
@@ -166,7 +166,7 @@ func (s *server) getNotify(w http.ResponseWriter, r *http.Request) {
 // notice (or errMsg) once.
 func (s *server) redirectNotify(w http.ResponseWriter, r *http.Request, notice, errMsg string) {
 	target := "/settings/notify"
-	if tok := s.flashes.put(s.now(), flash{notice: notice, err: errMsg}); tok != "" {
+	if tok := s.flashes.put(s.now(), requestUser(r.Context()), flash{notice: notice, err: errMsg}); tok != "" {
 		target += "?done=" + tok
 	}
 	http.Redirect(w, r, target, http.StatusSeeOther)

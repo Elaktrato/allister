@@ -145,11 +145,12 @@ func (l *Library) finishedWithSequels(ctx context.Context, pluginIDs []string) (
 // enabled one first, else the first installed); "" when none does.
 func (l *Library) targetPlugin(kind, source string) string {
 	found := ""
+	on := l.reg.For(l.userID)
 	for _, m := range l.reg.Manifests() {
 		if !declares(m, kind, source) {
 			continue
 		}
-		if l.reg.IsEnabled(m.ID) {
+		if on.IsEnabled(m.ID) {
 			return m.ID
 		}
 		if found == "" {

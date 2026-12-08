@@ -243,14 +243,14 @@ func TestGoalsHiddenForDisabledPluginOnPages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.reg.SetEnabled(ctx, "tv", false); err != nil {
+	if err := e.reg.For(1).SetEnabled(ctx, "tv", false); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{"/", "/goals", "/stats?period=year"} {
 		mustNotContain(t, e.get(path).Body.String(), `data-goal="`+strconv.FormatInt(g.ID, 10)+`"`)
 	}
 	mustNotContain(t, e.get("/goals").Body.String(), `value="finished:tv"`)
-	if err := e.reg.SetEnabled(ctx, "tv", true); err != nil {
+	if err := e.reg.For(1).SetEnabled(ctx, "tv", true); err != nil {
 		t.Fatal(err)
 	}
 	mustContain(t, e.get("/goals").Body.String(), `data-goal="`+strconv.FormatInt(g.ID, 10)+`"`)

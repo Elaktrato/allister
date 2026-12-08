@@ -38,7 +38,7 @@ func TestBackupCarriesAppearance(t *testing.T) {
 	}
 
 	b := newEnv(t)
-	_, v0 := b.srv.appearance.Stylesheet(context.Background())
+	_, v0 := b.srv.appearances.For(1).Stylesheet(context.Background())
 	rec := b.restoreUpload(t, data)
 	if rec.Code != 200 {
 		t.Fatalf("restore: %d %s", rec.Code, rec.Body.String())

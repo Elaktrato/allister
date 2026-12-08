@@ -1004,7 +1004,7 @@ func TestTitleSortFollowsTheFallbackOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { d.Close() })
-	reg := plugin.NewRegistry(plugintest.NewMemEnabled())
+	reg := plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))
 	ordered := plugintest.TVPlugin()
 	ordered.M.Kinds[0].TitleFallback = []string{"original", "en"}
 	if err := reg.Register(ordered); err != nil {
@@ -1045,7 +1045,7 @@ func TestListAndRowUseTheKindsTitleFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { d.Close() })
-	reg := plugin.NewRegistry(plugintest.NewMemEnabled())
+	reg := plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))
 	ordered := plugintest.TVPlugin()
 	ordered.M.Kinds[0].TitleFallback = []string{"original", "en"}
 	plain := plugintest.TVPlugin(plugintest.WithID("tv2")) // no fallback declared

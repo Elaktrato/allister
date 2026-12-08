@@ -128,7 +128,7 @@ func newGenEnvWith(t *testing.T, fallback, manual bool, tweaks ...func(*pluginte
 	eb.Sources = map[string]plugin.Source{"books": e.pctSrc}
 	eb.Importers = map[string]plugin.Importer{"books-csv": e.pctImp}
 
-	e.reg = plugin.NewRegistry(e.enabled)
+	e.reg = plugin.NewRegistry(e.stores())
 	for _, p := range []plugin.Plugin{bk, tv, eb} {
 		if err := e.reg.Register(p); err != nil {
 			t.Fatal(err)
@@ -509,7 +509,7 @@ func TestRunnerFallbackTitleLanguageAndEmptyTitle(t *testing.T) {
 func TestSubmitRefusesUnknownOrDisabledImporter(t *testing.T) {
 	e := newGenEnv(t)
 	e.bookImp.Result = plugin.ParseResult{Entries: []plugin.ParsedEntry{bookEntry("1", "One", plugin.Planned, 0)}}
-	if err := e.reg.SetEnabled(context.Background(), "tv", false); err != nil {
+	if err := e.reg.For(1).SetEnabled(context.Background(), "tv", false); err != nil {
 		t.Fatal(err)
 	}
 	e.tvImp.Result = plugin.ParseResult{Entries: []plugin.ParsedEntry{{Kind: "show", Title: "S", ExternalIDs: map[string]string{"tvdata": "1"}}}}
@@ -783,7 +783,7 @@ func TestDisablingThePluginPausesARunningImport(t *testing.T) {
 	e := newGenEnv(t)
 	e.bookSrc.Fn = func(_ context.Context, _, _, v string, _ int) (plugin.ItemData, error) {
 		if v == "2" {
-			if err := e.reg.SetEnabled(context.Background(), "book", false); err != nil {
+			if err := e.reg.For(1).SetEnabled(context.Background(), "book", false); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -809,7 +809,7 @@ func TestDisablingThePluginPausesARunningImport(t *testing.T) {
 		t.Fatalf("%d items saved", items)
 	}
 
-	if err := e.reg.SetEnabled(context.Background(), "book", true); err != nil {
+	if err := e.reg.For(1).SetEnabled(context.Background(), "book", true); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.run("book", id); err != nil {
@@ -835,7 +835,7 @@ func TestDisablingThePluginAfterTheLastRowStillFinishes(t *testing.T) {
 	e := newGenEnv(t)
 	e.bookSrc.Fn = func(_ context.Context, _, _, v string, _ int) (plugin.ItemData, error) {
 		if v == "2" {
-			if err := e.reg.SetEnabled(context.Background(), "book", false); err != nil {
+			if err := e.reg.For(1).SetEnabled(context.Background(), "book", false); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -1214,7 +1214,7 @@ func newTitleEnvWith(t *testing.T, searchOnly bool) (*genEnv, *titleSource, *plu
 		bk.M.Sources[0].SupportsLookup, bk.M.Sources[0].ExternalIDTypes = false, nil
 		bk.M.Importers = bk.M.Importers[1:2]
 	}
-	e.reg = plugin.NewRegistry(e.enabled)
+	e.reg = plugin.NewRegistry(e.stores())
 	if err := e.reg.Register(bk); err != nil {
 		t.Fatal(err)
 	}

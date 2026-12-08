@@ -49,7 +49,7 @@ func searchServer(t *testing.T, fp *fakeProvider) (http.Handler, *settings.User)
 	}
 	t.Cleanup(func() { d.Close() })
 	st := settings.New(d).For(1)
-	reg := animeRegistry(t, st, fp)
+	reg := animeRegistry(t, userStores(settings.New(d)), fp)
 	return NewServer(Deps{Settings: settings.New(d), Registry: reg, Library: library.New(d, reg)}), st
 }
 

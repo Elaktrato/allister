@@ -409,3 +409,17 @@ func TestPublicIP(t *testing.T) {
 		}
 	}
 }
+
+func TestStoredType(t *testing.T) {
+	h := strings.Repeat("0a", 32)
+	for name, want := range map[string]string{
+		h + ".jpg": "image/jpeg", h + ".png": "image/png", h + ".webp": "image/webp", h + ".gif": "image/gif", h + ".avif": "image/avif",
+		"": "", h: "", h + ".svg": "", h + ".JPG": "", strings.ToUpper(h) + ".jpg": "", "a.jpg": "", h[2:] + ".jpg": "",
+		"../" + h + ".jpg": "", h + ".jpg/": "", h + ".jpg.png": "", "x" + h + ".jpg": "", h + ".jpg\n": "",
+	} {
+		got, ok := StoredType(name)
+		if got != want || ok != (want != "") {
+			t.Errorf("StoredType(%q) = %q %v, want %q", name, got, ok, want)
+		}
+	}
+}

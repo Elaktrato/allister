@@ -257,3 +257,29 @@ func TestPluginSettingsRefreshLetsOtherJobsIn(t *testing.T) {
 		t.Fatalf("order %v", got)
 	}
 }
+
+// TestMissingKeyHintLinksToOwnForm: a user without a key for a keyed source
+// is told to set it in Settings > Plugins, and that page offers them their
+// own key form (the hint is right for every user, not only the admin); once
+// they set it the hint goes for them alone.
+func TestMissingKeyHintLinksToOwnForm(t *testing.T) {
+	fe, _, c1 := accountsEnv(t)
+	e := fe.env
+	c2 := inviteUser(t, e, c1, "Second")
+	b := e.as(c2, "GET", "/settings/plugins/tv", nil).Body.String()
+	mustContain(t, b, "API key needed", `href="/settings/plugins#source-keys"`)
+	found := false
+	for target, pattern := range postTargets(t, e, e.as(c2, "GET", "/settings/plugins", nil).Body.String()) {
+		if pattern == "POST /settings/plugins/{source}/key" && target == "/settings/plugins/tvdata/key" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("user 2's plugins page has no key form for tvdata")
+	}
+	if rec := e.as(c2, "POST", "/settings/plugins/tvdata/key", url.Values{"key": {"k2"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("user 2's key: %d", rec.Code)
+	}
+	mustNotContain(t, e.as(c2, "GET", "/settings/plugins/tv", nil).Body.String(), "API key needed")
+	mustContain(t, e.as(c1, "GET", "/settings/plugins/tv", nil).Body.String(), "API key needed")
+}

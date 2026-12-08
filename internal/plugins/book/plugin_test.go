@@ -36,7 +36,7 @@ func TestNewProvidesEveryDeclaredSourceImporterAndExporter(t *testing.T) {
 	if gb := p.Source(SourceGoogleBooks).(*googleBooksSource); gb.c.hc.Timeout <= 0 {
 		t.Fatal("Google Books client has no default timeout")
 	}
-	reg := plugin.NewRegistry(plugintest.NewMemEnabled())
+	reg := plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))
 	if err := reg.Register(p); err != nil {
 		t.Fatalf("register: %v", err)
 	}

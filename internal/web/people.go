@@ -55,7 +55,7 @@ func (s *server) getPerson(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m, ok := s.deps.Registry.Manifest(p.PluginID)
-	if !ok || !s.deps.Registry.IsEnabled(p.PluginID) {
+	if !ok || !s.pluginsFor(r.Context()).IsEnabled(p.PluginID) {
 		s.personNotFound(w, r)
 		return
 	}

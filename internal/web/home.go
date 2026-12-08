@@ -89,10 +89,11 @@ func newestFirst(a, b homeEntry) int {
 }
 
 // enabledManifests lists the enabled plugins in registry order.
-func (s *server) enabledManifests() []plugin.Manifest {
+func (s *server) enabledManifests(ctx context.Context) []plugin.Manifest {
 	var out []plugin.Manifest
+	on := s.pluginsFor(ctx)
 	for _, m := range s.deps.Registry.Manifests() {
-		if s.deps.Registry.IsEnabled(m.ID) {
+		if on.IsEnabled(m.ID) {
 			out = append(out, m)
 		}
 	}
@@ -146,7 +147,7 @@ func applyUpNext(rv *rowView, k plugin.KindDef, row library.Row, aired map[int64
 // Settings > Plugins.
 func (s *server) getHome(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	ms := s.enabledManifests()
+	ms := s.enabledManifests(r.Context())
 	if len(ms) == 0 {
 		http.Redirect(w, r, "/settings/plugins", http.StatusSeeOther)
 		return
@@ -224,7 +225,7 @@ func (s *server) getHome(w http.ResponseWriter, r *http.Request) {
 // markHomeSeries adds the series part badge to the cards, per plugin (the
 // list's markSeries works on one manifest's rows).
 func (s *server) markHomeSeries(ctx context.Context, cards []rowView, entries []homeEntry) error {
-	for _, m := range s.enabledManifests() {
+	for _, m := range s.enabledManifests(ctx) {
 		var views []rowView
 		var rows []library.Row
 		var idx []int

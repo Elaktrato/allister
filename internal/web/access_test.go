@@ -147,7 +147,9 @@ func routePath(pattern string) (method, path string) {
 
 func isPublicPattern(pattern string) bool {
 	switch pattern {
-	case "GET /healthz", "GET /static/", "GET /login", "POST /login", "POST /logout", "GET /appearance.css":
+	case "GET /healthz", "GET /static/", "GET /login", "POST /login", "POST /logout", "GET /appearance.css",
+		"GET /invite/{token}", "POST /invite/{token}",
+		"GET /p/{token}", "GET /p/{token}/{plugin}", "GET /p/{token}/covers/{name}":
 		return true
 	}
 	for _, p := range publicPaths {
@@ -303,6 +305,53 @@ func mustRead(t *testing.T, name string) string {
 	return string(b)
 }
 
+// TestPublicPatternsPinned: the guard's public routes are exactly the
+// reviewed list (isPublicPattern); a new public route is a deliberate change
+// to both.
+func TestPublicPatternsPinned(t *testing.T) {
+	e := newEnv(t)
+	want := []string{"GET /healthz", "GET /static/", "GET /appearance.css", "GET /login", "POST /login", "POST /logout",
+		"GET /invite/{token}", "POST /invite/{token}",
+		"GET /p/{token}", "GET /p/{token}/{plugin}", "GET /p/{token}/covers/{name}"}
+	for _, p := range publicPaths {
+		want = append(want, "GET "+p)
+	}
+	if len(publicPatterns) != len(want) {
+		t.Errorf("%d public patterns, want %d: %v", len(publicPatterns), len(want), publicPatterns)
+	}
+	mounted := map[string]bool{}
+	for _, p := range e.srv.mux.patterns {
+		mounted[p] = true
+	}
+	for _, p := range want {
+		if !publicPatterns[p] || !isPublicPattern(p) {
+			t.Errorf("%q is not public", p)
+		}
+		if !mounted[p] && !strings.HasPrefix(p, "GET /static/") {
+			t.Errorf("%q is not mounted", p)
+		}
+	}
+	for p := range publicPatterns {
+		if !isPublicPattern(p) {
+			t.Errorf("unexpected public pattern %q", p)
+		}
+		// the guard answers every other path under /p/ with the link's 404
+		// (linkRefused): exactly the three link routes are link paths
+		_, path, _ := strings.Cut(p, " ")
+		if isLinkPath(path) != strings.HasPrefix(path, "/p/{token}") {
+			t.Errorf("%q: isLinkPath %v", p, isLinkPath(path))
+		}
+	}
+	for path, want := range map[string]bool{
+		"/p": true, "/p/": true, "/P/x": true, "//p/x": true, "/./p/x": true, "/x/../p/x": true, "/p/x/covers/y": true, "/p/x/../../y": true, "/P/x/../../y": true,
+		"/": false, "/pp/x": false, "/u/x": false, "/x/p/y": false, "/covers/x": false, "/login": false,
+	} {
+		if isLinkPath(path) != want {
+			t.Errorf("isLinkPath(%q) = %v, want %v", path, !want, want)
+		}
+	}
+}
+
 // TestPublicPathsStayOpen: in password mode the health check, the icons,
 // the static files, the theme stylesheet and the login page answer without
 // a session and set no cookie.
@@ -321,6 +370,14 @@ func TestPublicPathsStayOpen(t *testing.T) {
 		}
 		if rec.Header().Get("Set-Cookie") != "" {
 			t.Errorf("%s sets a cookie", p)
+		}
+	}
+	// the invite page answers without a session (here: not valid, as
+	// outside Accounts mode every token is), never with the login redirect
+	for _, r := range []*http.Request{htmlReq("/invite/x"), formReq("POST", "/invite/x", url.Values{})} {
+		rec := e.serve(r)
+		if rec.Code != http.StatusNotFound || rec.Header().Get("Location") != "" || rec.Header().Get("Set-Cookie") != "" {
+			t.Errorf("%s /invite/x: %d %v", r.Method, rec.Code, rec.Header())
 		}
 	}
 	body := e.serve(htmlReq("/login")).Body.String()
@@ -455,6 +512,30 @@ func TestUnknownModeFailsClosed(t *testing.T) {
 	}
 	if rec := e.serve(htmlReq("/anime")); rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("unknown mode: %d", rec.Code)
+	}
+}
+
+// TestAccountsModeIsLocked: the Accounts mode is a locked mode for the
+// guard (fail closed): nothing protected is served without a session or a
+// calendar token; a session is served as its user.
+func TestAccountsModeIsLocked(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if err := settings.New(e.d).Set(ctx, "access.mode", auth.ModeAccounts); err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.serve(htmlReq("/anime")); rec.Code != http.StatusSeeOther || !strings.HasPrefix(rec.Header().Get("Location"), "/login") {
+		t.Errorf("no session: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if rec := e.serve(httptest.NewRequest("GET", "/calendar.ics", nil)); rec.Code != http.StatusUnauthorized {
+		t.Errorf("calendar without token: %d", rec.Code)
+	}
+	tok, err := e.acc.CreateSession(ctx, auth.OwnerID, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.serve(withCookie(htmlReq("/anime"), &http.Cookie{Name: sessionCookieName, Value: tok})); rec.Code != http.StatusOK {
+		t.Errorf("with session: %d", rec.Code)
 	}
 }
 

@@ -567,7 +567,7 @@ func TestItemByPluginSourceAcrossKinds(t *testing.T) {
 	comic := two.M.Kinds[0]
 	comic.Key, comic.Label, comic.LabelPlural = "comic", "Comic", "Comics"
 	two.M.Kinds = append(two.M.Kinds, comic)
-	reg := plugin.NewRegistry(plugintest.NewMemEnabled())
+	reg := plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))
 	for _, p := range []plugin.Plugin{two, plugintest.BookPlugin(plugintest.WithID("book2"))} {
 		if err := reg.Register(p); err != nil {
 			t.Fatal(err)
@@ -660,7 +660,7 @@ func TestTextValueReadsAsListAfterTypeChange(t *testing.T) {
 		p := plugintest.BookPlugin()
 		p.M.Kinds[0].Fields = append(p.M.Kinds[0].Fields,
 			plugin.FieldDef{Key: "studio", Label: "Studio", Type: typ, Editable: true, Filterable: true})
-		reg := plugin.NewRegistry(plugintest.NewMemEnabled())
+		reg := plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))
 		if err := reg.Register(p); err != nil {
 			t.Fatal(err)
 		}

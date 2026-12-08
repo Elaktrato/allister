@@ -14,6 +14,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,13 +41,18 @@ const (
 // the health check, the icons and manifest (publicPaths), the static files
 // (CSS, JS, fonts: no user data), the theme stylesheet the login page needs
 // (colours and font names only; the icons already carry the colours) and the
-// login page itself. POST /logout is public too: it only ends the session
+// login page itself, the invite page (its own token decides, see
+// invite.go) and the profile link pages (likewise, see profile.go: GET
+// only, the overview, the read-only lists and the covers those show).
+// POST /logout is public too: it only ends the session
 // the request carries, so an expired one still lands on the login page.
 // Everything else needs a session.
 var publicPatterns = func() map[string]bool {
 	m := map[string]bool{
 		"GET /healthz": true, "GET /static/": true, "GET /appearance.css": true,
 		"GET /login": true, "POST /login": true, "POST /logout": true,
+		"GET /invite/{token}": true, "POST /invite/{token}": true,
+		"GET /p/{token}": true, "GET /p/{token}/{plugin}": true, "GET /p/{token}/covers/{name}": true,
 	}
 	for _, p := range publicPaths {
 		m["GET "+p] = true
@@ -65,9 +71,11 @@ func (s *server) mountAccess(mux *routeMux) {
 	mux.HandleFunc("POST /login", s.postLogin)
 	mux.HandleFunc("POST /logout", s.postLogout)
 	mux.HandleFunc("POST /logout/all", s.postLogoutAll)
+	s.mountInvite(mux)
 }
 
-// accessMode reports whether the instance is in password mode. The mode is
+// accessMode reports whether the instance is locked (Password or Accounts
+// mode). The mode is
 // read on every request (one settings read), so a switch takes effect at
 // once. The read ignores the request's cancellation: a client that has gone
 // away does not change what the instance is. An error (a failed read or an
@@ -128,10 +136,18 @@ func (s *server) guard(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), auth.OwnerID)))
 	}
 	if s.deps.Access == nil {
-		return http.HandlerFunc(asOwner)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if _, pattern := s.mux.Handler(r); s.linkRefused(w, r, pattern) {
+				return
+			}
+			asOwner(w, r)
+		})
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, pattern := s.mux.Handler(r)
+		if s.linkRefused(w, r, pattern) {
+			return
+		}
 		if publicPatterns[pattern] {
 			next.ServeHTTP(w, r)
 			return
@@ -169,6 +185,36 @@ func (s *server) guard(next http.Handler) http.Handler {
 		ctx := context.WithValue(auth.WithUser(r.Context(), uid), sessionCtxKey{}, true)
 		next.ServeHTTP(&privateWriter{ResponseWriter: w}, r.WithContext(ctx))
 	})
+}
+
+// linkRefused answers a request under /p/ that is not exactly one of the
+// profile link's routes with the link's 404 (and its headers), before the
+// mode or a session is looked at: a mangled link (a trailing slash, an extra
+// or empty segment, dot segments, doubled slashes, /P/ in another case, any
+// method but GET and HEAD) is never redirected, neither to the login page
+// with the token in next nor to the cleaned path. It reports whether it
+// answered.
+func (s *server) linkRefused(w http.ResponseWriter, r *http.Request, pattern string) bool {
+	p := r.URL.Path
+	if !isLinkPath(p) {
+		return false
+	}
+	if publicPatterns[pattern] && p == path.Clean(p) {
+		return false
+	}
+	linkHeaders(w)
+	s.profileGone(w, r)
+	return true
+}
+
+// isLinkPath reports whether the (decoded) path p is under the profile
+// link's prefix: its first segment is "p" in any case, as written or once
+// cleaned. Both count: /p/<token>/../../x cleans to /x but still carries
+// the token, and /x/../p/<token> cleans to a link path.
+func isLinkPath(p string) bool {
+	raw, _, _ := strings.Cut(strings.TrimLeft(p, "/"), "/")
+	cleaned, _, _ := strings.Cut(strings.TrimPrefix(path.Clean("/"+p), "/"), "/")
+	return strings.EqualFold(raw, "p") || strings.EqualFold(cleaned, "p")
 }
 
 // sessionCtxKey marks a request the guard let through on a session cookie
@@ -290,6 +336,8 @@ func (s *server) overTLS(r *http.Request) bool {
 type loginView struct {
 	Next  string
 	Error string
+	// Accounts: the page asks for a username as well (Accounts mode).
+	Accounts bool
 }
 
 // renderLogin writes the login page. It is a page of its own (not
@@ -328,16 +376,20 @@ func (s *server) getLogin(w http.ResponseWriter, r *http.Request) {
 		redirect(w, next)
 		return
 	}
-	s.renderLogin(w, r, http.StatusOK, loginView{Next: next})
+	s.renderLogin(w, r, http.StatusOK, loginView{Next: next, Accounts: s.accountsMode(r)})
 }
 
-// postLogin checks the password. The client address may try loginMaxFailures
+// postLogin checks the password (Password mode) or the username and
+// password (Accounts mode: every refusal reads the same, whether the
+// username exists or not). The client address may try loginMaxFailures
 // times per loginWindow; while it waits even the right password is refused.
-// Each attempt is checked and counted in one step (Throttle.Attempt) before
+// Each attempt is checked and counted in one step (Throttle.AttemptAt) before
 // the slow check, so parallel guesses cannot exceed the limit; a success
 // clears the count and replaces the session the browser presented. A failed
 // attempt is logged with the address, never with the password; a throttled
-// address once per wait.
+// address once per wait. The throttle counts by address only, so trying
+// many usernames from one address is limited too; in Accounts mode a
+// success takes back only its own attempt (Throttle.ForgiveAt).
 func (s *server) postLogin(w http.ResponseWriter, r *http.Request) {
 	if locked, ok := s.publicLocked(w, r); !ok {
 		return
@@ -357,21 +409,53 @@ func (s *server) postLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	next := auth.SafeNext(r.PostFormValue("next"))
+	mode, err := s.deps.Access.Mode(context.WithoutCancel(r.Context()))
+	if err != nil {
+		log.Printf("access: %s", logSafe(err))
+		accessUnavailable(w)
+		return
+	}
+	accounts := mode == auth.ModeAccounts
 	addr := auth.ClientAddr(r, s.deps.TrustedProxies)
-	if wait := s.throttle.Attempt(addr); wait > 0 {
+	wait, attemptAt := s.throttle.AttemptAt(addr)
+	if wait > 0 {
 		if s.refusals.first(addr, s.now(), wait) {
 			log.Printf("login: refused from %s: too many failed attempts", logSafe(addr))
 		}
 		w.Header().Set("Retry-After", retryAfter(wait))
-		s.renderLogin(w, r, http.StatusTooManyRequests, loginView{Next: next, Error: tooManyAttempts(wait)})
+		s.renderLogin(w, r, http.StatusTooManyRequests, loginView{Next: next, Error: tooManyAttempts(wait), Accounts: accounts})
 		return
 	}
-	if !s.deps.Access.Check(r.Context(), r.PostFormValue("password")) {
+	uid := auth.OwnerID
+	if accounts {
+		id, err := s.deps.Access.Login(r.Context(), r.PostFormValue("username"), r.PostFormValue("password"))
+		switch {
+		case errors.Is(err, auth.ErrWrongLogin):
+			// the username is not logged either: it may be a password typed
+			// into the wrong field
+			log.Printf("login: wrong username or password from %s", logSafe(addr))
+			s.renderLogin(w, r, http.StatusUnauthorized, loginView{Next: next, Error: "Wrong username or password.", Accounts: true})
+			return
+		case err != nil:
+			s.internalError(w, r, err)
+			return
+		}
+		uid = id
+	} else if !s.deps.Access.Check(r.Context(), r.PostFormValue("password")) {
 		log.Printf("login: wrong password from %s", logSafe(addr))
 		s.renderLogin(w, r, http.StatusUnauthorized, loginView{Next: next, Error: "Wrong password."})
 		return
 	}
-	s.throttle.Reset(addr)
+	if accounts {
+		// a login proves one account's password only: it takes back its
+		// own attempt, while earlier failures stay counted (a user could
+		// otherwise guess at another account, log in as themselves and
+		// start over)
+		s.throttle.ForgiveAt(addr, attemptAt)
+	} else {
+		// the one password is the owner's: knowing it ends the wait
+		s.throttle.Reset(addr)
+	}
 	// the session this browser presented (if any) ends: one login, one session
 	if c, err := r.Cookie(sessionCookieName); err == nil && c.Value != "" && len(c.Value) <= maxCookieLen {
 		if err := s.deps.Access.DeleteSession(r.Context(), c.Value); err != nil {
@@ -379,7 +463,7 @@ func (s *server) postLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	token, err := s.deps.Access.CreateSession(r.Context(), auth.OwnerID, sessionLabel(r.UserAgent()))
+	token, err := s.deps.Access.CreateSession(r.Context(), uid, sessionLabel(r.UserAgent()))
 	if err != nil {
 		s.internalError(w, r, err)
 		return

@@ -243,3 +243,57 @@ func (s *Service) SetScale(ctx context.Context, id string) error {
 	}
 	return s.write(ctx, KeyScale, id)
 }
+
+// Services keeps one cached Service per user, each over that user's
+// settings and fonts, so one user's change never touches another user's
+// stylesheet or its version.
+type Services struct {
+	stores func(userID int64) Store
+	fonts  *FontStore
+
+	mu  sync.Mutex
+	svc map[int64]*Service
+}
+
+// NewServices returns the per-user services. stores gives a user's
+// settings (a nil func, or a nil Store, means the defaults only); fonts is
+// the root font store (nil: uploads are off).
+func NewServices(stores func(userID int64) Store, fonts *FontStore) *Services {
+	return &Services{stores: stores, fonts: fonts, svc: map[int64]*Service{}}
+}
+
+// For returns user userID's service, cached until Forget. No user
+// (userID <= 0) gets an uncached service over the defaults that refuses
+// changes and has no fonts (fail closed).
+func (s *Services) For(userID int64) *Service {
+	if userID <= 0 {
+		return NewService(nil, nil)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if svc, ok := s.svc[userID]; ok {
+		return svc
+	}
+	var st Store
+	if s.stores != nil {
+		st = s.stores(userID)
+	}
+	var fonts *FontStore
+	if s.fonts != nil {
+		fonts = s.fonts.For(userID)
+	}
+	svc := NewService(st, fonts)
+	s.svc[userID] = svc
+	return svc
+}
+
+// Forget drops user userID's cached service (a deleted user); the next For
+// builds a fresh one.
+func (s *Services) Forget(userID int64) {
+	s.mu.Lock()
+	delete(s.svc, userID)
+	s.mu.Unlock()
+}
+
+// Fonts returns the root font store (nil when uploads are off).
+func (s *Services) Fonts() *FontStore { return s.fonts }

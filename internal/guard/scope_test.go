@@ -45,6 +45,7 @@ var crossUserSQL = map[string]string{
 	"internal/appearance/fontstore.go:FontStore.fileReferenced": "a shared font file is removed only when no user references it",
 	"internal/importer/runner.go:reconcile":                     "matches imports with their jobs across users",
 	"internal/importer/runner.go:Runner.importOwner":            "an import_run job learns its import's owner",
+	"internal/library/admin.go:Store.EntryCounts":               "admin counts: entries per user (numbers only)",
 }
 
 // offence is one SQL text that names a user table more often than it
@@ -558,6 +559,7 @@ func TestCrossUserAllowListIsExactlyTheInstanceStatements(t *testing.T) {
 		"internal/db/migrate_00029_user_scope.go",
 		"internal/importer/runner.go:Runner.importOwner",
 		"internal/importer/runner.go:reconcile",
+		"internal/library/admin.go:Store.EntryCounts",
 		"internal/library/library.go:Store.ImageReferenced",
 		"internal/library/upgrades.go:Store.applyProgressUpgrade",
 	}

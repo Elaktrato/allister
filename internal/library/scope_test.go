@@ -515,7 +515,7 @@ func TestUserTwoSeesNoneOfUserOnesItems(t *testing.T) {
 // or name, never by id: TestBackupHoldsOnlyOwnRows and TestRestoreIsPerUser
 // cover them.
 var noIDMethodFiles = map[string]bool{
-	"backup.go": true, "export.go": true, "events.go": true, "fields.go": true, "releases.go": true, "sequels.go": true, "statstime.go": true,
+	"admin.go": true, "backup.go": true, "export.go": true, "events.go": true, "fields.go": true, "releases.go": true, "sequels.go": true, "statstime.go": true,
 	"textcheck.go": true, "upgrades.go": true, "wipe.go": true, "years.go": true,
 }
 

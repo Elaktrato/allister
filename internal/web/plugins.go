@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/allister/allister/internal/auth"
 	"github.com/allister/allister/internal/library"
 	"github.com/allister/allister/internal/plugin"
 )
@@ -71,14 +70,14 @@ func (m muxRegistrar) Handle(pattern string, h http.HandlerFunc) {
 }
 
 // pluginGuard wraps handlers so that they answer the 404 page unless plugin id
-// is enabled at request time. It runs before the handler for every method, so
-// a disabled plugin's POST mutates nothing. The registry is asked once per
-// request (one settings read); nothing is cached, which is fine for a
-// single-user app.
+// is enabled for the request's user at request time. It runs before the
+// handler for every method, so a disabled plugin's POST mutates nothing. The
+// user's switches are read once per request (one settings read); nothing is
+// cached.
 func (s *server) pluginGuard(id string) func(http.HandlerFunc) http.Handler {
 	return func(h http.HandlerFunc) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !s.deps.Registry.IsEnabled(id) {
+			if !s.pluginsFor(r.Context()).IsEnabled(id) {
 				s.errorPage(w, r, http.StatusNotFound, "Not found", "This page does not exist or its plugin is disabled.", "")
 				return
 			}
@@ -123,7 +122,7 @@ func (s *server) itemPluginGuard(h http.HandlerFunc) http.Handler {
 			s.internalError(w, r, err)
 			return
 		}
-		if _, ok := s.deps.Registry.Manifest(pluginID); !ok || !s.deps.Registry.IsEnabled(pluginID) {
+		if _, ok := s.deps.Registry.Manifest(pluginID); !ok || !s.pluginsFor(r.Context()).IsEnabled(pluginID) {
 			s.entryNotFound(w, r)
 			return
 		}
@@ -168,13 +167,14 @@ func (s *server) mountPlugins(mux *routeMux) {
 }
 
 // emptyRegistry is the registry used when Deps.Registry is nil: no plugin,
-// enabled flags in the settings store (when there is one).
+// each user's enabled flags in their settings (when there is a store).
 func emptyRegistry(deps Deps) *plugin.Registry {
-	var store plugin.EnabledStore = defaultEnabled{}
-	if deps.Settings != nil { // the enabled flags are user 1's (phase-1 carry-over)
-		store = deps.Settings.For(auth.OwnerID)
-	}
-	return plugin.NewRegistry(store)
+	return plugin.NewRegistry(func(id int64) plugin.EnabledStore {
+		if deps.Settings == nil {
+			return defaultEnabled{} // never a typed-nil store
+		}
+		return deps.Settings.For(id)
+	})
 }
 
 // defaultEnabled keeps nothing and answers with the manifest default.
@@ -231,8 +231,9 @@ func (s *server) navItems(r *http.Request) navView {
 	if marked == "" {
 		marked = entryOf(r).PluginID
 	}
+	on := s.pluginsFor(r.Context())
 	for _, m := range s.deps.Registry.Manifests() {
-		if !s.deps.Registry.IsEnabled(m.ID) {
+		if !on.IsEnabled(m.ID) {
 			continue
 		}
 		label := m.Name
@@ -284,10 +285,11 @@ type pluginRow struct {
 	ExportLinks []exportLink
 }
 
-func (s *server) pluginRows() []pluginRow {
+func (s *server) pluginRows(ctx context.Context) []pluginRow {
 	var rows []pluginRow
+	on := s.pluginsFor(ctx)
 	for _, m := range s.deps.Registry.Manifests() {
-		row := pluginRow{ID: m.ID, Name: m.Name, Version: m.Version, Enabled: s.deps.Registry.IsEnabled(m.ID), SettingsURL: pluginSettingsURL(m.ID)}
+		row := pluginRow{ID: m.ID, Name: m.Name, Version: m.Version, Enabled: on.IsEnabled(m.ID), SettingsURL: pluginSettingsURL(m.ID)}
 		for _, k := range m.Kinds {
 			row.Kinds = append(row.Kinds, k.Label)
 		}
@@ -331,7 +333,7 @@ func (s *server) postPlugin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "enabled must be 1 or 0", http.StatusBadRequest)
 		return
 	}
-	if err := s.deps.Registry.SetEnabled(r.Context(), id, on); err != nil {
+	if err := s.pluginsFor(r.Context()).SetEnabled(r.Context(), id, on); err != nil {
 		log.Printf("plugins: %v", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return

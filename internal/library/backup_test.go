@@ -219,13 +219,13 @@ func TestRestoreItemRoundTripsIntoEmptyLibrary(t *testing.T) {
 	}
 	// a disabled plugin's item is backed up and restored as data
 	mustSave(t, a.lib, "book2", "book", bookData("x"))
-	if err := a.reg.SetEnabled(bg, "book2", false); err != nil {
+	if err := a.reg.For(1).SetEnabled(bg, "book2", false); err != nil {
 		t.Fatal(err)
 	}
 	before := collect(t, a.lib, 2)
 
 	b := newEnv(t)
-	if err := b.reg.SetEnabled(bg, "book2", false); err != nil {
+	if err := b.reg.For(1).SetEnabled(bg, "book2", false); err != nil {
 		t.Fatal(err)
 	}
 	res := restoreAll(t, b.lib, before, keepCovers)

@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/allister/allister/internal/auth"
 	"github.com/allister/allister/internal/covers"
 	"github.com/allister/allister/internal/settings"
 )
@@ -50,17 +49,10 @@ func SweepImages(ctx context.Context, lock *sync.Mutex, refs ImageRefs, st *sett
 }
 
 // sweepAvailable reports whether Settings > Backup can clean up images for
-// the request user: the sweep and its state are the owner's (phase-1
-// carry-over, see ownerOnly), so other users see no section and get 404.
+// the request user: the sweep is instance-wide (it counts the references of
+// every user), so it is the admin's; other users see no section and get 404.
 func (s *server) sweepAvailable(ctx context.Context) bool {
-	return s.deps.CoversDir != "" && s.deps.Library != nil && s.deps.Settings != nil && requestUser(ctx) == auth.OwnerID
-}
-
-// sweepSettings holds the image sweep's state. The sweep is instance-wide
-// (it counts the references of every user, through the library root), and
-// its state is the owner's like the sweep loop's (phase-1 carry-over).
-func (s *server) sweepSettings() *settings.User {
-	return s.ownerSettings()
+	return s.deps.CoversDir != "" && s.deps.Library != nil && s.deps.Settings != nil && s.isAdmin(ctx)
 }
 
 // cleanupView is the image cleanup section of the backup page.
@@ -77,7 +69,7 @@ func (s *server) fillCleanup(ctx context.Context, p *backupPage) error {
 		return nil
 	}
 	p.Cleanup.Available = true
-	set := s.sweepSettings()
+	set := s.adminSettings()
 	st, err := set.CoverSweep(ctx)
 	if err != nil || st.At.IsZero() {
 		return err
@@ -107,7 +99,7 @@ func (s *server) postBackupCleanup(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	res, err := SweepImages(context.WithoutCancel(r.Context()), s.restoreMu, s.deps.Library, s.sweepSettings(), s.deps.CoversDir, s.now())
+	res, err := SweepImages(context.WithoutCancel(r.Context()), s.restoreMu, s.deps.Library, s.adminSettings(), s.deps.CoversDir, s.now())
 	switch {
 	case errors.Is(err, ErrSweepBusy):
 		s.redirectBackup(w, r, "", "A restore is running. Try again when it has finished.")

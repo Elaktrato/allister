@@ -286,11 +286,12 @@ func (c *sequelRun) count(ctx context.Context, key string) int {
 	return n
 }
 
-// enabledPlugins lists the enabled plugins' ids.
-func (c *SequelChecker) enabledPlugins() []string {
+// enabledPlugins lists the ids of the plugins user userID has enabled.
+func (c *SequelChecker) enabledPlugins(userID int64) []string {
 	var ids []string
+	on := c.d.Plugins.For(userID)
 	for _, m := range c.d.Plugins.Manifests() {
-		if c.d.Plugins.IsEnabled(m.ID) {
+		if on.IsEnabled(m.ID) {
 			ids = append(ids, m.ID)
 		}
 	}
@@ -302,7 +303,7 @@ func (c *SequelChecker) enabledPlugins() []string {
 // were to be queued and none could be, nothing is recorded (an error, so the
 // next tick starts again); a failed single job is logged.
 func (c *sequelRun) start(ctx context.Context) error {
-	ends, err := c.lib.SequelChainEnds(ctx, c.enabledPlugins())
+	ends, err := c.lib.SequelChainEnds(ctx, c.enabledPlugins(c.userID))
 	if err != nil {
 		return err
 	}
@@ -340,17 +341,18 @@ func (c *sequelRun) start(ctx context.Context) error {
 	return c.st.Set(ctx, keySequelStarted, c.d.Now().UTC().Format(time.RFC3339Nano))
 }
 
-// pending counts the user's queued and running jobs of enabled plugins (a
-// disabled plugin's jobs are held by the queue and do not block the run;
-// another user's jobs belong to that user's run).
+// pending counts the user's queued and running jobs of the plugins the user
+// has enabled (a disabled plugin's jobs are held by the queue and do not
+// block the run; another user's jobs belong to that user's run).
 func (c *sequelRun) pending(ctx context.Context) (int, error) {
 	queued, err := c.d.Queued(ctx)
 	if err != nil {
 		return 0, err
 	}
 	n := 0
+	on := c.d.Plugins.For(c.userID)
 	for _, p := range queued {
-		if p.UserID == c.userID && c.d.Plugins.IsEnabled(p.PluginID) {
+		if p.UserID == c.userID && on.IsEnabled(p.PluginID) {
 			n++
 		}
 	}
@@ -398,7 +400,7 @@ func (c *sequelRun) finishIfDone(ctx context.Context, started time.Time) error {
 // that hides adult titles and sequels without an enabled plugin are left
 // out and not recorded.
 func (c *sequelRun) alert(ctx context.Context) (int, error) {
-	enabled := c.enabledPlugins()
+	enabled := c.enabledPlugins(c.userID)
 	manifests := map[string]plugin.Manifest{}
 	for _, m := range c.d.Plugins.Manifests() {
 		manifests[m.ID] = m
