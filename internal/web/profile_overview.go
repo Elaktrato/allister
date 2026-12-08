@@ -41,7 +41,7 @@ type profileCover struct {
 // skipped while it has no visible entry.
 func (s *server) buildProfileOverview(ctx context.Context, sub *profileSubject) (profileOverview, error) {
 	v := profileOverview{Username: sub.owner.Username, Base: sub.base, Own: sub.own, Public: sub.public,
-		Accounts: sub.owner.Accounts, Link: sub.owner.Link != ""}
+		Accounts: sub.owner.Accounts, Link: sub.linkOn}
 	for _, m := range sub.plugins {
 		lang := sub.titleLang(ctx, s, m)
 		for _, k := range m.Kinds {

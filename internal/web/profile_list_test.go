@@ -297,6 +297,33 @@ func TestProfileListPaging(t *testing.T) {
 	mustContain(t, mainOf(t, e.serve(htmlReq(base+"?page=999")).Body.String()), "Showing 101–105 of 105")
 }
 
+// TestProfileListPageClamps: a negative, non-numeric, overflowing or empty
+// page on a profile list answers 200 with page 1 (or the last page), on /p/
+// and on /u/, cards and table.
+func TestProfileListPageClamps(t *testing.T) {
+	e, _, c2 := profileEnv(t)
+	for i := range 105 {
+		e.addFixture(t, "tv", "show", tvShow("s"+idStr(int64(i)), "Show "+idStr(int64(i))), library.Entry{Status: library.Active})
+	}
+	e.profileAccounts(t, auth.OwnerID, true)
+	tok := e.profileLink(t, auth.OwnerID)
+	for base, c := range map[string]*http.Cookie{"/p/" + tok + "/tv": nil, "/u/Owner/tv": c2} {
+		for page, want := range map[string]string{
+			"-1": "Showing 1–100 of", "0": "Showing 1–100 of", "abc": "Showing 1–100 of", "": "Showing 1–100 of",
+			"1.5": "Showing 1–100 of", "99999999999999999999": "Showing 101–", "-99999999999999999999": "Showing 1–100 of",
+		} {
+			for _, view := range []string{"cards", "table"} {
+				target := base + "?" + url.Values{"page": {page}, "view": {view}}.Encode()
+				rec := e.as(c, "GET", target, nil)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("%s: %d", target, rec.Code)
+				}
+				mustContain(t, mainOf(t, rec.Body.String()), want)
+			}
+		}
+	}
+}
+
 func TestProfileListHidesAdultItems(t *testing.T) {
 	ctx := context.Background()
 	e, _, c2 := profileEnv(t, flaggedTV)

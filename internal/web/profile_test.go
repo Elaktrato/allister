@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -462,15 +463,19 @@ func TestProfileHidesAdultItems(t *testing.T) {
 
 // TestProfileOnlyReadsThroughProfileOf: profile code reaches the owner's
 // data only through the subject profileOf builds: it never calls the
-// request user's helpers, and the viewer's settings only for the viewer's
-// display preferences.
+// request user's helpers (libFor, setFor, pluginsFor, appearanceFor), and
+// the viewer's display preferences (the server's titleLang, hideAdult and
+// hiddenField, which read the request user's settings) only behind the
+// viewer guard of (*profileSubject).titleLang and hiddenField: inside
+// `if sub.viewer > 0 { ... }` or as the right side of `sub.viewer > 0 && ...`.
+// Anywhere else, a /p/ page could depend on who is logged in.
 func TestProfileOnlyReadsThroughProfileOf(t *testing.T) {
 	files, err := filepath.Glob("profile*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
 	fset := token.NewFileSet()
-	checked := 0
+	checked, guarded := 0, 0
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
@@ -485,18 +490,32 @@ func TestProfileOnlyReadsThroughProfileOf(t *testing.T) {
 			if !ok || fn.Body == nil {
 				continue
 			}
+			servers := serverNames(fn)
+			subjectMethod := isSubjectMethod(fn) && (fn.Name.Name == "titleLang" || fn.Name.Name == "hiddenField")
+			var stack []ast.Node
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				if n == nil {
+					stack = stack[:len(stack)-1]
+					return true
+				}
+				stack = append(stack, n)
 				sel, ok := n.(*ast.SelectorExpr)
 				if !ok {
 					return true
 				}
 				switch sel.Sel.Name {
-				case "libFor", "pluginsFor", "appearanceFor":
+				case "libFor", "pluginsFor", "appearanceFor", "setFor":
 					t.Errorf("%s:%s calls %s (%s)", name, fn.Name.Name, sel.Sel.Name, fset.Position(sel.Pos()))
-				case "setFor":
-					if fn.Name.Name != "titleLang" && fn.Name.Name != "hiddenField" {
-						t.Errorf("%s:%s calls setFor (%s)", name, fn.Name.Name, fset.Position(sel.Pos()))
+				case "titleLang", "hideAdult", "hiddenField":
+					x, ok := sel.X.(*ast.Ident)
+					if !ok || !servers[x.Name] {
+						return true
 					}
+					if subjectMethod && viewerGuarded(stack) {
+						guarded++
+						return true
+					}
+					t.Errorf("%s:%s calls the viewer's %s outside the viewer branch (%s)", name, fn.Name.Name, sel.Sel.Name, fset.Position(sel.Pos()))
 				}
 				return true
 			})
@@ -505,6 +524,76 @@ func TestProfileOnlyReadsThroughProfileOf(t *testing.T) {
 	if checked < 2 {
 		t.Fatalf("checked only %d files", checked)
 	}
+	if guarded < 2 {
+		t.Fatalf("found only %d guarded viewer calls; the test no longer sees them", guarded)
+	}
+}
+
+// serverNames are the names fn's receiver and parameters of type *server
+// go by.
+func serverNames(fn *ast.FuncDecl) map[string]bool {
+	out := map[string]bool{}
+	var lists []*ast.FieldList
+	if fn.Recv != nil {
+		lists = append(lists, fn.Recv)
+	}
+	lists = append(lists, fn.Type.Params)
+	for _, l := range lists {
+		for _, fld := range l.List {
+			if st, ok := fld.Type.(*ast.StarExpr); ok {
+				if id, ok := st.X.(*ast.Ident); ok && id.Name == "server" {
+					for _, n := range fld.Names {
+						out[n.Name] = true
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+// isSubjectMethod reports whether fn is a method of *profileSubject.
+func isSubjectMethod(fn *ast.FuncDecl) bool {
+	if fn.Recv == nil || len(fn.Recv.List) != 1 {
+		return false
+	}
+	st, ok := fn.Recv.List[0].Type.(*ast.StarExpr)
+	if !ok {
+		return false
+	}
+	id, ok := st.X.(*ast.Ident)
+	return ok && id.Name == "profileSubject"
+}
+
+// isViewerCheck reports whether e is `<x>.viewer > 0`.
+func isViewerCheck(e ast.Expr) bool {
+	b, ok := e.(*ast.BinaryExpr)
+	if !ok || b.Op != token.GTR {
+		return false
+	}
+	sel, ok := b.X.(*ast.SelectorExpr)
+	lit, lok := b.Y.(*ast.BasicLit)
+	return ok && sel.Sel.Name == "viewer" && lok && lit.Value == "0"
+}
+
+// viewerGuarded reports whether the innermost node of stack runs only
+// with a viewer: inside the body of `if <x>.viewer > 0` or on the right of
+// `<x>.viewer > 0 && ...`.
+func viewerGuarded(stack []ast.Node) bool {
+	for i := len(stack) - 2; i >= 0; i-- {
+		child := stack[i+1]
+		switch p := stack[i].(type) {
+		case *ast.IfStmt:
+			if child == p.Body && isViewerCheck(p.Cond) {
+				return true
+			}
+		case *ast.BinaryExpr:
+			if p.Op == token.LAND && child == p.Y && isViewerCheck(p.X) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // TestProfileLibraryIsReadOnly: the owner's library and settings reach
@@ -542,4 +631,18 @@ func TestProfileOverviewOfAnEmptyLibrary(t *testing.T) {
 	b := mainOf(t, rec.Body.String())
 	mustContain(t, b, "Nothing to show yet.", "Second")
 	mustNotContain(t, b, "U1Visible")
+}
+
+// TestProfileSubjectHoldsNoToken: the subject carries only whether the
+// owner's link is on, never the plain token, so no page or log of another
+// user's /u/ profile can reach the secret.
+func TestProfileSubjectHoldsNoToken(t *testing.T) {
+	e := newFixtureEnv(t).env
+	const tok = "secret-token-of-the-owner"
+	for _, viewer := range []int64{0, 2} {
+		sub := e.srv.profileOf(context.Background(), auth.Profile{UserID: auth.OwnerID, Username: "Owner", Link: tok}, viewer, "/u/Owner")
+		if strings.Contains(fmt.Sprintf("%#v", *sub), tok) {
+			t.Errorf("viewer %d: the subject holds the token: %#v", viewer, *sub)
+		}
+	}
 }

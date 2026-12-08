@@ -58,9 +58,13 @@ func (noPrefs) HideAdult(context.Context, string) bool   { return false }
 
 // profileSubject is one profile as one request sees it.
 type profileSubject struct {
+	// owner is the owner's profile without the link token (Link is
+	// always ""): another user's /u/ page must never reach that secret.
 	owner auth.Profile
-	lib   profileLibrary
-	prefs profilePrefs
+	// linkOn: the owner's link is on.
+	linkOn bool
+	lib    profileLibrary
+	prefs  profilePrefs
 	// plugins are the owner's enabled manifests, in registry order.
 	plugins []plugin.Manifest
 	// viewer is the logged-in viewer on /u/ (0 on /p/: a public page never
@@ -80,8 +84,9 @@ type profileSubject struct {
 // library, settings and plugin switches, and it hands them on only behind
 // the read-only interfaces above.
 func (s *server) profileOf(ctx context.Context, owner auth.Profile, viewer int64, base string) *profileSubject {
-	sub := &profileSubject{owner: owner, viewer: viewer, base: base, prefs: noPrefs{},
+	sub := &profileSubject{owner: owner, linkOn: owner.Link != "", viewer: viewer, base: base, prefs: noPrefs{},
 		lib: s.deps.Library.For(owner.UserID)}
+	sub.owner.Link = ""
 	if s.deps.Settings != nil {
 		sub.prefs = s.deps.Settings.For(owner.UserID)
 	}
@@ -248,6 +253,10 @@ func (s *server) linkProfile(w http.ResponseWriter, r *http.Request) (*profileSu
 		return nil, false
 	}
 	tok := r.PathValue("token")
+	// like the guard's access-mode read, the lookup ignores the request's
+	// cancellation: whether a token is valid is the instance's state, not
+	// the client's, and a cancelled read would only turn a valid link into
+	// the "not valid" page
 	owner, ok := s.deps.Access.ProfileByLink(context.WithoutCancel(r.Context()), tok)
 	if !ok {
 		s.profileGone(w, r)

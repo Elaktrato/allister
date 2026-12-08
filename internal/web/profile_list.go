@@ -159,7 +159,7 @@ func (s *server) buildProfileList(ctx context.Context, sub *profileSubject, m pl
 		listView: listView{Heading: k.LabelPlural, Title: sub.owner.Username + " · " + k.LabelPlural, AnyEntries: anyEntries,
 			Total: pg.Total, Filtered: f.narrows(), View: lq.View, EmptyNoun: lowerFirst(k.LabelPlural)},
 		Username: sub.owner.Username, Base: sub.base, Own: sub.own, Public: sub.public,
-		Accounts: sub.owner.Accounts, Link: sub.owner.Link != "",
+		Accounts: sub.owner.Accounts, Link: sub.linkOn,
 		OverviewURL: sub.base, Action: sub.base + "/" + url.PathEscape(m.ID), Status: lq.Status, LinkView: linkView(lq.View),
 		Q: f.Q, Progress: string(f.Progress), Unrated: f.Unrated, Zero: f.Zero,
 		ClearURL: at(lq.Status, lq.View, 1, listFilters{}),
