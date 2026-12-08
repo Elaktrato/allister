@@ -610,6 +610,11 @@ var adminRoutes = map[string]bool{"POST /settings/security/enable": true, "POST 
 // answer 5xx, and user 1's rows stay as they were.
 func walkRoutes(t *testing.T, e *env, f *userOneFixture, who string, serve func(method, target string, form url.Values) *httptest.ResponseRecorder) {
 	t.Helper()
+	// user 1's profile stays private in the walks (both switches off), so
+	// the secretMark check covers /u/ and /p/ too
+	if p, err := e.acc.Profile(context.Background(), auth.OwnerID); err != nil || p.Accounts || p.Link != "" {
+		t.Fatalf("user 1's profile switches are on in the walk: %+v %v", p, err)
+	}
 	before := userOneDump(t, e.d)
 	ids := url.Values{}
 	for _, k := range []string{"id", "item", "ids", "a", "b", "keep", "drop", "items", "parent", "link", "series", "list", "lists", "member", "shown", "goal", "tag", "run"} {
@@ -642,6 +647,13 @@ func walkRoutes(t *testing.T, e *env, f *userOneFixture, who string, serve func(
 		}
 		if adminRoutes[p] && who == "user 2" && rec.Code != http.StatusNotFound {
 			t.Errorf("%s as %s: %d, want 404", p, who, rec.Code)
+		}
+		// /u/Owner while private and the unknown link /p/x: the 404 (a
+		// /u/ route reached without a user: the router's 401)
+		if strings.HasPrefix(path, "/u/") || strings.HasPrefix(path, "/p/") {
+			if rec.Code != http.StatusNotFound && (who != "no user" || !strings.HasPrefix(path, "/u/") || rec.Code != http.StatusUnauthorized) {
+				t.Errorf("%s as %s: %d, want 404", p, who, rec.Code)
+			}
 		}
 		body := strings.ToLower(rec.Body.String() + rec.Header().Get("Location"))
 		if strings.Contains(body, secretMark) {
