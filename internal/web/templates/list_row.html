@@ -6,9 +6,9 @@
     {{else}}<span class="block h-20 w-14 rounded bg-slate-800" aria-hidden="true"></span>{{end}}
   </td>
   <td class="min-w-40 py-2 pr-3">
-    <a href="{{.Href}}" class="font-medium text-indigo-300 hover:underline">{{.Title}}</a>
+    {{if .Href}}<a href="{{.Href}}" class="font-medium text-indigo-300 hover:underline">{{.Title}}</a>{{else}}<span class="font-medium text-indigo-300">{{.Title}}</span>{{end}}
     <div class="mt-1 flex flex-wrap gap-1 text-xs">
-      {{if .Series}}<a href="{{.SeriesHref}}" title="{{if .SeriesSpinOff}}Spin-off {{.SeriesPos}}{{else}}Part {{.SeriesPos}}{{end}} of {{.Series}}" class="rounded bg-slate-800 px-2 py-0.5 text-indigo-300 hover:underline">{{if .SeriesSpinOff}}Spin-off · {{.Series}}{{else}}{{.SeriesPos}} · {{.Series}}{{end}}</a>{{end}}
+      {{if .Series}}{{if .SeriesHref}}<a href="{{.SeriesHref}}" title="{{if .SeriesSpinOff}}Spin-off {{.SeriesPos}}{{else}}Part {{.SeriesPos}}{{end}} of {{.Series}}" class="rounded bg-slate-800 px-2 py-0.5 text-indigo-300 hover:underline">{{if .SeriesSpinOff}}Spin-off · {{.Series}}{{else}}{{.SeriesPos}} · {{.Series}}{{end}}</a>{{else}}<span class="rounded bg-slate-800 px-2 py-0.5 text-indigo-300">{{if .SeriesSpinOff}}Spin-off · {{.Series}}{{else}}{{.SeriesPos}} · {{.Series}}{{end}}</span>{{end}}{{end}}
       {{if .PartialSync}}<span title="Some details are still being downloaded in the background" class="rounded bg-slate-800 px-2 py-0.5 text-amber-300">partially synced</span>{{end}}
       {{if .Unmatched}}<span title="{{.UnmatchedHint}}" class="rounded bg-slate-800 px-2 py-0.5 text-sky-300">unmatched</span>{{end}}
       {{template "repeat_badges" .}}
@@ -19,7 +19,7 @@
   <td class="{{if .Hide}}hidden {{end}}py-2 pr-3 whitespace-nowrap{{template "cell_hide" .Hide}}">
     <span class="inline-flex flex-wrap items-center gap-2">
       {{range $.Progress}}<span>{{if $.ShowLabels}}<span class="text-slate-400">{{.Label}}</span> {{else}}<span class="sr-only">{{.Label}}</span>{{end}}<span>{{.Value}}</span></span>{{end}}
-      {{if $.CanIncrement}}
+      {{if and $.CanIncrement $.IncrementURL}}
       <form method="post" action="{{$.IncrementURL}}" hx-post="{{$.IncrementURL}}" hx-target="closest tr" hx-swap="outerHTML" class="inline">
         <input type="hidden" name="return" value="{{$.Return}}">
         <button type="submit" class="inline-flex min-h-11 min-w-11 items-center justify-center rounded bg-slate-800 px-2 py-0.5 text-sm hover:bg-slate-700 sm:min-h-0 sm:min-w-0" aria-label="{{$.IncrementLabel}}">+1</button>
@@ -34,16 +34,21 @@
   <td class="{{if .Hide}}hidden {{end}}py-2 pr-3 whitespace-nowrap{{template "cell_hide" .Hide}}">{{$.Status}}</td>
   {{- else if eq .Core "updated"}}
   <td class="{{if .Hide}}hidden {{end}}py-2 pr-3 whitespace-nowrap text-slate-400{{template "cell_hide" .Hide}}">{{with $.Updated}}<time datetime="{{.}}">{{.}}</time>{{end}}</td>
+  {{- else if eq .Core "started"}}
+  <td class="{{if .Hide}}hidden {{end}}py-2 pr-3 whitespace-nowrap text-slate-400{{template "cell_hide" .Hide}}">{{with $.Started}}<time datetime="{{.}}">{{.}}</time>{{else}}–{{end}}</td>
+  {{- else if eq .Core "finished"}}
+  <td class="{{if .Hide}}hidden {{end}}py-2 pr-3 whitespace-nowrap text-slate-400{{template "cell_hide" .Hide}}">{{with $.Finished}}<time datetime="{{.}}">{{.}}</time>{{else}}–{{end}}</td>
   {{- else}}
   <td class="{{if .Hide}}hidden {{end}}py-2 pr-3 text-slate-300{{template "cell_hide" .Hide}}">{{.Text}}</td>
   {{- end}}
   {{- end}}
   <td class="py-2 text-right whitespace-nowrap">
-    <a href="{{.EditURL}}" hx-get="{{.EditURL}}" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="mr-2 inline-flex rounded p-1 text-indigo-300 hover:bg-slate-800 hover:text-indigo-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">edit</span></a>
-    <form method="post" action="{{.RemoveURL}}" hx-post="{{.RemoveURL}}" hx-confirm="{{.RemoveConfirm}}" class="inline">
-      <input type="hidden" name="return" value="{{.Return}}">
+    {{with .EditURL}}<a href="{{.}}" hx-get="{{.}}" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="mr-2 inline-flex rounded p-1 text-indigo-300 hover:bg-slate-800 hover:text-indigo-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">edit</span></a>
+    {{end}}{{with .RemoveURL}}<form method="post" action="{{.}}" hx-post="{{.}}" hx-confirm="{{$.RemoveConfirm}}" class="inline">
+      <input type="hidden" name="return" value="{{$.Return}}">
       <button type="submit" aria-label="Remove from list" title="Remove from list" class="rounded p-1 text-red-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">delete</span></button>
     </form>
+    {{- end}}
   </td>
 </tr>
 {{end}}

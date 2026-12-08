@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="en" class="h-full">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Shows list - Allister</title>
+  <link rel="preload" href="/static/material-symbols-outlined-v383.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/appearance.css?v=d22548a8891ba2ca">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=d22548a8891ba2ca">
+  <link rel="icon" sizes="32x32" href="/favicon.ico?v=d22548a8891ba2ca">
+  <link rel="apple-touch-icon" href="/icon-180.png?v=d22548a8891ba2ca">
+  <link rel="manifest" href="/manifest.webmanifest?v=d22548a8891ba2ca">
+  <meta name="theme-color" content="#020617">
+  <script src="/static/htmx.min.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body class="min-h-full bg-slate-950 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] text-slate-100">
+  <a href="#main" class="sr-only rounded-md bg-indigo-600 px-3 py-2 font-medium focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50">Skip to content</a>
+  
+  <header class="border-b border-slate-800 bg-slate-900/70 lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:w-56 lg:overflow-y-auto lg:border-b-0 lg:border-r">
+    
+<div class="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 lg:h-full lg:flex-col lg:flex-nowrap lg:items-stretch lg:gap-0 lg:px-3 lg:py-5">
+  <a href="/" class="flex items-center gap-2 rounded-md px-1 text-lg font-semibold tracking-tight text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:mb-6 lg:px-3"><span class="icon text-indigo-400" aria-hidden="true">collections_bookmark</span><span>Allister</span></a>
+  <nav aria-label="Main" class="flex flex-1 flex-wrap items-center gap-1 lg:flex-col lg:flex-nowrap lg:items-stretch">
+    <ul class="flex flex-wrap gap-1 lg:flex-col">
+      <li><a href="/" class="group flex items-center gap-3 rounded-md px-2.5 py-1.5 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:py-2 lg:px-3 text-slate-400 hover:bg-slate-800/60 hover:text-slate-100"><span class="icon text-slate-500 group-hover:text-slate-300" aria-hidden="true">home</span><span>Home</span></a></li>
+      <li><a href="/anime" class="group flex items-center gap-3 rounded-md px-2.5 py-1.5 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:py-2 lg:px-3 text-slate-400 hover:bg-slate-800/60 hover:text-slate-100"><span class="icon text-slate-500 group-hover:text-slate-300" aria-hidden="true">live_tv</span><span>Anime</span></a></li>
+      <li><a href="/book" class="group flex items-center gap-3 rounded-md px-2.5 py-1.5 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:py-2 lg:px-3 text-slate-400 hover:bg-slate-800/60 hover:text-slate-100"><span class="icon text-slate-500 group-hover:text-slate-300" aria-hidden="true">menu_book</span><span>Books</span></a></li>
+      <li><a href="/tv" aria-current="page" class="group flex items-center gap-3 rounded-md px-2.5 py-1.5 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:py-2 lg:px-3 bg-slate-800 text-white"><span class="icon text-indigo-400" aria-hidden="true">category</span><span>Shows</span></a></li>
+      
+    </ul>
+    <ul aria-label="Lists" class="flex flex-wrap gap-1 lg:mt-3 lg:flex-col lg:border-t lg:border-slate-800 lg:pt-3">
+      <li><a href="/lists" class="group flex items-center gap-3 rounded-md px-2.5 py-1.5 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:py-2 lg:px-3 text-slate-400 hover:bg-slate-800/60 hover:text-slate-100"><span class="icon text-slate-500 group-hover:text-slate-300" aria-hidden="true">list_alt</span><span>Lists</span></a></li>
+      
+      <li><a href="/lists#new-list" class="group flex items-center gap-3 rounded-md px-2.5 py-1.5 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:py-2 lg:pl-6 lg:pr-3 text-slate-400 hover:bg-slate-800/60 hover:text-slate-100"><span class="icon text-slate-500 group-hover:text-slate-300" aria-hidden="true">playlist_add</span><span>New list</span></a></li>
+    </ul>
+    <ul class="ml-auto flex flex-wrap gap-1 lg:mt-auto lg:ml-0 lg:flex-col lg:border-t lg:border-slate-800 lg:pt-3">
+      <li><a href="/stats" class="group flex items-center gap-3 rounded-md px-2.5 py-1.5 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:py-2 lg:px-3 text-slate-400 hover:bg-slate-800/60 hover:text-slate-100"><span class="icon text-slate-500 group-hover:text-slate-300" aria-hidden="true">bar_chart</span><span>Statistics</span></a></li>
+      <li><a href="/calendar" class="group flex items-center gap-3 rounded-md px-2.5 py-1.5 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:py-2 lg:px-3 text-slate-400 hover:bg-slate-800/60 hover:text-slate-100"><span class="icon text-slate-500 group-hover:text-slate-300" aria-hidden="true">calendar_month</span><span>Calendar</span></a></li>
+      <li><a href="/settings" class="group flex items-center gap-3 rounded-md px-2.5 py-1.5 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:py-2 lg:px-3 text-slate-400 hover:bg-slate-800/60 hover:text-slate-100"><span class="icon text-slate-500 group-hover:text-slate-300" aria-hidden="true">settings</span><span>Settings</span></a></li>
+      
+    </ul>
+  </nav>
+</div>
+
+
+  </header>
+  <main id="main" class="min-w-0 px-4 py-6 lg:ml-56 lg:px-8 lg:py-8">
+    <div class="mx-auto max-w-6xl">
+      
+<div class="mb-5 flex flex-wrap items-center gap-x-4 gap-y-3">
+  <h1 class="text-3xl font-semibold">Shows</h1>
+  <div class="ml-auto flex flex-wrap items-center gap-2">
+    <span class="flex overflow-hidden rounded-md border border-slate-700" role="group" aria-label="View">
+  <a href="/tv?view=cards" aria-current="true" title="Card view" class="px-2.5 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 bg-slate-700 text-white"><span class="icon text-[1.125rem]" aria-hidden="true">grid_view</span><span class="sr-only">Card view</span></a>
+  <a href="/tv?view=table" title="Table view" class="px-2.5 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 text-slate-400 hover:bg-slate-800 hover:text-slate-200"><span class="icon text-[1.125rem]" aria-hidden="true">table_view</span><span class="sr-only">Table view</span></a>
+</span>
+    
+    <a href="/tv/manual/new" class="inline-flex items-center gap-1.5 rounded-md px-2.5 py-2 text-sm text-slate-300 hover:bg-slate-800 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">edit_note</span><span>Add manually</span></a>
+    <a href="/tv/search" class="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 py-2 pl-2.5 pr-3.5 text-sm font-medium text-white hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"><span class="icon text-[1.125rem]" aria-hidden="true">add</span><span>Add show</span></a>
+  </div>
+</div>
+
+<nav aria-label="Kinds" class="mb-3 flex flex-wrap gap-2">
+  
+  <a href="/tv?view=cards" aria-current="true" class="rounded px-3 py-1 text-sm bg-slate-700 font-medium">All</a>
+  
+  <a href="/tv?tab=series&amp;view=cards" class="rounded px-3 py-1 text-sm bg-slate-900 hover:bg-slate-800">Series</a>
+  
+</nav>
+
+
+<nav id="list-tabs" aria-label="List status" class="mb-4 flex flex-wrap gap-x-1 border-b border-slate-800">
+  
+  <a href="/tv?status=all&amp;view=cards" aria-current="true" class="-mb-px inline-flex items-center border-b-2 px-3 py-2 text-sm hover:bg-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 border-slate-600 bg-slate-900 text-slate-300">All (4)</a>
+  
+  <a href="/tv?status=active&amp;view=cards" class="-mb-px inline-flex items-center border-b-2 px-3 py-2 text-sm hover:bg-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 border-transparent text-indigo-300">Watching (2)</a>
+  
+  <a href="/tv?status=completed&amp;view=cards" class="-mb-px inline-flex items-center border-b-2 px-3 py-2 text-sm hover:bg-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 border-transparent text-emerald-400">Watched (1)</a>
+  
+  <a href="/tv?status=planned&amp;view=cards" class="-mb-px inline-flex items-center border-b-2 px-3 py-2 text-sm hover:bg-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 border-transparent text-slate-400">Planned (1)</a>
+  
+  <a href="/tv?status=paused&amp;view=cards" class="-mb-px inline-flex items-center border-b-2 px-3 py-2 text-sm hover:bg-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 border-transparent text-amber-300">Paused (0)</a>
+  
+  <a href="/tv?status=dropped&amp;view=cards" class="-mb-px inline-flex items-center border-b-2 px-3 py-2 text-sm hover:bg-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 border-transparent text-red-300">Dropped (0)</a>
+  
+</nav>
+
+<p class="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+  
+  <a href="/tv/attention" class="text-indigo-300 hover:underline">Needs attention (6)</a>
+</p>
+
+<form id="list-filter" method="get" action="/tv" role="search" aria-label="Search and filter the list"
+  hx-get="/tv" hx-trigger="keyup changed delay:300ms, change" hx-target="#list-rows" hx-push-url="true" hx-sync="this:replace"
+  class="relative mb-5 text-sm">
+  
+  
+  <input type="hidden" name="view" value="cards">
+  
+  <div class="pr-32">
+    <label class="relative block">
+      <span class="sr-only">Search titles</span>
+      <span class="icon pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" aria-hidden="true">search</span>
+      <input type="search" name="q" value="" maxlength="200" autocomplete="off" placeholder="Search titles in any language"
+        class="h-10 w-full rounded-md border border-slate-700 bg-slate-900 pl-10 pr-3 text-base placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 sm:text-sm">
+    </label>
+  </div>
+  
+  <fieldset id="filter-sort-control" class="mt-4 flex flex-wrap items-center gap-2"><legend class="sr-only">Sort by</legend>
+  <select id="filter-sort-select" name="sort" aria-label="Sort by" class="rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"><option value="updated" selected>Recently updated</option><option value="title">Title</option><option value="rating">Score</option><option value="progress">Progress</option><option value="year">Year</option></select>
+  <button type="submit" id="filter-dir-toggle" name="dir" value="asc" aria-label="Sort ascending" title="Sort ascending" class="rounded-md border border-slate-700 bg-slate-950 p-1.5 text-slate-300 hover:bg-slate-800 hover:text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">arrow_downward</span></button>
+</fieldset>
+  
+  <details id="filter-panel" class="group">
+    <summary class="absolute right-0 top-0 flex h-10 w-[7.5rem] cursor-pointer list-none items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-2 font-medium text-slate-200 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 group-open:border-indigo-500 group-open:bg-slate-800 [&::-webkit-details-marker]:hidden">
+      <span class="icon" aria-hidden="true">filter_list</span><span>Filters</span><span id="filter-count"></span>
+    </summary>
+    <div class="mt-3 rounded-lg border border-slate-800 bg-slate-900 p-4">
+      <div class="flex flex-wrap items-end gap-4">
+        
+        
+        <fieldset class="flex flex-col gap-1"><legend class="mb-1 text-slate-400">Year</legend>
+          <span class="flex items-center gap-1">
+            <input type="number" name="f.year.from" value="" aria-label="Year from" step="any" class="w-28 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+            <span aria-hidden="true">–</span>
+            <input type="number" name="f.year.to" value="" aria-label="Year to" step="any" class="w-28 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+          </span></fieldset>
+        
+        
+      </div>
+      <div class="mt-4 flex flex-wrap items-start gap-4">
+        
+<fieldset class="flex flex-col gap-1"><legend class="mb-1 text-slate-400">Genres</legend>
+  <select id="filter-genre-select" name="genre" multiple size="6" aria-label="Genres" class="min-w-40 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+    
+  </select>
+  
+  <select name="genre_mode" aria-label="Genres: match" class="rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+    <option value="any" selected>Any of these</option>
+    <option value="all">All of these</option>
+  </select>
+  
+</fieldset>
+
+        
+<fieldset class="flex flex-col gap-1"><legend class="mb-1 text-slate-400">Tags</legend>
+  <select id="filter-tag-select" name="tag" multiple size="6" aria-label="Tags" class="min-w-40 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+    
+  </select>
+  
+  <select name="tag_mode" aria-label="Tags: match" class="rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+    <option value="any" selected>Any of these</option>
+    <option value="all">All of these</option>
+  </select>
+  
+</fieldset>
+
+        
+        <label class="flex flex-col gap-1"><span class="text-slate-400">Progress</span>
+          <select name="progress" class="rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+            <option value="" selected>Any</option><option value="not_started">Not started</option><option value="in_progress">In progress</option><option value="finished">Finished</option>
+          </select></label>
+        <fieldset class="flex flex-col gap-1"><legend class="mb-1 text-slate-400">Score</legend>
+          <span class="flex items-center gap-1">
+            <input type="number" name="rmin" value="" min="0" max="10" step="1" aria-label="Score from" class="w-20 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+            <span aria-hidden="true">–</span>
+            <input type="number" name="rmax" value="" min="0" max="10" step="1" aria-label="Score to" class="w-20 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+          </span>
+          <label class="flex items-center gap-2"><input type="checkbox" name="unrated" value="1"> Unrated</label>
+          <label class="flex items-center gap-2"><input type="checkbox" name="zero" value="1"> Scored 0</label>
+          <span class="max-w-48 text-xs text-slate-500">Rows matching any checked score choice are shown.</span>
+        </fieldset>
+        
+        
+        
+        <fieldset class="flex flex-col gap-1"><legend class="mb-1 text-slate-400">Show only</legend>
+          <label class="flex items-center gap-2"><input type="checkbox" name="unmatched" value="1"> Unmatched</label>
+          <label class="flex items-center gap-2"><input type="checkbox" name="partial" value="1"> Partially synced</label>
+        </fieldset>
+      </div>
+      <div class="mt-4 flex items-center gap-4 border-t border-slate-800 pt-4">
+        <button type="submit" class="rounded-md bg-indigo-600 px-3 py-1.5 font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Apply</button>
+        <span id="filter-clear"></span>
+      </div>
+    </div>
+  </details>
+  
+  <div class="mt-3">
+    <button type="submit" formaction="/tv/pick" hx-get="/tv/pick" hx-include="#list-filter" hx-target="#pick-result" hx-swap="innerHTML" hx-push-url="false" hx-sync="this:replace" class="inline-flex items-center gap-1.5 rounded-md border border-slate-700 px-3 py-1.5 font-medium text-slate-200 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">casino</span><span>Pick one</span></button>
+  </div>
+</form>
+
+<div id="pick-result" aria-live="polite"></div>
+
+<div id="list-rows" hx-history="false">
+
+
+
+
+<div hidden data-bulk-state data-bulk-total="4" data-bulk-list="status=all&amp;view=cards"></div>
+
+<p hidden data-bulk-reveal class="mb-3 text-sm text-slate-300"><label><input type="checkbox" data-bulk-page-all class="h-4 w-4 accent-indigo-500"> Select all loaded</label></p>
+<div data-cards class="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+  
+<div data-card class="relative aspect-[2/3] overflow-hidden rounded-lg bg-slate-800">
+  <span class="absolute inset-0 flex items-center justify-center bg-slate-800" aria-hidden="true"><span class="icon text-[2rem] text-slate-500" aria-hidden="true">image</span></span>
+  <label class="absolute top-0 left-0 p-2"><input type="checkbox" name="ids" value="4" form="bulk-form" data-bulk-row class="h-4 w-4 accent-indigo-500"><span class="sr-only">Select Solo Show</span></label>
+  
+  
+  <span class="absolute right-0 top-0 h-0 w-0 border-l-[1.5rem] border-t-[1.5rem] border-l-transparent border-t-indigo-500" title="Watching"><span class="sr-only">Watching</span></span>
+  <div class="absolute inset-x-0 bottom-0 bg-slate-950/90 p-2.5">
+    <a href="/tv/tvdata/solo" class="line-clamp-2 text-sm font-medium leading-snug text-white hover:underline">Solo Show</a>
+    
+    
+    
+    <div class="mt-1 flex items-center justify-between gap-2 text-xs text-slate-300">
+      <span class="min-w-0"><span><span class="sr-only">Episode</span> 0 / ?</span></span>
+      <span class="flex shrink-0 items-center gap-1">
+        <a href="/list/4/edit?return=%2Ftv%3Fview%3Dcards" hx-get="/list/4/edit?return=%2Ftv%3Fview%3Dcards" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="rounded bg-slate-800/80 p-1 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1rem]" aria-hidden="true">edit</span></a>
+        
+        <form method="post" action="/list/4/increment" hx-post="/list/4/increment" hx-target="closest [data-card]" hx-swap="outerHTML" class="inline shrink-0">
+          <input type="hidden" name="return" value="/tv?view=cards">
+          <input type="hidden" name="view" value="cards">
+          <button type="submit" class="inline-flex min-h-11 min-w-11 items-center justify-center rounded bg-slate-800/80 px-2 py-0.5 text-sm hover:bg-slate-700 focus:outline-none sm:min-h-0 sm:min-w-0 focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label="Add one episode to Solo Show">+1</button>
+        </form>
+        
+        
+      </span>
+    </div>
+  </div>
+  
+</div>
+
+<div data-card class="relative aspect-[2/3] overflow-hidden rounded-lg bg-slate-800">
+  <span class="absolute inset-0 flex items-center justify-center bg-slate-800" aria-hidden="true"><span class="icon text-[2rem] text-slate-500" aria-hidden="true">image</span></span>
+  <label class="absolute top-0 left-0 p-2"><input type="checkbox" name="ids" value="3" form="bulk-form" data-bulk-row class="h-4 w-4 accent-indigo-500"><span class="sr-only">Select Show 3Saga</span></label>
+  
+  
+  <span class="absolute right-0 top-0 h-0 w-0 border-l-[1.5rem] border-t-[1.5rem] border-l-transparent border-t-indigo-500" title="Watching"><span class="sr-only">Watching</span></span>
+  <div class="absolute inset-x-0 bottom-0 bg-slate-950/90 p-2.5">
+    <a href="/tv/tvdata/3Saga" class="line-clamp-2 text-sm font-medium leading-snug text-white hover:underline">Show 3Saga</a>
+    
+    <a href="/tvNORM" title="Part 3 of Saga" class="mt-1 inline-block max-w-full truncate rounded bg-slate-800 px-1.5 text-xs text-indigo-300 hover:underline">3 · Saga</a>
+    
+    <div class="mt-1 flex items-center justify-between gap-2 text-xs text-slate-300">
+      <span class="min-w-0"><span><span class="sr-only">Episode</span> 0 / ?</span></span>
+      <span class="flex shrink-0 items-center gap-1">
+        <a href="/list/3/edit?return=%2Ftv%3Fview%3Dcards" hx-get="/list/3/edit?return=%2Ftv%3Fview%3Dcards" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="rounded bg-slate-800/80 p-1 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1rem]" aria-hidden="true">edit</span></a>
+        
+        <form method="post" action="/list/3/increment" hx-post="/list/3/increment" hx-target="closest [data-card]" hx-swap="outerHTML" class="inline shrink-0">
+          <input type="hidden" name="return" value="/tv?view=cards">
+          <input type="hidden" name="view" value="cards">
+          <button type="submit" class="inline-flex min-h-11 min-w-11 items-center justify-center rounded bg-slate-800/80 px-2 py-0.5 text-sm hover:bg-slate-700 focus:outline-none sm:min-h-0 sm:min-w-0 focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label="Add one episode to Show 3Saga">+1</button>
+        </form>
+        
+        
+      </span>
+    </div>
+  </div>
+  
+</div>
+
+<div data-card class="relative aspect-[2/3] overflow-hidden rounded-lg bg-slate-800">
+  <span class="absolute inset-0 flex items-center justify-center bg-slate-800" aria-hidden="true"><span class="icon text-[2rem] text-slate-500" aria-hidden="true">image</span></span>
+  <label class="absolute top-0 left-0 p-2"><input type="checkbox" name="ids" value="2" form="bulk-form" data-bulk-row class="h-4 w-4 accent-indigo-500"><span class="sr-only">Select Show 2Saga</span></label>
+  
+  
+  <span class="absolute right-0 top-0 h-0 w-0 border-l-[1.5rem] border-t-[1.5rem] border-l-transparent border-t-slate-600" title="Planned"><span class="sr-only">Planned</span></span>
+  <div class="absolute inset-x-0 bottom-0 bg-slate-950/90 p-2.5">
+    <a href="/tv/tvdata/2Saga" class="line-clamp-2 text-sm font-medium leading-snug text-white hover:underline">Show 2Saga</a>
+    
+    <a href="/tvNORM" title="Part 2 of Saga" class="mt-1 inline-block max-w-full truncate rounded bg-slate-800 px-1.5 text-xs text-indigo-300 hover:underline">2 · Saga</a>
+    
+    <div class="mt-1 flex items-center justify-between gap-2 text-xs text-slate-300">
+      <span class="min-w-0"><span><span class="sr-only">Episode</span> 0 / ?</span></span>
+      <span class="flex shrink-0 items-center gap-1">
+        <a href="/list/2/edit?return=%2Ftv%3Fview%3Dcards" hx-get="/list/2/edit?return=%2Ftv%3Fview%3Dcards" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="rounded bg-slate-800/80 p-1 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1rem]" aria-hidden="true">edit</span></a>
+        
+        <form method="post" action="/list/2/increment" hx-post="/list/2/increment" hx-target="closest [data-card]" hx-swap="outerHTML" class="inline shrink-0">
+          <input type="hidden" name="return" value="/tv?view=cards">
+          <input type="hidden" name="view" value="cards">
+          <button type="submit" class="inline-flex min-h-11 min-w-11 items-center justify-center rounded bg-slate-800/80 px-2 py-0.5 text-sm hover:bg-slate-700 focus:outline-none sm:min-h-0 sm:min-w-0 focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label="Add one episode to Show 2Saga">+1</button>
+        </form>
+        
+        
+      </span>
+    </div>
+  </div>
+  
+</div>
+
+<div data-card class="relative aspect-[2/3] overflow-hidden rounded-lg bg-slate-800">
+  <span class="absolute inset-0 flex items-center justify-center bg-slate-800" aria-hidden="true"><span class="icon text-[2rem] text-slate-500" aria-hidden="true">image</span></span>
+  <label class="absolute top-0 left-0 p-2"><input type="checkbox" name="ids" value="1" form="bulk-form" data-bulk-row class="h-4 w-4 accent-indigo-500"><span class="sr-only">Select Show 1Saga</span></label>
+  
+  
+  <span class="absolute right-0 top-0 h-0 w-0 border-l-[1.5rem] border-t-[1.5rem] border-l-transparent border-t-emerald-500" title="Watched"><span class="sr-only">Watched</span></span>
+  <div class="absolute inset-x-0 bottom-0 bg-slate-950/90 p-2.5">
+    <a href="/tv/tvdata/1Saga" class="line-clamp-2 text-sm font-medium leading-snug text-white hover:underline">Show 1Saga</a>
+    
+    <a href="/tvNORM" title="Part 1 of Saga" class="mt-1 inline-block max-w-full truncate rounded bg-slate-800 px-1.5 text-xs text-indigo-300 hover:underline">1 · Saga</a>
+    
+    <div class="mt-1 flex items-center justify-between gap-2 text-xs text-slate-300">
+      <span class="min-w-0"><span><span class="sr-only">Episode</span> 0 / ?</span></span>
+      <span class="flex shrink-0 items-center gap-1">
+        <a href="/list/1/edit?return=%2Ftv%3Fview%3Dcards" hx-get="/list/1/edit?return=%2Ftv%3Fview%3Dcards" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="rounded bg-slate-800/80 p-1 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1rem]" aria-hidden="true">edit</span></a>
+        
+        <form method="post" action="/list/1/increment" hx-post="/list/1/increment" hx-target="closest [data-card]" hx-swap="outerHTML" class="inline shrink-0">
+          <input type="hidden" name="return" value="/tv?view=cards">
+          <input type="hidden" name="view" value="cards">
+          <button type="submit" class="inline-flex min-h-11 min-w-11 items-center justify-center rounded bg-slate-800/80 px-2 py-0.5 text-sm hover:bg-slate-700 focus:outline-none sm:min-h-0 sm:min-w-0 focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label="Add one episode to Show 1Saga">+1</button>
+        </form>
+        
+        
+      </span>
+    </div>
+  </div>
+  
+</div>
+
+  
+</div>
+
+
+<div class="mt-4 flex items-center justify-between text-sm text-slate-400">
+  <p>Showing 1–4 of 4</p>
+  <p class="flex gap-4">
+    
+    
+  </p>
+</div>
+
+
+
+</div>
+
+<form id="bulk-form" method="post" action="/tv/bulk" data-bulk-bar data-bulk-total="4" data-float-class="fixed inset-x-0 bottom-0 z-50 pb-[max(0.75rem,env(safe-area-inset-bottom))]" class="mt-4 rounded-lg border border-slate-700 bg-slate-950 p-3">
+  <input type="hidden" name="list" value="status=all&amp;view=cards" data-bulk-list>
+  <input type="hidden" name="scope" value="ids" data-bulk-scope>
+  <div class="flex flex-wrap items-center gap-3 text-sm">
+    <span data-bulk-count class="font-medium">Tick entries, then choose what to change.</span>
+    <button type="button" hidden data-bulk-all-matching class="text-indigo-300 underline">Select all 4 matching</button>
+    
+<label class="flex items-center gap-2"><span>Action</span>
+  <select name="action" data-bulk-action class="rounded border border-slate-700 bg-slate-950 px-3 py-2">
+    <option value="">Choose…</option>
+    <option value="status">Set status</option><option value="tags">Add or remove tags</option><option value="series">Add to series</option><option value="remove">Remove from library</option>
+  </select>
+</label>
+<span data-bulk-for="status"><label>Status
+  <select name="to_status" class="rounded border border-slate-700 bg-slate-950 px-3 py-2">
+    <option value="">Choose…</option>
+    <option value="planned">Planned</option><option value="active">Watching</option><option value="paused">Paused</option><option value="completed">Watched</option><option value="dropped">Dropped</option>
+  </select></label></span>
+
+<span data-bulk-for="tags"><label>Add tags
+  <input type="text" name="add_tags" value="" maxlength="1000" placeholder="comma separated" autocomplete="off" class="rounded border border-slate-700 bg-slate-950 px-3 py-2"></label>
+  <label>Remove tags
+  <input type="text" name="remove_tags" value="" maxlength="1000" placeholder="comma separated" autocomplete="off" class="rounded border border-slate-700 bg-slate-950 px-3 py-2"></label></span>
+<span data-bulk-for="series"><label>Series
+  <select name="to_series" class="rounded border border-slate-700 bg-slate-950 px-3 py-2">
+    <option value="">Choose…</option>
+    <option value="1">Saga</option>
+  </select></label></span>
+
+    <button type="submit" class="rounded bg-indigo-600 px-4 py-2 font-medium hover:bg-indigo-500">Apply</button>
+  </div>
+</form>
+
+<div id="dialog-slot" data-swap-statuses="409 422 502 503"></div>
+
+    </div>
+  </main>
+</body>
+</html>

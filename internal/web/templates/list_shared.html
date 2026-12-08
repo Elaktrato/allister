@@ -1,0 +1,37 @@
+{{/* Template pieces the list pages share (the owner's lists and the read-only profile lists). */}}
+{{/* the view switch: plain links (a view switch is rare), the current one marked */}}
+{{define "view_toggle"}}<span class="flex overflow-hidden rounded-md border border-slate-700" role="group" aria-label="View">
+  <a href="{{.ViewCardsURL}}"{{if eq .View "cards"}} aria-current="true"{{end}} title="Card view" class="px-2.5 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500{{if eq .View "cards"}} bg-slate-700 text-white{{else}} text-slate-400 hover:bg-slate-800 hover:text-slate-200{{end}}"><span class="icon text-[1.125rem]" aria-hidden="true">grid_view</span><span class="sr-only">Card view</span></a>
+  <a href="{{.ViewTableURL}}"{{if eq .View "table"}} aria-current="true"{{end}} title="Table view" class="px-2.5 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500{{if eq .View "table"}} bg-slate-700 text-white{{else}} text-slate-400 hover:bg-slate-800 hover:text-slate-200{{end}}"><span class="icon text-[1.125rem]" aria-hidden="true">table_view</span><span class="sr-only">Table view</span></a>
+</span>{{end}}
+
+{{define "list_tabs"}}
+<nav id="list-tabs" aria-label="List status" class="mb-4 flex flex-wrap gap-x-1 border-b border-slate-800"{{if .TabsOOB}} hx-swap-oob="true"{{end}}>
+  {{range .Tabs}}
+  <a href="{{.Href}}"{{if .Current}} aria-current="true"{{end}} class="-mb-px inline-flex items-center border-b-2 px-3 py-2 text-sm hover:bg-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 {{template "status_tab" .}}">{{.Label}} ({{.Count}})</a>
+  {{end}}
+</nav>
+{{end}}
+
+{{/* a status tab: its colour marks the tab, the current one sits on the
+     strip's rule with a coloured underline and the surface tint */}}
+{{define "status_tab"}}{{if .Current}}{{if eq .Status "active"}}border-indigo-500 bg-slate-900 text-indigo-300{{else if eq .Status "completed"}}border-emerald-500 bg-slate-900 text-emerald-400{{else if eq .Status "paused"}}border-amber-700 bg-slate-900 text-amber-300{{else if eq .Status "dropped"}}border-rose-500 bg-slate-900 text-red-300{{else}}border-slate-600 bg-slate-900 text-slate-300{{end}}{{else}}border-transparent {{template "status_tone" .Status}}{{end}}{{end}}
+
+{{/* under the rows: in pages mode the pager; in scroll mode, while the
+     list has more than one page, the total (the next rows come with the
+     sentinel at the end of the rows) and Previous when a page after the
+     first was opened directly (no JavaScript) */}}
+{{define "list_pager"}}
+<div class="mt-4 flex items-center justify-between text-sm text-slate-400">
+  {{if and .Scroll (or .PrevURL .NextURL)}}<p>{{.Total}} in total</p>
+  <p class="flex gap-4">{{if .PrevURL}}<a href="{{.PrevURL}}" class="text-indigo-300 hover:underline">Previous</a>{{end}}</p>
+  {{else}}<p>Showing {{.From}}–{{.To}} of {{.Total}}</p>
+  <p class="flex gap-4">
+    {{if .PrevURL}}<a href="{{.PrevURL}}" class="text-indigo-300 hover:underline">Previous</a>{{end}}
+    {{if .NextURL}}<a href="{{.NextURL}}" class="text-indigo-300 hover:underline">Next</a>{{end}}
+  </p>{{end}}
+</div>
+{{end}}
+
+{{/* the screen width a hidden column shows from ("sm", "md" or "lg"; with "hidden" in front) */}}
+{{define "cell_hide"}}{{if eq . "sm"}} sm:table-cell{{else if eq . "md"}} md:table-cell{{else if eq . "lg"}} lg:table-cell{{end}}{{end}}

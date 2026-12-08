@@ -4,8 +4,12 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -976,4 +980,56 @@ func TestEmptyListHintLinksManualOnlyWhenMounted(t *testing.T) {
 	d := e.get("/tv?status=dropped&view=table").Body.String()
 	mustContain(t, d, "Nothing here yet")
 	mustNotContain(t, d, "Your list is empty")
+}
+
+// ownerPages renders the owner's list, card, +1 and home pages of a fixed
+// fixture (with the volatile parts, dates and series ids, normalised).
+func ownerPages(t *testing.T) map[string]string {
+	t.Helper()
+	fe := newFixtureEnv(t)
+	_, ids := fe.tvSeries(t, "Saga")
+	fe.addFixture(t, "tv", "show", tvShow("solo", "Solo Show"), library.Entry{Status: library.Active})
+	norm := regexp.MustCompile(`\d{4}-\d{2}-\d{2}|/series/[A-Za-z0-9_-]+`)
+	page := func(rec *httptest.ResponseRecorder) string {
+		if rec.Code != http.StatusOK {
+			t.Fatalf("code %d", rec.Code)
+		}
+		return norm.ReplaceAllString(rec.Body.String(), "NORM")
+	}
+	out := map[string]string{
+		"table":    page(fe.get("/tv?view=table")),
+		"cards":    page(fe.get("/tv?view=cards")),
+		"home":     page(fe.get("/")),
+		"inc-row":  page(fe.do("POST", "/list/"+idStr(ids[1])+"/increment", url.Values{"return": {"/tv"}}, true)),
+		"inc-card": page(fe.do("POST", "/list/"+idStr(ids[1])+"/increment", url.Values{"return": {"/tv"}, "view": {"cards"}}, true)),
+	}
+	return out
+}
+
+// TestOwnerListKeepsItsControls pins the owner's list pages byte for byte
+// (testdata/owner_*.golden, written with UPDATE_GOLDEN=1): a template
+// refactor must not change a single byte of what the owner sees.
+func TestOwnerListKeepsItsControls(t *testing.T) {
+	pages := ownerPages(t)
+	for name, got := range pages {
+		file := filepath.Join("testdata", "owner_"+name+".golden")
+		if os.Getenv("UPDATE_GOLDEN") != "" {
+			if err := os.WriteFile(file, []byte(got), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		want, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != string(want) {
+			t.Errorf("%s differs from %s", name, file)
+		}
+	}
+	// and the controls themselves are there
+	b := pages["table"]
+	mustContain(t, b, `<a href="/tv/tvdata/`, `hx-post="/list/`, `class="inline-flex min-h-11`, `hx-get="/list/`, `/remove"`, `data-bulk-row`, `2 · Saga`)
+	c := pages["cards"]
+	mustContain(t, c, `<a href="/tv/tvdata/`, `Edit list entry`, `hx-post="/list/`, `2 · Saga`)
 }

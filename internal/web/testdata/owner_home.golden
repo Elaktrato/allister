@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en" class="h-full">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Home - Allister</title>
+  <link rel="preload" href="/static/material-symbols-outlined-v383.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/appearance.css?v=d22548a8891ba2ca">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=d22548a8891ba2ca">
+  <link rel="icon" sizes="32x32" href="/favicon.ico?v=d22548a8891ba2ca">
+  <link rel="apple-touch-icon" href="/icon-180.png?v=d22548a8891ba2ca">
+  <link rel="manifest" href="/manifest.webmanifest?v=d22548a8891ba2ca">
+  <meta name="theme-color" content="#020617">
+  <script src="/static/htmx.min.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body class="min-h-full bg-slate-950 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] text-slate-100">
+  <a href="#main" class="sr-only rounded-md bg-indigo-600 px-3 py-2 font-medium focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50">Skip to content</a>
+  
+  <header class="border-b border-slate-800 bg-slate-900/70 lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:w-56 lg:overflow-y-auto lg:border-b-0 lg:border-r">
+    
+<div class="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 lg:h-full lg:flex-col lg:flex-nowrap lg:items-stretch lg:gap-0 lg:px-3 lg:py-5">
+  <a href="/" class="flex items-center gap-2 rounded-md px-1 text-lg font-semibold tracking-tight text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:mb-6 lg:px-3"><span class="icon text-indigo-400" aria-hidden="true">collections_bookmark</span><span>Allister</span></a>
+  <nav aria-label="Main" class="flex flex-1 flex-wrap items-center gap-1 lg:flex-col lg:flex-nowrap lg:items-stretch">
+    <ul class="flex flex-wrap gap-1 lg:flex-col">
+      <li><a href="/" aria-current="page" class="group flex items-center gap-3 rounded-md px-2.5 py-1.5 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:py-2 lg:px-3 bg-slate-800 text-white"><span class="icon text-indigo-400" aria-hidden="true">home</span><span>Home</span></a></li>
+      <li><a href="/anime" class="group flex items-center gap-3 rounded-md px-2.5 py-1.5 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:py-2 lg:px-3 text-slate-400 hover:bg-slate-800/60 hover:text-slate-100"><span class="icon text-slate-500 group-hover:text-slate-300" aria-hidden="true">live_tv</span><span>Anime</span></a></li>
+      <li><a href="/book" class="group flex items-center gap-3 rounded-md px-2.5 py-1.5 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:py-2 lg:px-3 text-slate-400 hover:bg-slate-800/60 hover:text-slate-100"><span class="icon text-slate-500 group-hover:text-slate-300" aria-hidden="true">menu_book</span><span>Books</span></a></li>
+      <li><a href="/tv" class="group flex items-center gap-3 rounded-md px-2.5 py-1.5 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:py-2 lg:px-3 text-slate-400 hover:bg-slate-800/60 hover:text-slate-100"><span class="icon text-slate-500 group-hover:text-slate-300" aria-hidden="true">category</span><span>Shows</span></a></li>
+      
+    </ul>
+    <ul aria-label="Lists" class="flex flex-wrap gap-1 lg:mt-3 lg:flex-col lg:border-t lg:border-slate-800 lg:pt-3">
+      <li><a href="/lists" class="group flex items-center gap-3 rounded-md px-2.5 py-1.5 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:py-2 lg:px-3 text-slate-400 hover:bg-slate-800/60 hover:text-slate-100"><span class="icon text-slate-500 group-hover:text-slate-300" aria-hidden="true">list_alt</span><span>Lists</span></a></li>
+      
+      <li><a href="/lists#new-list" class="group flex items-center gap-3 rounded-md px-2.5 py-1.5 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:py-2 lg:pl-6 lg:pr-3 text-slate-400 hover:bg-slate-800/60 hover:text-slate-100"><span class="icon text-slate-500 group-hover:text-slate-300" aria-hidden="true">playlist_add</span><span>New list</span></a></li>
+    </ul>
+    <ul class="ml-auto flex flex-wrap gap-1 lg:mt-auto lg:ml-0 lg:flex-col lg:border-t lg:border-slate-800 lg:pt-3">
+      <li><a href="/stats" class="group flex items-center gap-3 rounded-md px-2.5 py-1.5 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:py-2 lg:px-3 text-slate-400 hover:bg-slate-800/60 hover:text-slate-100"><span class="icon text-slate-500 group-hover:text-slate-300" aria-hidden="true">bar_chart</span><span>Statistics</span></a></li>
+      <li><a href="/calendar" class="group flex items-center gap-3 rounded-md px-2.5 py-1.5 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:py-2 lg:px-3 text-slate-400 hover:bg-slate-800/60 hover:text-slate-100"><span class="icon text-slate-500 group-hover:text-slate-300" aria-hidden="true">calendar_month</span><span>Calendar</span></a></li>
+      <li><a href="/settings" class="group flex items-center gap-3 rounded-md px-2.5 py-1.5 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:py-2 lg:px-3 text-slate-400 hover:bg-slate-800/60 hover:text-slate-100"><span class="icon text-slate-500 group-hover:text-slate-300" aria-hidden="true">settings</span><span>Settings</span></a></li>
+      
+    </ul>
+  </nav>
+</div>
+
+
+  </header>
+  <main id="main" class="min-w-0 px-4 py-6 lg:ml-56 lg:px-8 lg:py-8">
+    <div class="mx-auto max-w-6xl">
+      
+<h1 class="mb-6 text-3xl font-semibold">Home</h1>
+
+<section aria-labelledby="home-active" class="mb-8">
+  <div class="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+    <h2 id="home-active" class="text-xl font-semibold">Up next</h2>
+    <span class="ml-auto flex flex-wrap gap-x-3 text-sm"><a href="/tv?status=active" class="text-indigo-300 hover:underline">All active in Shows</a></span>
+  </div>
+  <div data-cards class="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+    
+<div data-card class="relative aspect-[2/3] overflow-hidden rounded-lg bg-slate-800">
+  <span class="absolute inset-0 flex items-center justify-center bg-slate-800" aria-hidden="true"><span class="icon text-[2rem] text-slate-500" aria-hidden="true">image</span></span>
+  
+  <span class="absolute left-0 top-0 flex max-w-[70%] items-center gap-1 rounded-br-lg bg-slate-950/90 px-1.5 py-0.5 text-xs text-slate-300" title="Show"><span class="icon text-[0.875rem]" aria-hidden="true">category</span><span class="truncate">Show</span></span>
+  
+  <span class="absolute right-0 top-0 h-0 w-0 border-l-[1.5rem] border-t-[1.5rem] border-l-transparent border-t-indigo-500" title="Watching"><span class="sr-only">Watching</span></span>
+  <div class="absolute inset-x-0 bottom-0 bg-slate-950/90 p-2.5">
+    <a href="/tv/tvdata/solo" class="line-clamp-2 text-sm font-medium leading-snug text-white hover:underline">Solo Show</a>
+    <div class="mt-1 flex flex-wrap items-center gap-x-2 text-xs"><span data-next class="font-medium text-slate-100">Episode 1</span></div>
+    
+    
+    <div class="mt-1 flex items-center justify-between gap-2 text-xs text-slate-300">
+      <span class="min-w-0"><span><span class="sr-only">Episode</span> 0 / ?</span></span>
+      <span class="flex shrink-0 items-center gap-1">
+        <a href="/list/4/edit?return=%2F" hx-get="/list/4/edit?return=%2F" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="rounded bg-slate-800/80 p-1 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1rem]" aria-hidden="true">edit</span></a>
+        
+        <form method="post" action="/list/4/increment" hx-post="/list/4/increment" hx-target="closest [data-card]" hx-swap="outerHTML" class="inline shrink-0">
+          <input type="hidden" name="return" value="/">
+          <input type="hidden" name="view" value="cards">
+          <button type="submit" class="inline-flex min-h-11 min-w-11 items-center justify-center rounded bg-slate-800/80 px-2 py-0.5 text-sm hover:bg-slate-700 focus:outline-none sm:min-h-0 sm:min-w-0 focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label="Add one episode to Solo Show">+1</button>
+        </form>
+        
+        
+      </span>
+    </div>
+  </div>
+  
+</div>
+
+<div data-card class="relative aspect-[2/3] overflow-hidden rounded-lg bg-slate-800">
+  <span class="absolute inset-0 flex items-center justify-center bg-slate-800" aria-hidden="true"><span class="icon text-[2rem] text-slate-500" aria-hidden="true">image</span></span>
+  
+  <span class="absolute left-0 top-0 flex max-w-[70%] items-center gap-1 rounded-br-lg bg-slate-950/90 px-1.5 py-0.5 text-xs text-slate-300" title="Show"><span class="icon text-[0.875rem]" aria-hidden="true">category</span><span class="truncate">Show</span></span>
+  
+  <span class="absolute right-0 top-0 h-0 w-0 border-l-[1.5rem] border-t-[1.5rem] border-l-transparent border-t-indigo-500" title="Watching"><span class="sr-only">Watching</span></span>
+  <div class="absolute inset-x-0 bottom-0 bg-slate-950/90 p-2.5">
+    <a href="/tv/tvdata/3Saga" class="line-clamp-2 text-sm font-medium leading-snug text-white hover:underline">Show 3Saga</a>
+    <div class="mt-1 flex flex-wrap items-center gap-x-2 text-xs"><span data-next class="font-medium text-slate-100">Episode 1</span></div>
+    <a href="/tvNORM" title="Part 3 of Saga" class="mt-1 inline-block max-w-full truncate rounded bg-slate-800 px-1.5 text-xs text-indigo-300 hover:underline">3 · Saga</a>
+    
+    <div class="mt-1 flex items-center justify-between gap-2 text-xs text-slate-300">
+      <span class="min-w-0"><span><span class="sr-only">Episode</span> 0 / ?</span></span>
+      <span class="flex shrink-0 items-center gap-1">
+        <a href="/list/3/edit?return=%2F" hx-get="/list/3/edit?return=%2F" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="rounded bg-slate-800/80 p-1 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1rem]" aria-hidden="true">edit</span></a>
+        
+        <form method="post" action="/list/3/increment" hx-post="/list/3/increment" hx-target="closest [data-card]" hx-swap="outerHTML" class="inline shrink-0">
+          <input type="hidden" name="return" value="/">
+          <input type="hidden" name="view" value="cards">
+          <button type="submit" class="inline-flex min-h-11 min-w-11 items-center justify-center rounded bg-slate-800/80 px-2 py-0.5 text-sm hover:bg-slate-700 focus:outline-none sm:min-h-0 sm:min-w-0 focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label="Add one episode to Show 3Saga">+1</button>
+        </form>
+        
+        
+      </span>
+    </div>
+  </div>
+  
+</div>
+
+  </div>
+</section>
+
+
+
+<section aria-labelledby="home-series" class="mb-8">
+  <h2 id="home-series" class="mb-3 text-xl font-semibold">Series in progress</h2>
+  <ul class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+    
+    <li class="rounded border border-slate-800 bg-slate-900 p-3 text-sm">
+      <div class="flex items-center gap-2"><span class="icon text-[1rem] text-slate-400" aria-hidden="true" title="Show">category</span><a href="/tvNORM" class="min-w-0 truncate font-medium text-slate-100 hover:underline">Saga</a><span class="ml-auto shrink-0 text-slate-300">1/3</span></div>
+      
+      <div class="mt-2 h-1 rounded bg-slate-800" aria-hidden="true"><div class="h-full rounded bg-indigo-500" style="width: 33%"></div></div>
+    </li>
+    
+  </ul>
+</section>
+
+
+<section aria-labelledby="home-recent" class="mb-8">
+  <h2 id="home-recent" class="mb-3 text-xl font-semibold">Recently updated</h2>
+  <ul class="divide-y divide-slate-800 rounded border border-slate-800 bg-slate-900">
+    
+    <li class="flex items-center gap-3 px-3 py-2 text-sm"><span class="icon text-[1rem] text-slate-400" aria-hidden="true" title="Show">category</span><a href="/tv/tvdata/solo" class="min-w-0 flex-1 truncate font-medium text-slate-100 hover:underline">Solo Show</a><span class="shrink-0 text-indigo-300">Watching</span><time datetime="NORM" class="hidden shrink-0 text-slate-400 sm:inline">NORM</time></li>
+    
+    <li class="flex items-center gap-3 px-3 py-2 text-sm"><span class="icon text-[1rem] text-slate-400" aria-hidden="true" title="Show">category</span><a href="/tv/tvdata/3Saga" class="min-w-0 flex-1 truncate font-medium text-slate-100 hover:underline">Show 3Saga</a><span class="shrink-0 text-indigo-300">Watching</span><time datetime="NORM" class="hidden shrink-0 text-slate-400 sm:inline">NORM</time></li>
+    
+    <li class="flex items-center gap-3 px-3 py-2 text-sm"><span class="icon text-[1rem] text-slate-400" aria-hidden="true" title="Show">category</span><a href="/tv/tvdata/2Saga" class="min-w-0 flex-1 truncate font-medium text-slate-100 hover:underline">Show 2Saga</a><span class="shrink-0 text-slate-400">Planned</span><time datetime="NORM" class="hidden shrink-0 text-slate-400 sm:inline">NORM</time></li>
+    
+    <li class="flex items-center gap-3 px-3 py-2 text-sm"><span class="icon text-[1rem] text-slate-400" aria-hidden="true" title="Show">category</span><a href="/tv/tvdata/1Saga" class="min-w-0 flex-1 truncate font-medium text-slate-100 hover:underline">Show 1Saga</a><span class="shrink-0 text-emerald-400">Watched</span><time datetime="NORM" class="hidden shrink-0 text-slate-400 sm:inline">NORM</time></li>
+    
+  </ul>
+</section>
+
+
+<div id="dialog-slot" data-swap-statuses="409 422 502 503"></div>
+
+    </div>
+  </main>
+</body>
+</html>
