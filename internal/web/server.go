@@ -233,7 +233,7 @@ type server struct {
 
 // pageNames lists every page template (templates/<name>.html). Add a page by
 // dropping its file in templates/ and listing it here.
-var pageNames = []string{"calendar", "stats", "settings", "settings_appearance", "settings_plugins_page", "settings_plugin", "search", "item", "list", "series", "person", "manual_form", "details_form", "import", "error", "recommendations", "backup", "home", "settings_tags", "lists", "list_page", "changes", "bulk_confirm", "duplicates", "attention", "merge_pick", "settings_notify", "settings_security", "settings_users", "goals", "review", "profile"}
+var pageNames = []string{"calendar", "stats", "settings", "settings_appearance", "settings_plugins_page", "settings_plugin", "search", "item", "list", "series", "person", "manual_form", "details_form", "import", "error", "recommendations", "backup", "home", "settings_tags", "lists", "list_page", "changes", "bulk_confirm", "duplicates", "attention", "merge_pick", "settings_notify", "settings_security", "settings_users", "goals", "review", "profile", "profile_list"}
 
 // pagePartials lists extra template files a page needs (also rendered alone
 // for htmx requests).
@@ -252,6 +252,7 @@ var pagePartials = map[string][]string{
 	"list_page":             {"templates/list_cards.html"},
 	"bulk_confirm":          {"templates/bulk_bar.html"},
 	"profile":               {"templates/list_cards.html", "templates/profile_parts.html"},
+	"profile_list":          {"templates/list_row.html", "templates/list_cards.html", "templates/list_shared.html", "templates/profile_parts.html"},
 }
 
 // parsePages builds one template set per page, each cloned from base.html plus

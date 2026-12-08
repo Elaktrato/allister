@@ -132,11 +132,11 @@ func (sub *profileSubject) query(ctx context.Context, s *server, m plugin.Manife
 // mountProfiles mounts the profile pages (GET only).
 func (s *server) mountProfiles(mux *routeMux) {
 	mux.HandleFunc("GET /u/{username}", s.getUserProfile)
+	mux.HandleFunc("GET /u/{username}/{plugin}", s.getUserProfileList)
 	mux.HandleFunc("GET /p/{token}", s.getLinkProfile)
-	// the link's read-only lists and covers are public routes from the
-	// start; until their pages exist they answer the link's 404 for every
-	// token
-	mux.HandleFunc("GET /p/{token}/{plugin}", s.getLinkNotYet)
+	mux.HandleFunc("GET /p/{token}/{plugin}", s.getLinkProfileList)
+	// the link's covers are a public route from the start; until they are
+	// served they answer the link's 404 for every token
 	mux.HandleFunc("GET /p/{token}/covers/{name}", s.getLinkNotYet)
 }
 
@@ -227,7 +227,7 @@ func (s *server) profileGone(w http.ResponseWriter, r *http.Request) {
 
 // publicPageNames are the pages rendered in the public profile layout
 // (templates/profile_public.html), without the sidebar.
-var publicPageNames = []string{"profile", "profile_gone"}
+var publicPageNames = []string{"profile", "profile_list", "profile_gone"}
 
 // parsePublicPages builds one template set per public page, like
 // parsePages over the public layout.

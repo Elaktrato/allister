@@ -35,3 +35,67 @@
 <p class="text-slate-400">Nothing to show yet.</p>
 {{end}}
 {{end}}
+
+{{/* a profile list's filter form: plain GET over the visible fields only
+     (title search, progress state, score, sort); the status, view and kind
+     ride along as hidden fields */}}
+{{define "profile_filter"}}
+<form method="get" action="{{.Action}}" role="search" aria-label="Filter" class="mb-4 flex flex-wrap items-end gap-3 rounded border border-slate-800 bg-slate-900 p-3 text-sm">
+  {{with .Kind}}<input type="hidden" name="kind" value="{{.}}">{{end}}
+  {{with .Status}}<input type="hidden" name="status" value="{{.}}">{{end}}
+  {{with .LinkView}}<input type="hidden" name="view" value="{{.}}">{{end}}
+  <label class="flex flex-col gap-1"><span class="text-slate-400">Title</span>
+    <input type="search" name="q" value="{{.Q}}" maxlength="200" class="w-48 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
+  <label class="flex flex-col gap-1"><span class="text-slate-400">Progress</span>
+    <select name="progress" class="rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">{{range .ProgressStates}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+  <fieldset class="flex flex-col gap-1"><legend class="mb-1 text-slate-400">Score</legend>
+    <span class="flex items-center gap-2">
+      <input type="number" name="rmin" value="{{.RatingMin}}" min="0" max="10" aria-label="Score from" class="w-20 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+      <span class="text-slate-500" aria-hidden="true">–</span>
+      <input type="number" name="rmax" value="{{.RatingMax}}" min="0" max="10" aria-label="Score to" class="w-20 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+    </span></fieldset>
+  <label class="flex items-center gap-2 py-1.5"><input type="checkbox" name="unrated" value="1"{{if .Unrated}} checked{{end}} class="h-4 w-4 accent-indigo-500"> Unrated</label>
+  <label class="flex items-center gap-2 py-1.5"><input type="checkbox" name="zero" value="1"{{if .Zero}} checked{{end}} class="h-4 w-4 accent-indigo-500"> Score 0</label>
+  <label class="flex flex-col gap-1"><span class="text-slate-400">Sort by</span>
+    <select name="sort" class="rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">{{range .Sorts}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+  <label class="flex flex-col gap-1"><span class="text-slate-400">Direction</span>
+    <select name="dir" class="rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">{{range .Dirs}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+  <button type="submit" class="rounded-md bg-indigo-600 px-3 py-1.5 font-medium text-white hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Apply</button>
+  {{if .Filtered}}<a href="{{.ClearURL}}" class="py-1.5 text-indigo-300 hover:underline">Clear filters</a>{{end}}
+</form>
+{{end}}
+
+{{/* a profile table's head cell: a plain sort link, or the label */}}
+{{define "profile_th"}}<th scope="col"{{with .Sort}} aria-sort="{{.}}"{{end}} class="{{if .Hide}}hidden {{end}}py-2 pr-3 font-medium{{template "cell_hide" .Hide}}">
+{{- if .Href}}<a href="{{.Href}}" class="inline-flex items-center gap-1 whitespace-nowrap rounded hover:text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500{{if .Sort}} text-slate-100{{end}}"><span>{{.Label}}</span>
+{{- with .Sort}}<span class="icon text-[1rem] text-indigo-400" aria-hidden="true">{{if eq . "ascending"}}arrow_upward{{else}}arrow_downward{{end}}</span>{{end}}</a>
+{{- else}}{{.Label}}{{end}}</th>{{end}}
+
+{{/* a profile list's rows: the notice, the empty states, the cards or the
+     table (profile rows carry no URL, so no control is rendered), the pager */}}
+{{define "profile_rows"}}
+{{if .Notice}}<p data-filter-notice role="status" class="mb-4 rounded border border-amber-800 bg-slate-900 p-3 text-sm text-amber-200">Ignored unknown or invalid parameters: {{range $i, $k := .Notice}}{{if $i}}, {{end}}<code>{{$k}}</code>{{end}}{{if .NoticeMore}} and {{.NoticeMore}} more{{end}}.</p>{{end}}
+{{if not .AnyEntries}}<p class="rounded border border-slate-800 bg-slate-900 p-4 text-slate-300">Nothing here.</p>
+{{else if not .Rows}}<p class="rounded border border-slate-800 bg-slate-900 p-4 text-slate-300">{{if .Filtered}}No {{.EmptyNoun}} match these filters.{{else}}Nothing here.{{end}}</p>
+{{else}}
+{{if eq .View "cards"}}{{template "list_cards" .}}{{else}}
+<div class="overflow-x-auto">
+  <table class="w-full text-left text-sm">
+    <thead class="text-slate-400">
+      <tr class="border-b border-slate-800">
+        <th scope="col" class="py-2 pr-3"><span class="sr-only">Cover</span></th>
+        {{template "profile_th" .Head.Title}}
+        {{range .Head.Columns}}{{template "profile_th" .}}{{end}}
+        <th scope="col" class="py-2"><span class="sr-only">Actions</span></th>
+      </tr>
+    </thead>
+    <tbody>{{range .Rows}}{{template "list_row" .}}{{end}}</tbody>
+  </table>
+</div>
+{{end}}
+{{template "list_pager" .}}
+{{end}}
+{{end}}
+
+{{/* the list's scroll sentinel: a profile list pages, it never scrolls on */}}
+{{define "list_more"}}{{end}}
