@@ -124,7 +124,7 @@ Covers and person images are stored locally in `covers/` inside the data volume.
 
 ## Security
 
-Allister is open by default: no accounts, no login. You can turn on an optional password lock, or Accounts mode with a login and a library and settings per user, in Settings > Security (details in [docs/usage.md](docs/usage.md#settings--security)). Even then, run it on a private network or behind a reverse proxy, and do not expose it to the internet unlocked.
+Allister is open by default: no accounts, no login. You can turn on an optional password lock, or Accounts mode with a login and a library and settings per user, in Settings > Security (details in [docs/usage.md](docs/usage.md#settings--security)). Settings > Profile can show a read-only overview of your lists to the other accounts or to anyone with a secret link; both are off by default ([Profiles](docs/usage.md#profiles)). Even then, run it on a private network or behind a reverse proxy, and do not expose it to the internet unlocked.
 
 ## Rate limits
 
