@@ -1,0 +1,37 @@
+{{/* The parts of the profile pages. Nothing here can change anything: no
+     forms, no htmx; the only links are the profile's own pages (and, for
+     the owner's preview, Settings > Profile). */}}
+
+{{/* the owner's preview: which switches are on, and where to change them */}}
+{{define "profile_banner"}}
+<div class="mb-6 rounded border border-slate-800 bg-slate-900 p-4 text-sm text-slate-300" role="note">
+  <p>This is your profile as others see it. Visible to accounts on this Allister: <strong class="font-medium text-slate-100">{{if .Accounts}}on{{else}}off{{end}}</strong>. Visible to anyone with the link: <strong class="font-medium text-slate-100">{{if .Link}}on{{else}}off{{end}}</strong>.</p>
+  <a href="/settings/profile" class="mt-2 inline-block text-indigo-300 hover:underline">Change who can see it</a>
+</div>
+{{end}}
+
+{{/* per kind: the counts per status (each a link to that part of the
+     read-only list) and the covers of what is currently on */}}
+{{define "profile_overview"}}
+<h1 class="mb-6 text-3xl font-semibold">{{.Username}}</h1>
+{{if .Own}}{{template "profile_banner" .}}{{end}}
+{{range $i, $b := .Blocks}}
+<section aria-labelledby="profile-block-{{$i}}" class="mb-8">
+  <div class="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+    <h2 id="profile-block-{{$i}}" class="flex items-center gap-2 text-xl font-semibold"><span class="icon text-slate-400" aria-hidden="true">{{.Icon}}</span><a href="{{.ListURL}}" class="hover:underline">{{.Label}}</a></h2>
+    <span class="text-sm text-slate-400">{{.Total}} in total</span>
+  </div>
+  <ul class="mb-4 flex flex-wrap gap-2 text-sm">
+    {{range .Counts}}<li><a href="{{.Href}}" class="flex items-center gap-2 rounded border border-slate-800 bg-slate-900 px-3 py-1 hover:bg-slate-800"><span class="{{template "status_tone" .Status}}">{{.Label}}</span><span class="text-slate-300">{{.Count}}</span></a></li>{{end}}
+  </ul>
+  {{with .Current}}
+  <h3 class="mb-2 text-sm font-medium text-slate-400">Currently on</h3>
+  <ul class="grid grid-cols-3 gap-3 sm:grid-cols-4 md:grid-cols-6">
+    {{range .}}<li class="min-w-0">{{if .Cover}}<img src="{{.Cover}}" alt="" loading="lazy" class="aspect-[2/3] w-full rounded-lg bg-slate-800 object-cover">{{else}}<span class="flex aspect-[2/3] w-full items-center justify-center rounded-lg bg-slate-800" aria-hidden="true"><span class="icon text-[2rem] text-slate-500">image</span></span>{{end}}<p class="mt-1 truncate text-sm text-slate-300" title="{{.Title}}">{{.Title}}</p></li>{{end}}
+  </ul>
+  {{end}}
+</section>
+{{else}}
+<p class="text-slate-400">Nothing to show yet.</p>
+{{end}}
+{{end}}

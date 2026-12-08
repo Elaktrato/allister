@@ -192,7 +192,9 @@ type server struct {
 	// refusals logs a throttled address once per wait period.
 	refusals refusalLog
 	pages    map[string]*template.Template
-	cache    *detailCache
+	// publicPages are the pages of the public profile layout (renderPublic).
+	publicPages map[string]*template.Template
+	cache       *detailCache
 	// recs caches recommendation results; recTimeout bounds one source
 	// call (tests shorten it).
 	recs       *recCache
@@ -231,7 +233,7 @@ type server struct {
 
 // pageNames lists every page template (templates/<name>.html). Add a page by
 // dropping its file in templates/ and listing it here.
-var pageNames = []string{"calendar", "stats", "settings", "settings_appearance", "settings_plugins_page", "settings_plugin", "search", "item", "list", "series", "person", "manual_form", "details_form", "import", "error", "recommendations", "backup", "home", "settings_tags", "lists", "list_page", "changes", "bulk_confirm", "duplicates", "attention", "merge_pick", "settings_notify", "settings_security", "settings_users", "goals", "review"}
+var pageNames = []string{"calendar", "stats", "settings", "settings_appearance", "settings_plugins_page", "settings_plugin", "search", "item", "list", "series", "person", "manual_form", "details_form", "import", "error", "recommendations", "backup", "home", "settings_tags", "lists", "list_page", "changes", "bulk_confirm", "duplicates", "attention", "merge_pick", "settings_notify", "settings_security", "settings_users", "goals", "review", "profile"}
 
 // pagePartials lists extra template files a page needs (also rendered alone
 // for htmx requests).
@@ -249,6 +251,7 @@ var pagePartials = map[string][]string{
 	"attention":             {"templates/item_inputs.html"},
 	"list_page":             {"templates/list_cards.html"},
 	"bulk_confirm":          {"templates/bulk_bar.html"},
+	"profile":               {"templates/list_cards.html", "templates/profile_parts.html"},
 }
 
 // parsePages builds one template set per page, each cloned from base.html plus
@@ -282,7 +285,7 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 		}
 		deps.Appearance = appearance.NewServices(stores, nil)
 	}
-	s := &server{deps: deps, pages: parsePages(), cache: newDetailCache(now, cacheMaxEntries, cacheTTL),
+	s := &server{deps: deps, pages: parsePages(), publicPages: parsePublicPages(), cache: newDetailCache(now, cacheMaxEntries, cacheTTL),
 		recs: newRecCache(now, recCacheMaxEntries, cacheTTL), recTimeout: recTimeout, now: now, pickCap: defaultPickCap, rand: rand.IntN, maxBackupBody: maxBackupBody, backupWrite: backup.Write, restoreMu: deps.RestoreLock,
 		appearances: deps.Appearance}
 	if deps.Library != nil {
@@ -359,6 +362,7 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 	s.mountAccess(mux)
 	s.mountSecurity(mux)
 	s.mountUsers(mux)
+	s.mountProfiles(mux)
 	return s, refuseCrossOrigin(s.guard(mux))
 }
 

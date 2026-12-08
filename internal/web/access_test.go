@@ -148,7 +148,8 @@ func routePath(pattern string) (method, path string) {
 func isPublicPattern(pattern string) bool {
 	switch pattern {
 	case "GET /healthz", "GET /static/", "GET /login", "POST /login", "POST /logout", "GET /appearance.css",
-		"GET /invite/{token}", "POST /invite/{token}":
+		"GET /invite/{token}", "POST /invite/{token}",
+		"GET /p/{token}", "GET /p/{token}/{plugin}", "GET /p/{token}/covers/{name}":
 		return true
 	}
 	for _, p := range publicPaths {
@@ -310,7 +311,8 @@ func mustRead(t *testing.T, name string) string {
 func TestPublicPatternsPinned(t *testing.T) {
 	e := newEnv(t)
 	want := []string{"GET /healthz", "GET /static/", "GET /appearance.css", "GET /login", "POST /login", "POST /logout",
-		"GET /invite/{token}", "POST /invite/{token}"}
+		"GET /invite/{token}", "POST /invite/{token}",
+		"GET /p/{token}", "GET /p/{token}/{plugin}", "GET /p/{token}/covers/{name}"}
 	for _, p := range publicPaths {
 		want = append(want, "GET "+p)
 	}

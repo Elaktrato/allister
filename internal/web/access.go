@@ -40,8 +40,10 @@ const (
 // the health check, the icons and manifest (publicPaths), the static files
 // (CSS, JS, fonts: no user data), the theme stylesheet the login page needs
 // (colours and font names only; the icons already carry the colours) and the
-// login page itself, and the invite page (its own token decides, see
-// invite.go). POST /logout is public too: it only ends the session
+// login page itself, the invite page (its own token decides, see
+// invite.go) and the profile link pages (likewise, see profile.go: GET
+// only, the overview, the read-only lists and the covers those show).
+// POST /logout is public too: it only ends the session
 // the request carries, so an expired one still lands on the login page.
 // Everything else needs a session.
 var publicPatterns = func() map[string]bool {
@@ -49,6 +51,7 @@ var publicPatterns = func() map[string]bool {
 		"GET /healthz": true, "GET /static/": true, "GET /appearance.css": true,
 		"GET /login": true, "POST /login": true, "POST /logout": true,
 		"GET /invite/{token}": true, "POST /invite/{token}": true,
+		"GET /p/{token}": true, "GET /p/{token}/{plugin}": true, "GET /p/{token}/covers/{name}": true,
 	}
 	for _, p := range publicPaths {
 		m["GET "+p] = true

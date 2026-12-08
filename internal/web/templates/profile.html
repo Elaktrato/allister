@@ -1,0 +1,4 @@
+{{/* A profile's overview: /u/{username} in the normal layout, /p/{token}
+     in the public one. Read-only: no forms, no htmx. */}}
+{{define "title"}}{{.Username}} - Allister{{end}}
+{{define "content"}}{{template "profile_overview" .}}{{end}}

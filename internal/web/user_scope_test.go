@@ -580,6 +580,8 @@ func routeTarget(pattern string, f *userOneFixture) (method, path string) {
 			seg[i] = "pages"
 		case s == "{year}":
 			seg[i] = "2026"
+		case s == "{username}": // user 1's profile (private in the walks)
+			seg[i] = "Owner"
 		case strings.HasPrefix(s, "{"):
 			seg[i] = "x"
 		}
@@ -713,6 +715,9 @@ func TestRootsOnlyInHelpers(t *testing.T) {
 	allowed := map[string]bool{
 		"server.go:libFor": true, "server.go:setFor": true, "server.go:newServer": true,
 		"server.go:adminSettings": true, "cleanup.go:postBackupCleanup": true, "plugins.go:emptyRegistry": true,
+		// the profile owner's library and settings, behind read-only
+		// interfaces (see profileOf): a deliberate second entry
+		"profile.go:profileOf": true,
 	}
 	fset := token.NewFileSet()
 	files, err := filepath.Glob("*.go")
@@ -792,6 +797,10 @@ func TestRegistryOnlyInPluginsFor(t *testing.T) {
 				if x, ok := sel.X.(*ast.SelectorExpr); ok && x.Sel.Name == "Registry" {
 					if name == "server.go" && fn.Name.Name == "pluginsFor" {
 						seen = true
+						return true
+					}
+					// the profile owner's enabled plugins (see profileOf)
+					if name == "profile.go" && fn.Name.Name == "profileOf" {
 						return true
 					}
 					t.Errorf("%s:%s calls Registry.For (%s); use pluginsFor", name, fn.Name.Name, fset.Position(sel.Pos()))

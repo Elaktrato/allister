@@ -1,0 +1,27 @@
+<!doctype html>
+{{/* The public layout of a profile link (/p/{token}): a page of its own,
+     like the login and invite pages, without the sidebar and without
+     scripts. The URL holds the link's token, so nothing on the page may
+     pass it on as a referrer (remote cover images included). */}}
+<html lang="en" class="h-full">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>{{block "title" .}}Allister{{end}}</title>
+  <link rel="preload" href="/static/material-symbols-outlined-v383.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/app.css">
+  {{appearanceMarker}}
+</head>
+<body class="min-h-full bg-slate-950 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] text-slate-100">
+  <header class="border-b border-slate-800 bg-slate-900/70 px-4 py-3 lg:px-8">
+    <p class="mx-auto flex max-w-6xl items-center gap-2 text-sm font-semibold tracking-tight text-white"><span class="icon text-indigo-400" aria-hidden="true">collections_bookmark</span><span>Allister</span>{{with .Username}}<span class="text-slate-500" aria-hidden="true">/</span><span class="text-slate-300">{{.}}</span>{{end}}</p>
+  </header>
+  <main id="main" class="min-w-0 px-4 py-6 lg:px-8 lg:py-8">
+    <div class="mx-auto max-w-6xl">
+      {{block "content" .}}{{end}}
+    </div>
+  </main>
+</body>
+</html>
