@@ -215,7 +215,47 @@ func TestSetProfileAccounts(t *testing.T) {
 	}
 }
 
-func TestResetClearsProfileLinks(t *testing.T) {
+// TestProfileLinkSurvivesModeSwitches: an ordinary access-mode switch keeps
+// the owner's profile link (docs/usage.md: the link works in every mode),
+// including Reset as the undo of a failed switch; only ResetAccess (the
+// reset variable) revokes links.
+func TestProfileLinkSurvivesModeSwitches(t *testing.T) {
+	s, _, _ := newStore(t)
+	tok, err := s.NewProfileLink(bg, OwnerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const pw = "a long password"
+	steps := []struct {
+		name string
+		do   func() error
+	}{
+		{"Open to Password", func() error { return s.EnablePassword(bg, pw) }},
+		{"Password to Open", func() error { return s.Disable(bg, pw) }},
+		{"Open to Accounts", func() error { return s.EnableAccounts(bg, "Admin", adminPW, "") }},
+		{"Accounts to Password", func() error { return s.DisableAccounts(bg, adminPW, ModePassword, "") }},
+		{"Password to Accounts", func() error { return s.EnableAccounts(bg, "Admin", adminPW, "") }},
+		{"Accounts to Open", func() error { return s.DisableAccounts(bg, adminPW, ModeOpen, "") }},
+		{"Open to Accounts again", func() error { return s.EnableAccounts(bg, "Admin", adminPW, "") }},
+		{"Accounts to Open via Disable", func() error { return s.Disable(bg, adminPW) }},
+		{"Reset (undo of a failed switch)", func() error { return s.Reset(bg) }},
+	}
+	for _, st := range steps {
+		if err := st.do(); err != nil {
+			t.Fatalf("%s: %v", st.name, err)
+		}
+		if p, ok := s.ProfileByLink(bg, tok); !ok || p.UserID != OwnerID {
+			t.Fatalf("%s: link lost (%+v, %v)", st.name, p, ok)
+		}
+		if p, err := s.Profile(bg, OwnerID); err != nil || p.Link != tok {
+			t.Fatalf("%s: Profile.Link = %q, %v", st.name, p.Link, err)
+		}
+	}
+}
+
+// TestResetAccessClearsProfileLinks: the reset variable (lockout recovery)
+// revokes every user's link; the profile switches stay.
+func TestResetAccessClearsProfileLinks(t *testing.T) {
 	s, _, _ := newStore(t)
 	toAccounts(t, s)
 	id, err := s.CreateUser(bg, "second", "longenough")
@@ -233,17 +273,20 @@ func TestResetClearsProfileLinks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := s.Reset(bg); err != nil {
+	if err := s.ResetAccess(bg); err != nil {
 		t.Fatal(err)
+	}
+	if m := modeOf(t, s); m != ModeOpen {
+		t.Errorf("mode after ResetAccess = %q", m)
 	}
 	for i, tok := range toks {
 		if _, ok := s.ProfileByLink(bg, tok); ok {
-			t.Errorf("link %d survived Reset", i)
+			t.Errorf("link %d survived ResetAccess", i)
 		}
 	}
 	for _, uid := range []int64{1, id} {
 		if p, err := s.Profile(bg, uid); err != nil || !p.Accounts || p.Link != "" {
-			t.Errorf("after Reset Profile(%d) = %+v, %v", uid, p, err)
+			t.Errorf("after ResetAccess Profile(%d) = %+v, %v", uid, p, err)
 		}
 	}
 }

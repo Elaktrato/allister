@@ -465,6 +465,10 @@ func TestResetAccessOnStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	link, err := st.NewProfileLink(ctx, auth.OwnerID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var logged []string
 	logf := func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
 	// unset: nothing changes
@@ -474,6 +478,9 @@ func TestResetAccessOnStart(t *testing.T) {
 	}
 	if m, _ := st.Mode(ctx); m != auth.ModePassword || len(logged) != 0 {
 		t.Fatalf("unset changed the mode %q or logged %v", m, logged)
+	}
+	if _, ok := st.ProfileByLink(ctx, link); !ok {
+		t.Fatal("unset revoked the profile link")
 	}
 	if _, err := applyAccessReset(ctx, "maybe", st, logf); err == nil {
 		t.Error("a bad value was accepted")
@@ -495,6 +502,9 @@ func TestResetAccessOnStart(t *testing.T) {
 		}
 		if cal, err := st.CalendarToken(ctx, auth.OwnerID); err != nil || cal != "" {
 			t.Errorf("%s: calendar token %q %v", v, cal, err)
+		}
+		if _, ok := st.ProfileByLink(ctx, link); ok {
+			t.Errorf("%s: profile link survived", v)
 		}
 		if len(logged) == 0 || !strings.Contains(strings.Join(logged, "\n"), "ALLISTER_RESET_ACCESS") {
 			t.Errorf("%s: not logged: %v", v, logged)

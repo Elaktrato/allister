@@ -5,10 +5,13 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/allister/allister/internal/auth"
 )
 
 var profileLinkRE = regexp.MustCompile(`/p/([A-Za-z0-9_-]{43})`)
@@ -239,4 +242,52 @@ func TestProfileSettingsKeepTheTokenOutOfLogsAndURLs(t *testing.T) {
 	if strings.Contains(buf.String(), p.Link) {
 		t.Fatalf("token in the log: %s", buf.String())
 	}
+}
+
+// TestProfileLinkSurvivesAccessSwitches: a shared link keeps working, with
+// the same token, through every ordinary access-mode switch made with the
+// real Settings > Security forms (docs/usage.md: the link works in every
+// mode); only ALLISTER_RESET_ACCESS revokes it.
+func TestProfileLinkSurvivesAccessSwitches(t *testing.T) {
+	fe := newFixtureEnv(t)
+	e := fe.env
+	seedProfile(t, e)
+	link := profileLinkOf(profilePost(t, e, nil, "/settings/profile/link", url.Values{"on": {"1"}}))
+	if link == "" {
+		t.Fatal("no link shown in Open mode")
+	}
+	check := func(step string, c *http.Cookie) {
+		t.Helper()
+		if rec := e.as(nil, "GET", link, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "U1Visible Show") {
+			t.Fatalf("%s: shared link answers %d", step, rec.Code)
+		}
+		if got := profileLinkOf(profilePage(t, e, c)); got != link {
+			t.Fatalf("%s: Settings > Profile shows %q, want the shared link", step, got)
+		}
+	}
+	switchTo := func(step, path string, form url.Values, c *http.Cookie, mode string) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := e.secDo("POST", path, form, c)
+		if rec.Code != http.StatusSeeOther || e.mode(t) != mode {
+			t.Fatalf("%s: %d, mode %q: %s", step, rec.Code, e.mode(t), rec.Body.String())
+		}
+		return rec
+	}
+	pw := url.Values{"password": {testPassword}, "confirm": {testPassword}}
+	c := sessionCookie(t, switchTo("Open to Password", "/settings/security/enable", pw, nil, auth.ModePassword))
+	check("Open to Password", c)
+	switchTo("Password to Open", "/settings/security/disable", url.Values{"current": {testPassword}}, c, auth.ModeOpen)
+	check("Password to Open", nil)
+	c = sessionCookie(t, switchTo("Open to Accounts", "/settings/security/accounts",
+		url.Values{"username": {"Owner"}, "password": {testPassword}, "confirm": {testPassword}}, nil, auth.ModeAccounts))
+	check("Open to Accounts", c)
+	switchTo("Accounts to Password", "/settings/security/accounts/off", url.Values{"to": {"password"}, "current": {testPassword}}, c, auth.ModePassword)
+	check("Accounts to Password", c)
+	rec := switchTo("Password to Accounts", "/settings/security/accounts", url.Values{"username": {"Owner"}, "current": {testPassword}}, c, auth.ModeAccounts)
+	if nc := rec.Result().Cookies(); len(nc) > 0 {
+		c = sessionCookie(t, rec)
+	}
+	check("Password to Accounts", c)
+	switchTo("Accounts to Open", "/settings/security/accounts/off", url.Values{"to": {"open"}, "current": {testPassword}}, c, auth.ModeOpen)
+	check("Accounts to Open", nil)
 }

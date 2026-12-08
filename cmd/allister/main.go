@@ -350,7 +350,7 @@ func trustedProxies(v string) ([]netip.Prefix, error) {
 
 // applyAccessReset applies ALLISTER_RESET_ACCESS (value v): when set to a
 // true value, the password lock is switched off (open mode, no password, no
-// sessions, no calendar token) and a warning is logged, on every start while
+// sessions, no calendar token, no profile link) and a warning is logged, on every start while
 // it is set. It reports whether the reset is active; Settings > Security then
 // refuses to lock again. A value that is not a boolean stops the start.
 func applyAccessReset(ctx context.Context, v string, st *auth.Store, logf func(string, ...any)) (bool, error) {
@@ -364,7 +364,7 @@ func applyAccessReset(ctx context.Context, v string, st *auth.Store, logf func(s
 	if !on {
 		return false, nil
 	}
-	if err := st.Reset(ctx); err != nil {
+	if err := st.ResetAccess(ctx); err != nil {
 		return false, fmt.Errorf("ALLISTER_RESET_ACCESS: %w", err)
 	}
 	logf("WARNING: ALLISTER_RESET_ACCESS is set: the password lock is off and every session has ended. Remove the variable and restart to be able to lock Allister again.")

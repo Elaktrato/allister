@@ -231,9 +231,11 @@ func (s *Store) Disable(ctx context.Context, current string) error {
 	return s.Reset(ctx)
 }
 
-// Reset switches to open mode without a password check (the reset variable,
-// in any mode): the owner's password, all sessions and every user's calendar
-// token are gone and pending invites are cancelled. Other users (Accounts
+// Reset switches to open mode without a password check (in any mode; the
+// switch to Open and the undo of a failed switch): the owner's password, all
+// sessions and every user's calendar token are gone and pending invites are
+// cancelled. Profile links stay (they work in every mode); ResetAccess, the
+// reset variable, revokes them too. Other users (Accounts
 // mode) keep their accounts, data and passwords; their data is unreachable
 // in Open mode and they can log in again once Accounts mode is switched on.
 // The mode is written first, so a stop part-way leaves the instance open (the
@@ -260,13 +262,23 @@ func (s *Store) Reset(ctx context.Context) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE settings SET value = '' WHERE key GLOB ?`, calendarTokenGlob); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE users SET profile_link_hash = NULL, profile_link_token = NULL`); err != nil {
-		return err
-	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
 	return s.perUser(OwnerID).Set(ctx, keyCalendarToken, "")
+}
+
+// ResetAccess is the lockout recovery of ALLISTER_RESET_ACCESS: Reset, then
+// every user's profile link is revoked (the profile switches stay), so a
+// link shared before the recovery is dead and a new one must be made. The
+// instance is open first, as with Reset; an error means the links may still
+// work.
+func (s *Store) ResetAccess(ctx context.Context) error {
+	if err := s.Reset(ctx); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE users SET profile_link_hash = NULL, profile_link_token = NULL`)
+	return err
 }
 
 // CreateSession starts a session for userID and returns the plain token for
