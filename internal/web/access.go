@@ -208,10 +208,13 @@ func (s *server) linkRefused(w http.ResponseWriter, r *http.Request, pattern str
 }
 
 // isLinkPath reports whether the (decoded) path p is under the profile
-// link's prefix: its first segment, once cleaned, is "p" in any case.
+// link's prefix: its first segment is "p" in any case, as written or once
+// cleaned. Both count: /p/<token>/../../x cleans to /x but still carries
+// the token, and /x/../p/<token> cleans to a link path.
 func isLinkPath(p string) bool {
-	first, _, _ := strings.Cut(strings.TrimPrefix(path.Clean("/"+p), "/"), "/")
-	return strings.EqualFold(first, "p")
+	raw, _, _ := strings.Cut(strings.TrimLeft(p, "/"), "/")
+	cleaned, _, _ := strings.Cut(strings.TrimPrefix(path.Clean("/"+p), "/"), "/")
+	return strings.EqualFold(raw, "p") || strings.EqualFold(cleaned, "p")
 }
 
 // sessionCtxKey marks a request the guard let through on a session cookie

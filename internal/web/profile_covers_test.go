@@ -92,6 +92,9 @@ func TestProfileCoversOnlyForVisibleRows(t *testing.T) {
 			t.Fatalf("%s: %d %q", what, rec.Code, rec.Body.String())
 		}
 		coverHeaders(t, what, rec)
+		if got := rec.Header().Get("Content-Security-Policy"); got != "default-src 'none'; sandbox" {
+			t.Errorf("%s: Content-Security-Policy %q", what, got)
+		}
 	}
 	refused := func(what, target string) {
 		t.Helper()
@@ -251,6 +254,7 @@ func TestLinkPathsNeverAskForLogin(t *testing.T) {
 		"/p/" + tok + "/tv/x", "/p/" + tok + "/covers/", "/p/" + tok + "/covers", "/p/" + tok + "/covers/" + storedCover('a') + "/",
 		"/p/" + tok + "/covers/a/b", "/p/" + tok + "/covers/../tv", "/p/" + tok + "/./tv", "/p//" + tok, "//p/" + tok,
 		"/p/" + tok + "/tv/../tv", "/p/" + tok + "%2Ftv", "/%70/" + tok + "/", "/p/" + tok + "/x/edit",
+		"/p/" + tok + "/../../x", "/p/" + tok + "/%2e%2e/%2e%2e/x", "/P/" + tok + "/../../x",
 	}
 	for _, p := range paths {
 		for who, c := range map[string]*http.Cookie{"anonymous": nil, "owner": c1} {

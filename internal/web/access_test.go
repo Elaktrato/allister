@@ -343,7 +343,7 @@ func TestPublicPatternsPinned(t *testing.T) {
 		}
 	}
 	for path, want := range map[string]bool{
-		"/p": true, "/p/": true, "/P/x": true, "//p/x": true, "/./p/x": true, "/x/../p/x": true, "/p/x/covers/y": true,
+		"/p": true, "/p/": true, "/P/x": true, "//p/x": true, "/./p/x": true, "/x/../p/x": true, "/p/x/covers/y": true, "/p/x/../../y": true, "/P/x/../../y": true,
 		"/": false, "/pp/x": false, "/u/x": false, "/x/p/y": false, "/covers/x": false, "/login": false,
 	} {
 		if isLinkPath(path) != want {
