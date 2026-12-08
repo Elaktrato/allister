@@ -17,9 +17,11 @@ import (
 	"context"
 	"errors"
 	"html/template"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/allister/allister/internal/auth"
@@ -38,6 +40,7 @@ type profileLibrary interface {
 	Counts(ctx context.Context, q library.Query) (map[library.Status]int, error)
 	List(ctx context.Context, q library.Query, lang string) (library.Page, error)
 	Rows(ctx context.Context, q library.Query, lang string, limit, offset int) ([]library.Row, error)
+	CoverShown(ctx context.Context, q library.Query, name string) (bool, error)
 }
 
 // profilePrefs is the part of the owner's settings a profile reads: the
@@ -135,16 +138,64 @@ func (s *server) mountProfiles(mux *routeMux) {
 	mux.HandleFunc("GET /u/{username}/{plugin}", s.getUserProfileList)
 	mux.HandleFunc("GET /p/{token}", s.getLinkProfile)
 	mux.HandleFunc("GET /p/{token}/{plugin}", s.getLinkProfileList)
-	// the link's covers are a public route from the start; until they are
-	// served they answer the link's 404 for every token
-	mux.HandleFunc("GET /p/{token}/covers/{name}", s.getLinkNotYet)
+	mux.HandleFunc("GET /p/{token}/covers/{name}", s.getProfileCover)
 }
 
-// getLinkNotYet answers a profile link page that does not exist yet: the
-// not-valid page, whatever the token.
-func (s *server) getLinkNotYet(w http.ResponseWriter, r *http.Request) {
-	linkHeaders(w)
-	s.profileGone(w, r)
+// coverShown reports whether a row this profile lists, of any of the
+// owner's enabled plugins and kinds and in any status, has the cover file
+// name.
+func (sub *profileSubject) coverShown(ctx context.Context, s *server, name string) (bool, error) {
+	for _, m := range sub.plugins {
+		for _, k := range m.Kinds {
+			ok, err := sub.lib.CoverShown(ctx, sub.query(ctx, s, m, k), name)
+			if err != nil || ok {
+				return ok, err
+			}
+		}
+	}
+	return false, nil
+}
+
+// getProfileCover serves a stored cover file through the profile link, and
+// only one a row the profile shows uses: any other name (another user's
+// cover, a series cover, a person image, a banner, a hidden row's cover, a
+// file that is missing, a name that is not a stored one) gets the link's
+// 404. The file is written whole (no ranges, no conditional answers), so
+// no error answer of http.ServeContent can drop the link's headers.
+func (s *server) getProfileCover(w http.ResponseWriter, r *http.Request) {
+	sub, ok := s.linkProfile(w, r)
+	if !ok {
+		return
+	}
+	name := r.PathValue("name")
+	ctype, ok := covers.StoredType(name)
+	if !ok || s.deps.CoversDir == "" {
+		s.profileGone(w, r)
+		return
+	}
+	shown, err := sub.coverShown(r.Context(), s, name)
+	if err != nil {
+		profileFailed(w, err)
+		return
+	}
+	if !shown {
+		s.profileGone(w, r)
+		return
+	}
+	f, size, ok := openCoverFile(s.deps.CoversDir, name)
+	if !ok {
+		s.profileGone(w, r)
+		return
+	}
+	defer f.Close()
+	h := w.Header()
+	h.Set("Content-Type", ctype)
+	h.Set("Content-Length", strconv.FormatInt(size, 10))
+	h.Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		io.Copy(w, f) //nolint:errcheck // the answer has started; a failed copy only cuts it short
+	}
 }
 
 // profileNotFound is the one answer to a /u/ page the request may not see,

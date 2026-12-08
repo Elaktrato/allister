@@ -297,3 +297,20 @@ func defaultClient() *http.Client {
 		},
 	}
 }
+
+// StoredType returns the content type of name when it has the shape of the
+// files the store writes (the sha256 of the content in hex plus a known
+// image extension), so it is a plain file name: no path, no dots beyond the
+// extension.
+func StoredType(name string) (string, bool) {
+	m := storedName.FindStringSubmatch(name)
+	if m == nil {
+		return "", false
+	}
+	for t, ext := range extensions {
+		if ext == "."+m[1] {
+			return t, true
+		}
+	}
+	return "", false
+}

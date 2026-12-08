@@ -14,6 +14,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -135,10 +136,18 @@ func (s *server) guard(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), auth.OwnerID)))
 	}
 	if s.deps.Access == nil {
-		return http.HandlerFunc(asOwner)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if _, pattern := s.mux.Handler(r); s.linkRefused(w, r, pattern) {
+				return
+			}
+			asOwner(w, r)
+		})
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, pattern := s.mux.Handler(r)
+		if s.linkRefused(w, r, pattern) {
+			return
+		}
 		if publicPatterns[pattern] {
 			next.ServeHTTP(w, r)
 			return
@@ -176,6 +185,33 @@ func (s *server) guard(next http.Handler) http.Handler {
 		ctx := context.WithValue(auth.WithUser(r.Context(), uid), sessionCtxKey{}, true)
 		next.ServeHTTP(&privateWriter{ResponseWriter: w}, r.WithContext(ctx))
 	})
+}
+
+// linkRefused answers a request under /p/ that is not exactly one of the
+// profile link's routes with the link's 404 (and its headers), before the
+// mode or a session is looked at: a mangled link (a trailing slash, an extra
+// or empty segment, dot segments, doubled slashes, /P/ in another case, any
+// method but GET and HEAD) is never redirected, neither to the login page
+// with the token in next nor to the cleaned path. It reports whether it
+// answered.
+func (s *server) linkRefused(w http.ResponseWriter, r *http.Request, pattern string) bool {
+	p := r.URL.Path
+	if !isLinkPath(p) {
+		return false
+	}
+	if publicPatterns[pattern] && p == path.Clean(p) {
+		return false
+	}
+	linkHeaders(w)
+	s.profileGone(w, r)
+	return true
+}
+
+// isLinkPath reports whether the (decoded) path p is under the profile
+// link's prefix: its first segment, once cleaned, is "p" in any case.
+func isLinkPath(p string) bool {
+	first, _, _ := strings.Cut(strings.TrimPrefix(path.Clean("/"+p), "/"), "/")
+	return strings.EqualFold(first, "p")
 }
 
 // sessionCtxKey marks a request the guard let through on a session cookie

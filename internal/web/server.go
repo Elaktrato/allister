@@ -681,6 +681,23 @@ func (c *coverWriter) Write(b []byte) (int, error) {
 	return c.ResponseWriter.Write(b)
 }
 
+// openCoverFile opens the regular file name directly in dir, for an answer
+// that writes it whole (the profile link's covers). name is a stored cover
+// name (no path); os.OpenInRoot keeps even a symbolic link inside dir. A
+// missing file, a directory or anything else is ok false.
+func openCoverFile(dir, name string) (f *os.File, size int64, ok bool) {
+	f, err := os.OpenInRoot(dir, name)
+	if err != nil {
+		return nil, 0, false
+	}
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		f.Close()
+		return nil, 0, false
+	}
+	return f, fi.Size(), true
+}
+
 // noDirFS hides directories, so neither listings nor redirects to them occur.
 type noDirFS struct{ fs http.FileSystem }
 

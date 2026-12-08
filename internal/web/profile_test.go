@@ -518,7 +518,7 @@ func TestProfileLibraryIsReadOnly(t *testing.T) {
 		}
 		return out
 	}
-	if got := methods(reflect.TypeOf((*profileLibrary)(nil)).Elem()); !slices.Equal(got, []string{"Counts", "List", "Rows"}) {
+	if got := methods(reflect.TypeOf((*profileLibrary)(nil)).Elem()); !slices.Equal(got, []string{"Counts", "CoverShown", "List", "Rows"}) {
 		t.Errorf("profileLibrary methods %v", got)
 	}
 	if got := methods(reflect.TypeOf((*profilePrefs)(nil)).Elem()); !slices.Equal(got, []string{"HideAdult", "TitleLang"}) {

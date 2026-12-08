@@ -335,6 +335,20 @@ func TestPublicPatternsPinned(t *testing.T) {
 		if !isPublicPattern(p) {
 			t.Errorf("unexpected public pattern %q", p)
 		}
+		// the guard answers every other path under /p/ with the link's 404
+		// (linkRefused): exactly the three link routes are link paths
+		_, path, _ := strings.Cut(p, " ")
+		if isLinkPath(path) != strings.HasPrefix(path, "/p/{token}") {
+			t.Errorf("%q: isLinkPath %v", p, isLinkPath(path))
+		}
+	}
+	for path, want := range map[string]bool{
+		"/p": true, "/p/": true, "/P/x": true, "//p/x": true, "/./p/x": true, "/x/../p/x": true, "/p/x/covers/y": true,
+		"/": false, "/pp/x": false, "/u/x": false, "/x/p/y": false, "/covers/x": false, "/login": false,
+	} {
+		if isLinkPath(path) != want {
+			t.Errorf("isLinkPath(%q) = %v, want %v", path, !want, want)
+		}
 	}
 }
 
