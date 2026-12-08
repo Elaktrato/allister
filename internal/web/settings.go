@@ -336,11 +336,12 @@ type settingsTabsView struct {
 	Current  string // the section of the page shown (settingsSection)
 	Import   bool   // the Import tab is offered
 	Security bool   // the Security tab is offered (the access store is wired)
+	Profile  bool   // the Profile tab is offered (the same condition)
 	Users    bool   // the Users tab is offered (the admin, in Accounts mode)
 }
 
 // settingsSections are the paths of the settings section pages.
-var settingsSections = []string{"/settings", "/settings/appearance", "/settings/plugins", "/settings/import", "/settings/tags", "/settings/backup", "/settings/notify", "/settings/security", "/settings/users"}
+var settingsSections = []string{"/settings", "/settings/appearance", "/settings/plugins", "/settings/import", "/settings/tags", "/settings/backup", "/settings/notify", "/settings/security", "/settings/profile", "/settings/users"}
 
 // settingsSection is the section a settings path belongs to: the longest
 // section path it is or lies under, so a page answering a POST below its
@@ -360,7 +361,7 @@ func settingsSection(path string) string {
 // import of a plugin switched off meanwhile is still reported there).
 func (s *server) settingsTabs(r *http.Request) settingsTabsView {
 	cur := settingsSection(r.URL.Path)
-	return settingsTabsView{Current: cur, Security: s.securityAvailable(), Users: s.isAdmin(r.Context()) && s.accountsMode(r), Import: s.importAvailable(r.Context()) || (s.deps.Imports != nil && cur == "/settings/import")}
+	return settingsTabsView{Current: cur, Security: s.securityAvailable(), Profile: s.securityAvailable(), Users: s.isAdmin(r.Context()) && s.accountsMode(r), Import: s.importAvailable(r.Context()) || (s.deps.Imports != nil && cur == "/settings/import")}
 }
 
 // settingsTab is one rendered section tab.

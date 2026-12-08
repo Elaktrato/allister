@@ -1464,6 +1464,13 @@ func TestNonAdminFormsAreReachable(t *testing.T) {
 			t.Errorf("user 2's appearance page offers no form to %s (%v)", p, targets)
 		}
 	}
+	// user 2's own profile page: both switches and the link form
+	targets = slices.Collect(maps.Values(postTargets(t, e, e.as(c2, "GET", "/settings/profile", nil).Body.String())))
+	for _, p := range []string{"POST /settings/profile/accounts", "POST /settings/profile/link"} {
+		if !slices.Contains(targets, p) {
+			t.Errorf("user 2's profile page offers no form to %s (%v)", p, targets)
+		}
+	}
 	// the admin keeps every form
 	want := map[string]bool{"POST /settings/plugins/{id}": false, "POST /settings/plugins/{source}/key": false,
 		"POST /settings/appearance/preset": false, "POST /settings/appearance/palette": false,

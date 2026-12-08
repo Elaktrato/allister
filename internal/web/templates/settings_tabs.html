@@ -10,6 +10,7 @@
     {{if .Import}}<li>{{template "settings_tab" (tab "/settings/import" "Import" "upload_file" .Current)}}</li>{{end}}
     <li>{{template "settings_tab" (tab "/settings/backup" "Backup" "backup" .Current)}}</li>
     <li>{{template "settings_tab" (tab "/settings/notify" "Notifications" "notifications" .Current)}}</li>
+    {{if .Profile}}<li>{{template "settings_tab" (tab "/settings/profile" "Profile" "person" .Current)}}</li>{{end}}
     {{if .Security}}<li>{{template "settings_tab" (tab "/settings/security" "Security" "lock" .Current)}}</li>{{end}}
     {{if .Users}}<li>{{template "settings_tab" (tab "/settings/users" "Users" "group" .Current)}}</li>{{end}}
   </ul>
