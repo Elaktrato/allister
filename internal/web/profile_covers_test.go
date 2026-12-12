@@ -103,7 +103,7 @@ func TestProfileCoversOnlyForVisibleRows(t *testing.T) {
 	shown("a visible row's cover", a)
 	shown("an adult row's cover while the owner does not hide", b)
 	shown("another plugin's cover", k)
-	// a logged-in viewer gets the same answer: the link never reads a session
+	// a logged-in viewer gets the same answer for a row the link shows them
 	rec := e.as(c2, "GET", base+a, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("with user 2's cookie: %d", rec.Code)
@@ -142,16 +142,23 @@ func TestProfileCoversOnlyForVisibleRows(t *testing.T) {
 	}
 	refused("an adult row's cover while the owner hides", base+b)
 	shown("a visible row's cover while the owner hides adult items", a)
-	// the viewer's hiding never matters on a link: user 2 hides, b stays gone, a stays
+	// a logged-in viewer's hiding hides more on the link they see (as on
+	// their pages), never for anyone else: user 2 hides, b is gone for user
+	// 2 only, a stays
 	if err := e.set.SetHideAdult(ctx, "tv", false); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.setStore.For(2).SetHideAdult(ctx, "tv", true); err != nil {
 		t.Fatal(err)
 	}
-	if rec := e.as(c2, "GET", base+b, nil); rec.Code != http.StatusOK {
-		t.Errorf("user 2's hiding changed the link: %d", rec.Code)
+	sameAnswer(t, "an adult row's cover while the logged-in viewer hides", e.as(c2, "GET", base+b, nil), e.as(c2, "GET", base+missing, nil))
+	if rec := e.as(c2, "GET", base+b, nil); rec.Code != http.StatusNotFound {
+		t.Errorf("user 2 hides, the adult cover: %d", rec.Code)
 	}
+	if rec := e.as(c2, "GET", base+a, nil); rec.Code != http.StatusOK {
+		t.Errorf("user 2 hides, a visible cover: %d", rec.Code)
+	}
+	shown("an adult row's cover for anyone else while user 2 hides", b)
 	// a plugin the owner switched off
 	if err := e.reg.For(auth.OwnerID).SetEnabled(ctx, "book", false); err != nil {
 		t.Fatal(err)

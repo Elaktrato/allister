@@ -419,15 +419,20 @@ func TestProfileHidesAdultItems(t *testing.T) {
 	tok := e.profileLink(t, auth.OwnerID)
 	pages := func() map[string]string {
 		return map[string]string{
-			"link":   mainOf(t, e.as(nil, "GET", "/p/"+tok, nil).Body.String()),
-			"user 2": mainOf(t, e.as(c2, "GET", "/u/Owner", nil).Body.String()),
-			"owner":  mainOf(t, e.as(c1, "GET", "/u/Owner", nil).Body.String()),
+			"link":        mainOf(t, e.as(nil, "GET", "/p/"+tok, nil).Body.String()),
+			"link user 2": mainOf(t, e.as(c2, "GET", "/p/"+tok, nil).Body.String()),
+			"link list":   mainOf(t, e.as(c2, "GET", "/p/"+tok+"/tv", nil).Body.String()),
+			"user 2":      mainOf(t, e.as(c2, "GET", "/u/Owner", nil).Body.String()),
+			"owner":       mainOf(t, e.as(c1, "GET", "/u/Owner", nil).Body.String()),
 		}
 	}
 	for who, b := range pages() {
 		mustContain(t, b, "U1Adult Show")
+		if who == "link list" {
+			continue // a list page has no overview counts
+		}
 		base := "/p/" + tok
-		if who != "link" {
+		if !strings.HasPrefix(who, "link") {
 			base = "/u/Owner"
 		}
 		if got := statusCount(t, b, base+"/tv", "active"); got != "2" {
@@ -440,15 +445,19 @@ func TestProfileHidesAdultItems(t *testing.T) {
 	}
 	for who, b := range pages() {
 		mustNotContain(t, b, "U1Adult Show")
+		if who == "link list" {
+			continue // a list page has no overview counts
+		}
 		base := "/p/" + tok
-		if who != "link" {
+		if !strings.HasPrefix(who, "link") {
 			base = "/u/Owner"
 		}
 		if got := statusCount(t, b, base+"/tv", "active"); got != "1" {
 			t.Errorf("%s: active shows %q while the owner hides", who, got)
 		}
 	}
-	// the viewer hides, the owner does not: hidden for the viewer only
+	// the viewer hides, the owner does not: hidden for the logged-in viewer
+	// only, on /u/ and on the link alike
 	if err := e.set.SetHideAdult(ctx, "tv", false); err != nil {
 		t.Fatal(err)
 	}
@@ -457,18 +466,36 @@ func TestProfileHidesAdultItems(t *testing.T) {
 	}
 	got := pages()
 	mustNotContain(t, got["user 2"], "U1Adult Show")
+	mustNotContain(t, got["link user 2"], "U1Adult Show")
+	mustNotContain(t, got["link list"], "U1Adult Show")
+	if n := statusCount(t, got["link user 2"], "/p/"+tok+"/tv", "active"); n != "1" {
+		t.Errorf("link user 2: active shows %q while the viewer hides", n)
+	}
 	mustContain(t, got["link"], "U1Adult Show")
 	mustContain(t, got["owner"], "U1Adult Show")
+	// the viewer's hiding never reveals: the owner's still applies
+	if err := e.set.SetHideAdult(ctx, "tv", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.setStore.For(2).SetHideAdult(ctx, "tv", false); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range pages() {
+		mustNotContain(t, b, "U1Adult Show")
+	}
 }
 
 // TestProfileOnlyReadsThroughProfileOf: profile code reaches the owner's
 // data only through the subject profileOf builds: it never calls the
-// request user's helpers (libFor, setFor, pluginsFor, appearanceFor), and
-// the viewer's display preferences (the server's titleLang, hideAdult and
-// hiddenField, which read the request user's settings) only behind the
-// viewer guard of (*profileSubject).titleLang and hiddenField: inside
-// `if sub.viewer > 0 { ... }` or as the right side of `sub.viewer > 0 && ...`.
-// Anywhere else, a /p/ page could depend on who is logged in.
+// request user's helpers (libFor, setFor, pluginsFor, appearanceFor) nor
+// the server's titleLang, hideAdult and hiddenField (they read the request
+// user, which the guard does not set on /p/). The viewer's display
+// preferences come only from the subject's viewerPrefs, which profileOf
+// builds for the viewer userProfile or linkProfile resolved, and are read
+// only behind the viewer guard of (*profileSubject).titleLang and
+// hiddenField: inside `if sub.viewer > 0 { ... }` or as the right side of
+// `sub.viewer > 0 && ...`. Anywhere else a page could depend on someone
+// the request did not prove to be.
 func TestProfileOnlyReadsThroughProfileOf(t *testing.T) {
 	files, err := filepath.Glob("profile*.go")
 	if err != nil {
@@ -507,15 +534,18 @@ func TestProfileOnlyReadsThroughProfileOf(t *testing.T) {
 				case "libFor", "pluginsFor", "appearanceFor", "setFor":
 					t.Errorf("%s:%s calls %s (%s)", name, fn.Name.Name, sel.Sel.Name, fset.Position(sel.Pos()))
 				case "titleLang", "hideAdult", "hiddenField":
-					x, ok := sel.X.(*ast.Ident)
-					if !ok || !servers[x.Name] {
-						return true
+					if x, ok := sel.X.(*ast.Ident); ok && servers[x.Name] {
+						t.Errorf("%s:%s calls the server's %s, the request user's (%s)", name, fn.Name.Name, sel.Sel.Name, fset.Position(sel.Pos()))
+					}
+				case "viewerPrefs":
+					if fn.Name.Name == "profileOf" {
+						return true // where it is built
 					}
 					if subjectMethod && viewerGuarded(stack) {
 						guarded++
 						return true
 					}
-					t.Errorf("%s:%s calls the viewer's %s outside the viewer branch (%s)", name, fn.Name.Name, sel.Sel.Name, fset.Position(sel.Pos()))
+					t.Errorf("%s:%s reads the viewer's preferences outside the viewer branch (%s)", name, fn.Name.Name, fset.Position(sel.Pos()))
 				}
 				return true
 			})
@@ -525,7 +555,7 @@ func TestProfileOnlyReadsThroughProfileOf(t *testing.T) {
 		t.Fatalf("checked only %d files", checked)
 	}
 	if guarded < 2 {
-		t.Fatalf("found only %d guarded viewer calls; the test no longer sees them", guarded)
+		t.Fatalf("found only %d guarded viewer reads; the test no longer sees them", guarded)
 	}
 }
 
@@ -613,7 +643,7 @@ func TestProfileLibraryIsReadOnly(t *testing.T) {
 	if got := methods(reflect.TypeOf((*profilePrefs)(nil)).Elem()); !slices.Equal(got, []string{"HideAdult", "TitleLang"}) {
 		t.Errorf("profilePrefs methods %v", got)
 	}
-	for _, f := range []string{"lib", "prefs"} {
+	for _, f := range []string{"lib", "prefs", "viewerPrefs"} {
 		sf, ok := reflect.TypeOf(profileSubject{}).FieldByName(f)
 		if !ok || sf.Type.Kind() != reflect.Interface {
 			t.Errorf("profileSubject.%s is not an interface", f)

@@ -116,7 +116,7 @@ func (sub *profileSubject) manifest(id string) (plugin.Manifest, bool) {
 func (s *server) buildProfileList(ctx context.Context, sub *profileSubject, m plugin.Manifest, lq listQuery) (profileListView, error) {
 	k, _ := kindDef(m, lq.Kind)
 	f := lq.Filters
-	q := sub.query(ctx, s, m, k)
+	q := sub.query(ctx, m, k)
 	q.Page, q.PageSize = lq.Page, listPageSize
 	f.apply(k, &q)
 	if lq.Status != "" && lq.Status != "all" {
@@ -140,7 +140,7 @@ func (s *server) buildProfileList(ctx context.Context, sub *profileSubject, m pl
 	}
 	anyEntries := all > 0
 	if !anyEntries && f.narrows() {
-		plain, err := sub.lib.Counts(ctx, sub.query(ctx, s, m, k))
+		plain, err := sub.lib.Counts(ctx, sub.query(ctx, m, k))
 		if err != nil {
 			return profileListView{}, err
 		}
@@ -148,7 +148,7 @@ func (s *server) buildProfileList(ctx context.Context, sub *profileSubject, m pl
 			anyEntries = anyEntries || n > 0
 		}
 	}
-	pg, err := sub.lib.List(ctx, q, sub.titleLang(ctx, s, m))
+	pg, err := sub.lib.List(ctx, q, sub.titleLang(ctx, m))
 	if err != nil {
 		return profileListView{}, err
 	}
