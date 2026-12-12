@@ -6,6 +6,15 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 
 ## Unreleased
 
+### Fixed
+
+- Deleting the uploaded font that is your app font could, when the deletion failed halfway, leave the app font pointing at the deleted font, so the next uploaded font silently became the app font. The app font now goes back to the default first.
+- Removing an entry that is not yours (or does not exist) from a custom list answers "Not found" instead of quietly doing nothing.
+
+### Changed
+
+- Migration 00035 adds an index for the cover check of profile link pages.
+
 ## v0.8.0 - 2026-12-12
 
 The largest update so far (migrations 00024 to 00034, backup format 7). **Copy `allister.db` out of the data volume before upgrading**, see Upgrading below.
