@@ -29,6 +29,7 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 
 ### Changed
 
+- Go 1.27.5 (GO-2026-7052, GO-2026-7051, GO-2026-7049, GO-2026-7039 and more in `net/http`, its HTTP/2 server and `mime/multipart`); goose 3.30.2 and modernc SQLite 1.63.0; new base image digests and workflow actions.
 - **Backups are format 7** (dismissed needs-attention problems, on top of format 6's yearly goals, including those of disabled or removed plugins). Older Allister versions refuse such a backup instead of silently dropping them; formats 1 to 7 still restore, a merge skips what exists already, and a replace restore replaces goals and dismissals too. (Breaking for downgrades.)
 - **More reserved plugin ids.** `goals`, `review`, `stats`, `calendar` and `fonts` are core pages, so a plugin with one of these ids is refused (its pages would collide with them).
 - **Data is stored per user underneath.** Items, lists, tags, series, goals, imports, settings and queued jobs now belong to a user (everything of an existing installation belongs to the first account). There is no visible change for a single user. Migrations 00029 to 00031.

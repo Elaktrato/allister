@@ -11,7 +11,7 @@ The digest is the multi-architecture index digest of the tag at the time of pinn
 | Where | Image |
 |---|---|
 | `Dockerfile` css stage | `debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e` |
-| `Dockerfile` build stage, `scripts/go.sh` | `golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34` |
+| `Dockerfile` build stage, `scripts/go.sh` | `golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f` |
 | `Dockerfile` runtime | `gcr.io/distroless/static-debian12:latest@sha256:d75cdd72874d4790092fcb1b058493ecf6bb5bf2b2b897045b00ff01d91843f2` |
 | `README.md` backup helpers | `alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf` |
 | `README.md` live backup helper | `keinos/sqlite3:3.54.1@sha256:b577e65892c6468d94b390097eda4488e05253470c161bdea68a05abb961fa17` |
@@ -20,7 +20,7 @@ Each digest was resolved with `docker buildx imagetools inspect <tag>` and cross
 
 ## Go
 
-- Toolchain: Go 1.27.4 (`toolchain go1.27.4` in `go.mod`, the `golang:1.27.4-bookworm` image above in the Dockerfile and `scripts/go.sh`).
+- Toolchain: Go 1.27.5 (`toolchain go1.27.5` in `go.mod`, the `golang:1.27.5-bookworm` image above in the Dockerfile and `scripts/go.sh`).
 - `go.mod` keeps `go 1.27.0` as the language minimum: `go mod tidy` removes a `toolchain` line that equals the `go` line, so the exact patch lives in the `toolchain` line.
 
 ## Tailwind CLI
