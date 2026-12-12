@@ -6,6 +6,10 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 
 ## Unreleased
 
+## v0.8.0 - 2026-12-12
+
+The largest update so far (migrations 00024 to 00034, backup format 7). **Copy `allister.db` out of the data volume before upgrading**, see Upgrading below.
+
 ### Added
 
 - **Profiles.** Every user can show a small read-only overview of their lists: per media type the counts per status and up to 12 covers of what they are currently on, and read-only lists with status tabs, cards or table, a title search, progress and score filters and sorting. A profile shows only the title, cover, status, progress, score and start and finish dates, never notes, reviews, tags, custom lists, series or settings, and nothing on it can be changed. Two switches on the new Settings > Profile, both off by default: **visible to accounts** (Accounts mode: every logged-in user can open `/u/<username>`) and **visible to anyone with the link** (a secret `/p/<token>` link that works without an account in every access mode; New link or switching off ends the old link at once). A profile shows titles in the visitor's own title language when they are logged in on this Allister (on a link page too), else in the owner's. Link pages are never cached, indexed or passed on as a referrer, and show only the covers of the rows they list. `ALLISTER_RESET_ACCESS` switches every profile link off; switching the access mode keeps them. Migration 00034. Details: `docs/usage.md`.
