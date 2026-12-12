@@ -121,21 +121,27 @@ func (s *Service) AddFont(ctx context.Context, name string, r io.Reader) (Font, 
 }
 
 // DeleteFont removes an uploaded font; when it is the app font, the app
-// font goes back to the default.
+// font goes back to the default first, so a deletion that fails after its
+// row is gone never leaves the setting naming a deleted id (ids are reused:
+// the next upload would silently become the app font). A failed reset stops
+// the deletion.
 func (s *Service) DeleteFont(ctx context.Context, id int64) error {
 	if s.fonts == nil {
 		return ErrNoFont
 	}
 	defer s.Invalidate()
-	if err := s.fonts.Delete(ctx, id); err != nil {
-		return err
-	}
 	if s.set != nil {
-		if cur, _, err := s.set.Get(ctx, KeyFont); err == nil && cur == uploadedID(id) {
-			return s.set.Set(ctx, KeyFont, "")
+		cur, _, err := s.set.Get(ctx, KeyFont)
+		if err != nil {
+			return err
+		}
+		if cur == uploadedID(id) {
+			if err := s.set.Set(ctx, KeyFont, ""); err != nil {
+				return err
+			}
 		}
 	}
-	return nil
+	return s.fonts.Delete(ctx, id)
 }
 
 // Resolved is the effective appearance.
