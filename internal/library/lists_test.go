@@ -477,3 +477,37 @@ func TestSearchLibraryOrderSkipsAltTitles(t *testing.T) {
 		t.Fatalf("limit 1 = %+v, want alt-2", rows)
 	}
 }
+
+// TestRemoveFromCustomListChecksTheItem: an item that is not the user's
+// (unknown, or another user's) is ErrNoEntry, like AddToCustomList; an own
+// item that is not in the list is a no-op that leaves the list untouched
+// (its updated_at stays).
+func TestRemoveFromCustomListChecksTheItem(t *testing.T) {
+	e := newEnv(t)
+	ls := mustCustomList(t, e.lib, "Mine")
+	a := addTitledBook(t, e.lib, "r-1", "A", Entry{Status: Planned})
+	b := addTitledBook(t, e.lib, "r-2", "B", Entry{Status: Planned})
+	addToList(t, e.lib, ls.ID, a)
+	if err := e.lib.RemoveFromCustomList(bg, ls.ID, 999); !errors.Is(err, ErrNoEntry) {
+		t.Fatalf("RemoveFromCustomList(unknown item) = %v, want ErrNoEntry", err)
+	}
+	if _, err := e.db.Exec(`UPDATE lists SET updated_at = '2000-01-01T00:00:00Z' WHERE id = ?`, ls.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.lib.RemoveFromCustomList(bg, ls.ID, b); err != nil {
+		t.Fatalf("RemoveFromCustomList(own item, not a member) = %v", err)
+	}
+	var updated string
+	if err := e.db.QueryRow(`SELECT updated_at FROM lists WHERE id = ?`, ls.ID).Scan(&updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated != "2000-01-01T00:00:00Z" {
+		t.Errorf("a no-op removal touched the list: updated_at = %s", updated)
+	}
+	if err := e.lib.RemoveFromCustomList(bg, ls.ID, a); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.lib.CustomList(bg, ls.ID); err != nil || got.Items != 0 {
+		t.Fatalf("after remove %+v, %v", got, err)
+	}
+}

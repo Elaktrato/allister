@@ -155,6 +155,13 @@ func TestCustomListManualOrder(t *testing.T) {
 	if res := move(other, "up"); res.Code != http.StatusNotFound {
 		t.Fatalf("non-member: %d", res.Code)
 	}
+	// an own item outside the list is a no-op, an unknown item not found
+	if rec := e.do("POST", listPath(id)+"/items/"+idStr(other)+"/delete", url.Values{}, false); rec.Code != http.StatusSeeOther {
+		t.Fatalf("remove a non-member: %d", rec.Code)
+	}
+	if rec := e.do("POST", listPath(id)+"/items/99999/delete", url.Values{}, false); rec.Code != http.StatusNotFound {
+		t.Fatalf("remove an unknown item: %d, want 404", rec.Code)
+	}
 	// remove from the list: the entry stays
 	if rec := e.do("POST", listPath(id)+"/items/"+idStr(c)+"/delete", url.Values{}, false); rec.Code != http.StatusSeeOther {
 		t.Fatalf("remove: %d", rec.Code)
