@@ -10,8 +10,8 @@ The digest is the multi-architecture index digest of the tag at the time of pinn
 
 | Where | Image |
 |---|---|
-| `Dockerfile` css stage | `debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc` |
-| `Dockerfile` build stage, `scripts/go.sh` | `golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea` |
+| `Dockerfile` css stage | `debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e` |
+| `Dockerfile` build stage, `scripts/go.sh` | `golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f` |
 | `Dockerfile` runtime | `gcr.io/distroless/static-debian12:latest@sha256:d75cdd72874d4790092fcb1b058493ecf6bb5bf2b2b897045b00ff01d91843f2` |
 | `README.md` backup helpers | `alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf` |
 | `README.md` live backup helper | `keinos/sqlite3:3.54.1@sha256:b577e65892c6468d94b390097eda4488e05253470c161bdea68a05abb961fa17` |
@@ -20,7 +20,7 @@ Each digest was resolved with `docker buildx imagetools inspect <tag>` and cross
 
 ## Go
 
-- Toolchain: Go 1.27.4 (`toolchain go1.27.4` in `go.mod`, the `golang:1.27.4-bookworm` image above in the Dockerfile and `scripts/go.sh`).
+- Toolchain: Go 1.27.5 (`toolchain go1.27.5` in `go.mod`, the `golang:1.27.5-bookworm` image above in the Dockerfile and `scripts/go.sh`).
 - `go.mod` keeps `go 1.27.0` as the language minimum: `go mod tidy` removes a `toolchain` line that equals the `go` line, so the exact patch lives in the `toolchain` line.
 
 ## Tailwind CLI
@@ -108,13 +108,13 @@ Every third-party action in `.github/workflows` is referenced by its full commit
 | `actions/upload-artifact` | `v7.0.2` | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` |
 | `docker/setup-buildx-action` | `v4.4.1` | `f87e5991a6d7451dcb8d9637bfbc97413f497069` |
 | `docker/build-push-action` | `v7.4.0` | `c3c9e263c25d99ce0380d002d59b67737d91b0dc` |
-| `github/codeql-action` | `v4.39.3` | `33d7b85da1a04171e211befe2c739303b9a4c066` |
-| `actions/setup-go` | `v7.0.0` | `b7ad1dad31e06c5925ef5d2fc7ad053ef454303e` |
-| `actions/dependency-review-action` | `v5.0.0` | `a1d282b36b6f3519aa1f3fc636f609c47dddb294` |
-| `ossf/scorecard-action` | `v2.5.0` | `fa7117db83c52d787ae5a89f350999701505d78e` |
+| `github/codeql-action` | `v4.39.5` | `915412ff23e8b7659517e607487dbeae018f2934` |
+| `actions/setup-go` | `v7.1.0` | `d8cbb8045d7f43706b9177cceb36c1f91a6644d5` |
+| `actions/dependency-review-action` | `v5.0.1` | `bbc44d14a204704ccc493733616cd1e93a0321ec` |
+| `ossf/scorecard-action` | `v2.6.0` | `23f22cd43608bae7a1f1fa2603d7314dee9538a5` |
 | `docker/login-action` | `v4.8.0` | `8aa5831fb8d48d8f76594c7ddde61ae58019f550` |
 | `docker/metadata-action` | `v6.2.0` | `dc802804100637a589fabce1cb79ff13a1411302` |
-| `sigstore/cosign-installer` | `v4.1.3` | `756fe2d284c7292c4e9b62c8a28f1e5629c59532` |
+| `sigstore/cosign-installer` | `v4.1.4` | `881c63bd87e38389154debd8331404ce7ca8a3ab` |
 
 The release workflow's signing tool, installed by `sigstore/cosign-installer` (which checks its signature with a bootstrap cosign of known sha256; `TestPinsDocumentListsCosign` checks this row):
 

@@ -43,9 +43,9 @@ func (s *server) buildProfileOverview(ctx context.Context, sub *profileSubject) 
 	v := profileOverview{Username: sub.owner.Username, Base: sub.base, Own: sub.own, Public: sub.public,
 		Accounts: sub.owner.Accounts, Link: sub.linkOn}
 	for _, m := range sub.plugins {
-		lang := sub.titleLang(ctx, s, m)
+		lang := sub.titleLang(ctx, m)
 		for _, k := range m.Kinds {
-			q := sub.query(ctx, s, m, k)
+			q := sub.query(ctx, m, k)
 			counts, err := sub.lib.Counts(ctx, q)
 			if err != nil {
 				return profileOverview{}, err

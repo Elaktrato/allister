@@ -67,9 +67,13 @@ type profileSubject struct {
 	prefs  profilePrefs
 	// plugins are the owner's enabled manifests, in registry order.
 	plugins []plugin.Manifest
-	// viewer is the logged-in viewer on /u/ (0 on /p/: a public page never
-	// depends on who else is logged in in that browser).
+	// viewer is the logged-in viewer: on /u/ the request user, on /p/ the
+	// user of a valid session in Accounts or Password mode, else 0 (an
+	// anonymous visitor, and every visitor in Open mode).
 	viewer int64
+	// viewerPrefs are the viewer's display preferences (noPrefs without a
+	// viewer): read only while viewer > 0, never their library.
+	viewerPrefs profilePrefs
 	// base is "/u/<username>" or "/p/<token>": every profile URL starts
 	// with it.
 	base string
@@ -79,16 +83,20 @@ type profileSubject struct {
 	public bool
 }
 
-// profileOf builds the subject of owner's profile seen by viewer (0 for the
-// public link) under base. It is the only code that reads another user's
-// library, settings and plugin switches, and it hands them on only behind
-// the read-only interfaces above.
+// profileOf builds the subject of owner's profile seen by viewer (0 for an
+// anonymous visitor) under base. It is the only code that reads another
+// user's library, settings and plugin switches, and it hands them on only
+// behind the read-only interfaces above; of the viewer it keeps the display
+// preferences only.
 func (s *server) profileOf(ctx context.Context, owner auth.Profile, viewer int64, base string) *profileSubject {
-	sub := &profileSubject{owner: owner, linkOn: owner.Link != "", viewer: viewer, base: base, prefs: noPrefs{},
-		lib: s.deps.Library.For(owner.UserID)}
+	sub := &profileSubject{owner: owner, linkOn: owner.Link != "", viewer: max(viewer, 0), base: base,
+		prefs: noPrefs{}, viewerPrefs: noPrefs{}, lib: s.deps.Library.For(owner.UserID)}
 	sub.owner.Link = ""
 	if s.deps.Settings != nil {
 		sub.prefs = s.deps.Settings.For(owner.UserID)
+		if sub.viewer > 0 {
+			sub.viewerPrefs = s.deps.Settings.For(sub.viewer)
+		}
 	}
 	for _, p := range s.deps.Registry.For(owner.UserID).Enabled() {
 		sub.plugins = append(sub.plugins, p.Manifest())
@@ -96,26 +104,28 @@ func (s *server) profileOf(ctx context.Context, owner auth.Profile, viewer int64
 	return sub
 }
 
-// titleLang is the title language of m on this profile: the viewer's on
-// /u/, else the owner's, else m's default.
-func (sub *profileSubject) titleLang(ctx context.Context, s *server, m plugin.Manifest) string {
+// titleLang is the title language of m on this profile: with a viewer the
+// viewer's (else m's default, as on the viewer's own pages), without one
+// the owner's, else m's default.
+func (sub *profileSubject) titleLang(ctx context.Context, m plugin.Manifest) string {
+	prefs := sub.prefs
 	if sub.viewer > 0 {
-		return s.titleLang(ctx, m)
+		prefs = sub.viewerPrefs
 	}
-	if v := sub.prefs.TitleLang(ctx, m.ID); v != "" {
+	if v := prefs.TitleLang(ctx, m.ID); v != "" {
 		return v
 	}
 	return defaultTitleLang(m)
 }
 
 // hiddenField is the field whose value "yes" hides an item of kind k of m
-// on this profile: k's AdultField while the owner hides adult items, or on
-// /u/ while the viewer does (whichever hides).
-func (sub *profileSubject) hiddenField(ctx context.Context, s *server, m plugin.Manifest, k plugin.KindDef) string {
+// on this profile: k's AdultField while the owner hides adult items, or
+// while the viewer does (whichever hides: a viewer only ever hides more).
+func (sub *profileSubject) hiddenField(ctx context.Context, m plugin.Manifest, k plugin.KindDef) string {
 	if k.AdultField == "" {
 		return ""
 	}
-	if sub.prefs.HideAdult(ctx, m.ID) || sub.viewer > 0 && s.hideAdult(ctx, m) {
+	if sub.prefs.HideAdult(ctx, m.ID) || sub.viewer > 0 && sub.viewerPrefs.HideAdult(ctx, m.ID) {
 		return k.AdultField
 	}
 	return ""
@@ -133,8 +143,8 @@ func (sub *profileSubject) cover(path string) string {
 
 // query is the base query of kind k of m on this profile: the plugin, the
 // kind and the hidden field, nothing else.
-func (sub *profileSubject) query(ctx context.Context, s *server, m plugin.Manifest, k plugin.KindDef) library.Query {
-	return library.Query{PluginID: m.ID, Kind: k.Key, HideField: sub.hiddenField(ctx, s, m, k)}
+func (sub *profileSubject) query(ctx context.Context, m plugin.Manifest, k plugin.KindDef) library.Query {
+	return library.Query{PluginID: m.ID, Kind: k.Key, HideField: sub.hiddenField(ctx, m, k)}
 }
 
 // mountProfiles mounts the profile pages (GET only).
@@ -149,10 +159,10 @@ func (s *server) mountProfiles(mux *routeMux) {
 // coverShown reports whether a row this profile lists, of any of the
 // owner's enabled plugins and kinds and in any status, has the cover file
 // name.
-func (sub *profileSubject) coverShown(ctx context.Context, s *server, name string) (bool, error) {
+func (sub *profileSubject) coverShown(ctx context.Context, name string) (bool, error) {
 	for _, m := range sub.plugins {
 		for _, k := range m.Kinds {
-			ok, err := sub.lib.CoverShown(ctx, sub.query(ctx, s, m, k), name)
+			ok, err := sub.lib.CoverShown(ctx, sub.query(ctx, m, k), name)
 			if err != nil || ok {
 				return ok, err
 			}
@@ -178,7 +188,7 @@ func (s *server) getProfileCover(w http.ResponseWriter, r *http.Request) {
 		s.profileGone(w, r)
 		return
 	}
-	shown, err := sub.coverShown(r.Context(), s, name)
+	shown, err := sub.coverShown(r.Context(), name)
 	if err != nil {
 		profileFailed(w, err)
 		return
@@ -243,9 +253,9 @@ func linkHeaders(w http.ResponseWriter) {
 }
 
 // linkProfile resolves /p/{token} while the owner's link is on, in every
-// mode; any other token gets the same standalone 404 page (ok false). The
-// viewer is always 0: the guard passes the route without reading a
-// session.
+// mode; any other token gets the same standalone 404 page (ok false). Only
+// once the link is valid is the optional viewer looked up (linkViewer), so
+// a link that is not valid answers alike whoever is logged in.
 func (s *server) linkProfile(w http.ResponseWriter, r *http.Request) (*profileSubject, bool) {
 	linkHeaders(w)
 	if s.deps.Access == nil || s.deps.Library == nil {
@@ -262,9 +272,30 @@ func (s *server) linkProfile(w http.ResponseWriter, r *http.Request) (*profileSu
 		s.profileGone(w, r)
 		return nil, false
 	}
-	sub := s.profileOf(r.Context(), owner, 0, "/p/"+url.PathEscape(tok))
+	sub := s.profileOf(r.Context(), owner, s.linkViewer(r), "/p/"+url.PathEscape(tok))
 	sub.public = true
 	return sub, true
+}
+
+// linkViewer is who views a link page, which the guard passes without a
+// user: in Accounts and Password mode the user of a valid session cookie,
+// else 0 (anonymous). Open mode has no logins, so every visitor there is
+// anonymous and reads the owner's preferences, a left-over cookie
+// included; a mode that cannot be read counts as anonymous too (the link
+// stays valid). Nothing is answered here: an unknown or ended session is
+// not redirected to the login page and its cookie is left alone, and the
+// lookup's errors are logged without the path (session).
+func (s *server) linkViewer(r *http.Request) int64 {
+	if s.deps.Access == nil {
+		return 0
+	}
+	if locked, err := s.accessMode(r); err != nil || !locked {
+		return 0
+	}
+	if uid, _, ok := s.session(r); ok && uid > 0 {
+		return uid
+	}
+	return 0
 }
 
 // profileFailed answers an internal error of a profile page without the

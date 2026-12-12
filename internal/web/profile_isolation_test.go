@@ -22,6 +22,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/allister/allister/internal/auth"
 	"github.com/allister/allister/internal/db"
 	"github.com/allister/allister/internal/library"
 	"github.com/allister/allister/internal/plugin"
@@ -341,7 +342,11 @@ func TestProfileWritesAreRefused(t *testing.T) {
 	}
 }
 
-func TestProfileIsTheOwnersNotTheViewers(t *testing.T) {
+// TestProfileIsTheOwnersInTheViewersLanguage: the rows and counts are
+// always the owner's; the title language is the logged-in viewer's, on /u/
+// and on /p/ alike, while an anonymous visitor (or one whose session is
+// unknown or ended) reads the owner's.
+func TestProfileIsTheOwnersInTheViewersLanguage(t *testing.T) {
 	e, c1, c2, link := flowProfile(t)
 	d := tvShow("l1", "LangEn Show")
 	d.Titles = append(d.Titles, plugin.Title{Lang: "original", Text: "LangOrig Show"})
@@ -364,21 +369,40 @@ func TestProfileIsTheOwnersNotTheViewers(t *testing.T) {
 		} else {
 			mustContain(t, b, "U1Visible Book")
 		}
-		for who, c := range map[string]*http.Cookie{"anonymous": nil, "user 2": c2} {
-			b := mainOf(t, e.as(c, "GET", link+p, nil).Body.String())
+		stale := &http.Cookie{Name: sessionCookieName, Value: "not-a-session-token"}
+		for who, c := range map[string]*http.Cookie{"anonymous": nil, "user 2": c2, "unknown session": stale} {
+			rec := e.as(c, "GET", link+p, nil)
+			if rec.Code != http.StatusOK || rec.Header().Get("Location") != "" || rec.Header().Get("Set-Cookie") != "" {
+				t.Fatalf("%s on %s: %d %v", who, link+p, rec.Code, rec.Header())
+			}
+			checkLinkHeaders(t, who+" "+p, rec)
+			b := mainOf(t, rec.Body.String())
 			mustNotContain(t, b, "U2Own")
-			if p != "/book" && p != "/book?status=completed" {
-				// the owner's language, whoever is logged in in the browser
-				mustContain(t, b, "LangEn Show")
-				mustNotContain(t, b, "LangOrig Show")
-			} else if !strings.Contains(b, "U1Visible Book") {
-				t.Errorf("%s on %s: no U1Visible Book", who, link+p)
+			switch {
+			case p == "/book" || p == "/book?status=completed":
+				if !strings.Contains(b, "U1Visible Book") {
+					t.Errorf("%s on %s: no U1Visible Book", who, link+p)
+				}
+			case who == "user 2":
+				// user 1's row in the logged-in viewer's language
+				if !strings.Contains(b, "LangOrig Show") || strings.Contains(b, "LangEn Show") {
+					t.Errorf("%s on %s: not in the viewer's language:\n%s", who, link+p, b)
+				}
+			default:
+				// no viewer: the owner's language
+				if !strings.Contains(b, "LangEn Show") || strings.Contains(b, "LangOrig Show") {
+					t.Errorf("%s on %s: not in the owner's language:\n%s", who, link+p, b)
+				}
 			}
 		}
 	}
 	// the counts are the owner's: one completed book, two active shows
-	for base, c := range map[string]*http.Cookie{"/u/Owner": c2, link: nil} {
-		b := mainOf(t, e.as(c, "GET", base, nil).Body.String())
+	for _, v := range []struct {
+		base string
+		c    *http.Cookie
+	}{{"/u/Owner", c2}, {link, nil}, {link, c2}} {
+		base := v.base
+		b := mainOf(t, e.as(v.c, "GET", base, nil).Body.String())
 		if got := statusCount(t, b, base+"/book", "completed"); got != "1" {
 			t.Errorf("%s: completed books %q", base, got)
 		}
@@ -388,6 +412,17 @@ func TestProfileIsTheOwnersNotTheViewers(t *testing.T) {
 	}
 	// the owner's own lists are unchanged by user 2's language
 	mustContain(t, e.as(c1, "GET", "/tv", nil).Body.String(), "LangEn Show")
+	// a session that has ended counts as no viewer: the owner's language,
+	// no login redirect
+	if err := e.acc.DeleteSession(context.Background(), c2.Value); err != nil {
+		t.Fatal(err)
+	}
+	rec := e.as(c2, "GET", link+"/tv", nil)
+	if rec.Code != http.StatusOK || rec.Header().Get("Location") != "" {
+		t.Fatalf("ended session: %d %v", rec.Code, rec.Header())
+	}
+	mustContain(t, mainOf(t, rec.Body.String()), "LangEn Show")
+	mustNotContain(t, mainOf(t, rec.Body.String()), "LangOrig Show")
 }
 
 func TestProfileErrorsDoNotLogTheToken(t *testing.T) {
@@ -422,5 +457,78 @@ func TestProfileErrorsDoNotLogTheToken(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), tok) {
 		t.Errorf("the token was logged: %s", logs.String())
+	}
+}
+
+// TestProfileLinkViewerByMode: who views a link is the user of a valid
+// session in Accounts and Password mode; in Open mode (no logins) every
+// visitor is anonymous and reads the owner's language, a left-over session
+// cookie included. A link that is not valid answers the same 404 to a
+// logged-in visitor as to anyone.
+func TestProfileLinkViewerByMode(t *testing.T) {
+	ctx := context.Background()
+	e, _, c2 := profileEnv(t)
+	d := tvShow("l1", "LangEn Show")
+	d.Titles = append(d.Titles, plugin.Title{Lang: "original", Text: "LangOrig Show"})
+	e.addFixture(t, "tv", "show", d, library.Entry{Status: library.Active})
+	if err := e.setStore.For(2).SetTitleLang(ctx, "tv", "original"); err != nil {
+		t.Fatal(err)
+	}
+	link := "/p/" + e.profileLink(t, auth.OwnerID)
+	lang := func(what string, c *http.Cookie) string {
+		t.Helper()
+		rec := e.as(c, "GET", link+"/tv", nil)
+		if rec.Code != http.StatusOK || rec.Header().Get("Location") != "" {
+			t.Fatalf("%s: %d %v", what, rec.Code, rec.Header())
+		}
+		checkLinkHeaders(t, what, rec)
+		b := mainOf(t, rec.Body.String())
+		switch en, orig := strings.Contains(b, "LangEn Show"), strings.Contains(b, "LangOrig Show"); {
+		case en && !orig:
+			return "owner"
+		case orig && !en:
+			return "viewer"
+		}
+		t.Fatalf("%s: no single title:\n%s", what, b)
+		return ""
+	}
+	if got := lang("accounts, user 2", c2); got != "viewer" {
+		t.Errorf("accounts mode, user 2 logged in: the %s's language", got)
+	}
+	if got := lang("accounts, anonymous", nil); got != "owner" {
+		t.Errorf("accounts mode, anonymous: the %s's language", got)
+	}
+	// an invalid link: the same 404 whoever is logged in, never a redirect
+	unknown := e.as(nil, "GET", "/p/x", nil)
+	for what, target := range map[string]string{"unknown": "/p/x", "mangled": link + "/", "unknown list": "/p/x/tv"} {
+		want := e.as(nil, "GET", target, nil)
+		if want.Code != http.StatusNotFound {
+			t.Fatalf("%s: %d", what, want.Code)
+		}
+		sameAnswer(t, what+" logged in", e.as(c2, "GET", target, nil), want)
+	}
+	sameAnswer(t, "unknown vs unknown logged in", e.as(c2, "GET", "/p/x", nil), unknown)
+
+	setMode := func(mode string) {
+		t.Helper()
+		if _, err := e.d.Exec(`UPDATE settings SET value = ? WHERE key = 'access.mode'`, mode); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := e.acc.Mode(ctx); err != nil || got != mode {
+			t.Fatalf("mode %q %v, want %q", got, err, mode)
+		}
+	}
+	// Password mode: the session's user is the viewer
+	setMode(auth.ModePassword)
+	if got := lang("password, user 2's session", c2); got != "viewer" {
+		t.Errorf("password mode, a session: the %s's language", got)
+	}
+	if got := lang("password, anonymous", nil); got != "owner" {
+		t.Errorf("password mode, anonymous: the %s's language", got)
+	}
+	// Open mode: no logins, so no viewer, whatever cookie is left over
+	setMode(auth.ModeOpen)
+	if got := lang("open, left-over session", c2); got != "owner" {
+		t.Errorf("open mode, a left-over session cookie: the %s's language", got)
 	}
 }
