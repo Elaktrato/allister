@@ -98,7 +98,7 @@ var utilityTheme = map[string]string{"bg": "backgroundColor", "text": "textColor
 // mapped to a theme token (internal/appearance/tailwind-map.json, read by
 // tailwind.config.js), so it follows the appearance settings; an unmapped
 // class would generate no CSS at all. No template carries an arbitrary
-// colour or an inline style (one pre-existing width is allowed).
+// colour or an inline style.
 func TestTemplatesUseOnlyThemedColours(t *testing.T) {
 	m, err := appearance.LoadTailwindMap("../appearance/tailwind-map.json")
 	if err != nil {
@@ -144,13 +144,9 @@ func TestTemplatesUseOnlyThemedColours(t *testing.T) {
 		if regexp.MustCompile(`-\[(#|rgb|hsl|color)`).MatchString(body) {
 			t.Errorf("%s: arbitrary colour value", path)
 		}
-		for _, st := range regexp.MustCompile(`\sstyle="[^"]*"`).FindAllString(body, -1) {
-			// pre-existing: the import progress bar's width, and the card
-			// view's progress bar (no colour either)
-			if (path == "templates/import.html" && st == ` style="width: {{.Percent}}%"`) ||
-				((path == "templates/list_cards.html" || path == "templates/home.html") && st == ` style="width: {{.BarPct}}%"`) {
-				continue
-			}
+		// a strict CSP (no 'unsafe-inline' styles) must stay possible: a
+		// bar's width is a w-pct-N class (widthClass), never a style
+		for _, st := range regexp.MustCompile(`(?i)\sstyle\s*=`).FindAllString(body, -1) {
 			t.Errorf("%s: inline style attribute%s", path, st)
 		}
 		return nil

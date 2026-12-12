@@ -22,6 +22,10 @@ need '.text-white{--tw-text-opacity:1;color:rgb(var(--al-text-strong)/'
 # the round checkbox: a themed ring and a checkmark that sticks out when checked
 need 'input[type=checkbox]{-webkit-appearance:none;-moz-appearance:none;appearance:none;background-color:rgb(var(--al-bg)/.65);border:2px solid rgb(var(--al-text-muted));border-radius:9999px'
 need 'input[type=checkbox]:checked:after{opacity:1;transform:rotate(40deg) scale(1)}'
+# bar widths are safelisted classes (no inline style), every step 0 to 100
+need '.w-pct-0{width:0}'
+need '.w-pct-37{width:37%}'
+need '.w-pct-100{width:100%}'
 # fixed colours: only the preflight defaults (#0000 transparent shadows,
 # the ring offset #fff, the placeholder #9ca3af and the default ring colour,
 # all replaced by token rules in input.css) may remain

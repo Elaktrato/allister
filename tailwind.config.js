@@ -14,8 +14,14 @@ const themed = (classes) => {
   return out;
 };
 
+// Bar widths: templates write {{widthClass N}}, a class the content scan
+// cannot see, so the 101 steps w-pct-0 to w-pct-100 are safelisted (a strict
+// CSP forbids an inline style="width: N%").
+const pct = Array.from({ length: 101 }, (_, i) => i);
+
 module.exports = {
   content: ["./internal/web/templates/**/*.html"],
+  safelist: pct.map((i) => `w-pct-${i}`),
   theme: {
     colors: keywords,
     backgroundColor: themed(map.backgroundColor),
@@ -24,6 +30,7 @@ module.exports = {
     ringColor: themed(map.ringColor),
     accentColor: { auto: "auto", ...themed(map.accentColor) },
     extend: {
+      width: Object.fromEntries(pct.map((i) => [`pct-${i}`, `${i}%`])),
       fontFamily: {
         sans: [
           'var(--al-font, ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji")',

@@ -309,7 +309,7 @@ func TestHomeOneLinkPerKindWithPluralLabel(t *testing.T) {
 func TestHomeSeriesBar(t *testing.T) {
 	e := newFixtureEnv(t)
 	e.tvSeries(t, "Saga") // 1 of 3 completed
-	mustContain(t, section(t, e.get("/").Body.String(), "Series in progress"), `style="width: 33%"`)
+	mustContain(t, section(t, e.get("/").Body.String(), "Series in progress"), `w-pct-33`)
 }
 
 // upNextShow is a tv fixture with an episode total (0: unbounded).
