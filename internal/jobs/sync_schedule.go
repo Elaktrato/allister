@@ -56,7 +56,7 @@ func schedule(deps ScheduleDeps) Handler {
 	return func(ctx context.Context, raw json.RawMessage) error {
 		var p SchedulePayload
 		if err := json.Unmarshal(raw, &p); err != nil {
-			return fmt.Errorf("schedule: bad payload: %w", err)
+			return fmt.Errorf("schedule: bad payload: %w: %w", err, ErrPermanent)
 		}
 		if err := checkUser(fmt.Sprintf("schedule item %d", p.ItemID), p.UserID); err != nil {
 			return err

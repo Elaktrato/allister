@@ -79,7 +79,7 @@ func ScheduledImport(deps ScheduledImportDeps) Handler {
 	return func(ctx context.Context, raw json.RawMessage) error {
 		var p ScheduledImportPayload
 		if err := json.Unmarshal(raw, &p); err != nil {
-			return fmt.Errorf("scheduled import: bad payload: %w", err)
+			return fmt.Errorf("scheduled import: bad payload: %w: %w", err, ErrPermanent)
 		}
 		if err := checkUser(fmt.Sprintf("scheduled import %s/%s", p.PluginID, p.ImporterID), p.UserID); err != nil {
 			return err
