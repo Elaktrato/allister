@@ -25,7 +25,7 @@ func TestProfilesMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	if v, err := goose.GetDBVersion(d); err != nil || v != latestVersion || latestVersion != 34 {
+	if v, err := goose.GetDBVersion(d); err != nil || v != latestVersion || latestVersion != 35 {
 		t.Fatalf("version = %d, %v", v, err)
 	}
 	added := map[string][]string{"users": {"profile_accounts", "profile_link_hash", "profile_link_token"}}
@@ -53,7 +53,7 @@ func TestProfilesMigration(t *testing.T) {
 	}
 
 	usersBefore := dumpTables(t, d, added)["users"]
-	if err := goose.Down(d, "migrations"); err != nil {
+	if err := goose.DownTo(d, "migrations", 33); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range added["users"] {
