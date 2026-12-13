@@ -522,3 +522,36 @@ func TestEnableAccountsCancelsLeftoverInvites(t *testing.T) {
 		t.Fatalf("AcceptInvite = %v, want the cancelled answer", err)
 	}
 }
+
+// failCalendarSet fails every write of the calendar token, as a full disk
+// right after Reset's transaction would.
+type failCalendarSet struct{ SettingsStore }
+
+func (f failCalendarSet) Set(ctx context.Context, key, value string) error {
+	if key == keyCalendarToken {
+		return errors.New("disk full")
+	}
+	return f.SettingsStore.Set(ctx, key, value)
+}
+
+// TestResetClearsTokensInItsTransaction: Reset clears every calendar token,
+// the admin's included, in its one transaction; it writes no token through
+// the per-user settings afterwards, so a committed reset never reports a
+// failure.
+func TestResetClearsTokensInItsTransaction(t *testing.T) {
+	s, c, d := newStore(t)
+	if err := s.EnablePassword(bg, adminPW); err != nil {
+		t.Fatal(err)
+	}
+	if tok, err := s.CalendarToken(bg, OwnerID); err != nil || tok == "" {
+		t.Fatalf("token before = %q, %v", tok, err)
+	}
+	st := settings.New(d)
+	broken := NewStore(d, st, func(id int64) SettingsStore { return failCalendarSet{st.For(id)} }, c.now)
+	if err := broken.Reset(bg); err != nil {
+		t.Fatalf("Reset = %v", err)
+	}
+	if tok, err := s.CalendarToken(bg, OwnerID); err != nil || tok != "" {
+		t.Errorf("token after = %q, %v", tok, err)
+	}
+}

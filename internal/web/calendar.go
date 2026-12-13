@@ -86,7 +86,7 @@ func (s *server) getCalendar(w http.ResponseWriter, r *http.Request) {
 		if link != "" {
 			link += ": "
 		}
-		icsLine(&b, "DESCRIPTION:"+icsText(link+"http://"+r.Host+itemURL(m, row.Source, row.SourceID, row.Kind)))
+		icsLine(&b, "DESCRIPTION:"+icsText(link+s.siteURL(r)+itemURL(m, row.Source, row.SourceID, row.Kind)))
 		icsLine(&b, "END:VEVENT")
 	}
 	icsLine(&b, "END:VCALENDAR")

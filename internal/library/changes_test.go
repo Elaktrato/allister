@@ -471,7 +471,7 @@ func TestItemChangesBannerTrailerLinks(t *testing.T) {
 	if tr := changeByKey(cs, "trailer"); tr.Label != "Trailer" || tr.Incoming != "https://v.example/watch?v=x" {
 		t.Fatalf("trailer = %+v", *tr)
 	}
-	if l := changeByKey(cs, "links"); l.Label != "Links" || !slices.Equal(l.Added, []string{"Stream A", "Stream B"}) {
+	if l := changeByKey(cs, "links"); l.Label != "Links" || !slices.Equal(l.Added, []string{"Stream A (a.example)", "Stream B (b.example)"}) {
 		t.Fatalf("links = %+v", *l)
 	}
 	// an empty incoming value is no difference
@@ -526,5 +526,60 @@ func TestItemChangesBannerTrailerLinks(t *testing.T) {
 	bad := plugin.ItemData{Links: []plugin.Link{{Label: "L", URL: "http://l.example/"}}}
 	if _, err := e.lib.ItemChanges(ctx, id, bad, nil, false); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("bad link: err = %v", err)
+	}
+}
+
+// TestItemChangesLinksShowWhere: a link row names each link with its host,
+// so a link whose address changed under the same label reads as two
+// different links; where the host does not tell them apart, the whole
+// address does.
+func TestItemChangesLinksShowWhere(t *testing.T) {
+	e := newEnv(t)
+	id := changesBook(t, e)
+	stored := plugin.ItemData{Links: []plugin.Link{{Label: "Stream", URL: "https://a.example/1"}, {Label: "Shop", URL: "https://shop.example/x"}}}
+	if _, err := e.lib.ApplyChanges(ctx, id, stored, nil, false, []string{"links"}); err != nil {
+		t.Fatal(err)
+	}
+	in := plugin.ItemData{Links: []plugin.Link{{Label: "Stream", URL: "https://b.example/1"}, {Label: "Shop", URL: "https://shop.example/y"}}}
+	cs, err := e.lib.ItemChanges(ctx, id, in, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := changeByKey(cs, "links")
+	if l == nil {
+		t.Fatalf("no links row: %+v", cs)
+	}
+	if want := []string{"Stream (b.example)", "Shop (https://shop.example/y)"}; !slices.Equal(l.Added, want) {
+		t.Errorf("added = %q, want %q", l.Added, want)
+	}
+	if want := []string{"Stream (a.example)", "Shop (https://shop.example/x)"}; !slices.Equal(l.Removed, want) {
+		t.Errorf("removed = %q, want %q", l.Removed, want)
+	}
+	if l.Stored == l.Incoming {
+		t.Errorf("both sides read %q", l.Stored)
+	}
+}
+
+// TestItemChangesTrailerThumbnailOnly: a trailer whose link stays but whose
+// thumbnail changed says so, instead of showing the same link on both
+// sides.
+func TestItemChangesTrailerThumbnailOnly(t *testing.T) {
+	e := newEnv(t)
+	id := changesBook(t, e)
+	in := plugin.ItemData{Trailer: &plugin.Trailer{URL: "https://v.example/watch?v=x", ThumbnailURL: "https://img.example/a.jpg"}}
+	if _, err := e.lib.ApplyChanges(ctx, id, in, nil, false, []string{"trailer"}); err != nil {
+		t.Fatal(err)
+	}
+	in.Trailer = &plugin.Trailer{URL: "https://v.example/watch?v=x", ThumbnailURL: "https://img.example/b.jpg"}
+	cs, err := e.lib.ItemChanges(ctx, id, in, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := changeByKey(cs, "trailer")
+	if tr == nil {
+		t.Fatalf("no trailer row: %+v", cs)
+	}
+	if tr.Stored != "https://v.example/watch?v=x" || tr.Incoming != "https://v.example/watch?v=x (new thumbnail)" {
+		t.Errorf("trailer = %q -> %q", tr.Stored, tr.Incoming)
 	}
 }

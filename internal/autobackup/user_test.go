@@ -45,9 +45,9 @@ func TestRunnerBacksUpItsUser(t *testing.T) {
 	if st, err := root.For(1).BackupState(ctx); err != nil || !st.LastRun.IsZero() {
 		t.Fatalf("user 1's state %+v, %v", st, err)
 	}
-	// a runner whose user is not its settings' (or no user at all) is a
-	// wiring error
-	for _, d := range []Deps{{UserID: 1, Settings: root.For(2)}, {Settings: root.For(1)}, {}} {
+	// a runner whose user is not its settings' (or no user at all, or no
+	// settings at all) is a wiring error
+	for _, d := range []Deps{{UserID: 1, Settings: root.For(2)}, {Settings: root.For(1)}, {}, {UserID: 1}} {
 		func() {
 			defer func() {
 				if recover() == nil {

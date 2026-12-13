@@ -10,6 +10,9 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 
 - Deleting the uploaded font that is your app font could, when the deletion failed halfway, leave the app font pointing at the deleted font, so the next uploaded font silently became the app font. The app font now goes back to the default first.
 - Removing an entry that is not yours (or does not exist) from a custom list answers "Not found" instead of quietly doing nothing.
+- The event links in the calendar feed started with `http://` even when the feed was fetched over https; they now use the same scheme as the calendar link on the Security page.
+- "Update from source" and the merge page name each link with its host (or its whole address where the host is the same), so a link that moved under the same label no longer looks unchanged.
+- "Update from source" and the merge page say "(new thumbnail)" when only the trailer's thumbnail changed, instead of showing the same link on both sides.
 
 ### Changed
 

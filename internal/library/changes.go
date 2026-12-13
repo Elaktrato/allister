@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -15,7 +17,7 @@ import (
 // "titles", "genres", "tags", "cover", "banner", "trailer", "links",
 // "relations" or "credits". Stored and Incoming are plain display strings;
 // Added and Removed hold the item labels of a list part ("lang: text"
-// titles, "kind: title" relations, "role: name" credits, link labels).
+// titles, "kind: title" relations, "role: name" credits, "label (host)" links).
 // StoredEmpty reports that the stored side has no value.
 type Change struct {
 	Key, Label       string
@@ -547,7 +549,8 @@ func bannerPart(userID int64, it *Item, in string, byValue bool) (changePart, bo
 }
 
 // trailerPart is the trailer part, shown by its link: it differs when the
-// link does or the thumbnail does (see imageDiffers). An incoming trailer
+// link does or the thumbnail does (see imageDiffers); a thumbnail-only
+// difference reads "<link> (new thumbnail)" on the incoming side. An incoming trailer
 // without link and thumbnail is none. it is user userID's item.
 func trailerPart(userID int64, it *Item, in *plugin.Trailer, byValue bool) (changePart, bool) {
 	if in == nil || (strings.TrimSpace(in.URL) == "" && strings.TrimSpace(in.ThumbnailURL) == "") {
@@ -563,9 +566,14 @@ func trailerPart(userID int64, it *Item, in *plugin.Trailer, byValue bool) (chan
 	}
 	// outside a merge a missing incoming thumbnail is no difference
 	thumbDiffers := imageDiffers(stored.ThumbnailURL, tr.ThumbnailURL, byValue) && (byValue || tr.ThumbnailURL != "")
+	// a thumbnail-only difference would show the same link on both sides
+	incoming := tr.URL
+	if stored.URL == tr.URL && thumbDiffers {
+		incoming = strings.TrimSpace(incoming + " (new thumbnail)")
+	}
 	id := it.ID
 	return changePart{
-		change:  Change{Key: "trailer", Label: "Trailer", Stored: stored.URL, Incoming: tr.URL, StoredEmpty: it.Trailer == nil},
+		change:  Change{Key: "trailer", Label: "Trailer", Stored: stored.URL, Incoming: incoming, StoredEmpty: it.Trailer == nil},
 		differs: stored.URL != tr.URL || thumbDiffers,
 		write: func(ctx context.Context, tx *sql.Tx) error {
 			if _, err := tx.ExecContext(ctx, `UPDATE items SET trailer_url = ?, trailer_thumb = ? WHERE id = ? AND user_id = ?`, tr.URL, tr.ThumbnailURL, id, userID); err != nil {
@@ -576,12 +584,38 @@ func trailerPart(userID int64, it *Item, in *plugin.Trailer, byValue bool) (chan
 	}, true
 }
 
-func linkItems(ls []plugin.Link) []listItem {
-	out := make([]listItem, len(ls))
-	for i, l := range ls {
-		out[i] = listItem{key: l.Label + "\x00" + l.URL, label: l.Label}
+// linkItems keys links by label and URL and labels them "label (host)", so
+// a link that moved under the same label reads as another link; a label
+// and host that name more than one address across both sides show the
+// whole address instead ("label (URL)").
+func linkItems(stored, incoming []plugin.Link) (s, in []listItem) {
+	short := func(l plugin.Link) string {
+		host := l.URL
+		if u, err := url.Parse(l.URL); err == nil && u.Host != "" {
+			host = u.Host
+		}
+		return l.Label + " (" + host + ")"
 	}
-	return out
+	addrs := map[string]map[string]bool{}
+	for _, l := range append(slices.Clone(stored), incoming...) {
+		k := short(l)
+		if addrs[k] == nil {
+			addrs[k] = map[string]bool{}
+		}
+		addrs[k][l.URL] = true
+	}
+	items := func(ls []plugin.Link) []listItem {
+		out := make([]listItem, len(ls))
+		for i, l := range ls {
+			label := short(l)
+			if len(addrs[label]) > 1 {
+				label = l.Label + " (" + l.URL + ")"
+			}
+			out[i] = listItem{key: l.Label + "\x00" + l.URL, label: label}
+		}
+		return out
+	}
+	return items(stored), items(incoming)
 }
 
 // linksPart is the links part, compared as a set of (label, URL).
@@ -593,7 +627,8 @@ func linksPart(it *Item, in []plugin.Link) (changePart, bool) {
 	if err != nil {
 		return changePart{change: Change{Key: "links", Label: "Links"}, err: err}, true
 	}
-	p := listPart("links", "Links", linkItems(it.Links), linkItems(links))
+	stored, incoming := linkItems(it.Links, links)
+	p := listPart("links", "Links", stored, incoming)
 	id := it.ID
 	p.write = func(ctx context.Context, tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM item_links WHERE item_id = ?`, id); err != nil {
