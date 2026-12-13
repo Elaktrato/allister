@@ -513,7 +513,8 @@ func TestUserTwoSeesNoneOfUserOnesItems(t *testing.T) {
 // that is neither listed nor has one.
 // backup.go's Backup*/Restore* methods address rows by source identity, uid
 // or name, never by id: TestBackupHoldsOnlyOwnRows and TestRestoreIsPerUser
-// cover them.
+// cover them (TestScopeWalkCoversBackupAndRestore checks that they call each
+// one).
 var noIDMethodFiles = map[string]bool{
 	"admin.go": true, "backup.go": true, "export.go": true, "events.go": true, "fields.go": true, "releases.go": true, "sequels.go": true, "statstime.go": true,
 	"textcheck.go": true, "upgrades.go": true, "wipe.go": true, "years.go": true,
