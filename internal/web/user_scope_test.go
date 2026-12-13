@@ -796,34 +796,110 @@ func TestRegistryOnlyInPluginsFor(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, decl := range f.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil {
-				continue
-			}
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				sel, ok := n.(*ast.SelectorExpr)
-				if !ok || sel.Sel.Name != "For" {
-					return true
-				}
-				if x, ok := sel.X.(*ast.SelectorExpr); ok && x.Sel.Name == "Registry" {
-					if name == "server.go" && fn.Name.Name == "pluginsFor" {
-						seen = true
-						return true
-					}
-					// the profile owner's enabled plugins (see profileOf)
-					if name == "profile.go" && fn.Name.Name == "profileOf" {
-						return true
-					}
-					t.Errorf("%s:%s calls Registry.For (%s); use pluginsFor", name, fn.Name.Name, fset.Position(sel.Pos()))
-				}
-				return true
-			})
+		errs, saw := registryUses(fset, name, f)
+		for _, e := range errs {
+			t.Error(e)
 		}
+		seen = seen || saw
 	}
 	if !seen {
 		t.Error("pluginsFor no longer calls Registry.For")
 	}
+}
+
+// TestRegistryUsesSeesAliases: the Registry.For guard also catches a
+// registry reached through a variable, a parameter or a method value, not
+// only the literal s.deps.Registry.For(...) chain.
+func TestRegistryUsesSeesAliases(t *testing.T) {
+	for _, tc := range []struct {
+		name, src string
+		bad       bool
+	}{
+		{"literal chain", `func (s *server) a() { s.deps.Registry.For(2) }`, true},
+		{"variable", `func (s *server) a() { reg := s.deps.Registry; reg.For(2) }`, true},
+		{"argument", `func (s *server) a() { use(s.deps.Registry) }`, true},
+		{"method value", `func (s *server) a() { f := s.deps.Registry.For; f(2) }`, true},
+		{"parameter", `func a(r *plugin.Registry) { r.For(2) }`, true},
+		{"field", `type holder struct{ r *plugin.Registry }`, true},
+		{"new registry", `func a() { plugin.NewRegistry(nil) }`, true},
+		{"manifest lookup", `func (s *server) a() { s.deps.Registry.Manifest("x"); s.deps.Registry.Manifests() }`, false},
+	} {
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, "x.go", "package web\n"+tc.src, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		errs, _ := registryUses(fset, "x.go", f)
+		if bad := len(errs) > 0; bad != tc.bad {
+			t.Errorf("%s: flagged %v (%v), want %v", tc.name, bad, errs, tc.bad)
+		}
+	}
+}
+
+// registryUses lists the uses of the plugin registry in file name that could
+// reach a user's switches other than through pluginsFor (and profileOf, the
+// profile owner's): Registry.For anywhere else, the registry handed on as a
+// value (an alias would hide a later For), and the registry type or a new
+// registry outside the Deps field and emptyRegistry. saw reports whether
+// pluginsFor calls Registry.For.
+func registryUses(fset *token.FileSet, name string, f *ast.File) (errs []string, saw bool) {
+	parents := map[ast.Node]ast.Node{}
+	funcs := map[ast.Node]string{} // node -> enclosing top-level func name
+	var stack []ast.Node
+	cur := ""
+	ast.Inspect(f, func(n ast.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return true
+		}
+		if fn, ok := n.(*ast.FuncDecl); ok {
+			cur = fn.Name.Name
+		} else if _, ok := n.(ast.Decl); ok {
+			cur = ""
+		}
+		if len(stack) > 0 {
+			parents[n] = stack[len(stack)-1]
+		}
+		funcs[n] = cur
+		stack = append(stack, n)
+		return true
+	})
+	where := func(n ast.Node) string { return name + ":" + funcs[n] }
+	for n := range parents {
+		sel, ok := n.(*ast.SelectorExpr)
+		if !ok {
+			continue
+		}
+		at := fset.Position(sel.Pos())
+		if isIdent(sel.X, "plugin") {
+			switch {
+			case sel.Sel.Name == "Registry" && (where(sel) == "server.go:" || where(sel) == "plugins.go:emptyRegistry"):
+			case sel.Sel.Name == "NewRegistry" && where(sel) == "plugins.go:emptyRegistry":
+			case sel.Sel.Name == "Registry" || sel.Sel.Name == "NewRegistry":
+				errs = append(errs, fmt.Sprintf("%s names plugin.%s (%s); use pluginsFor", where(sel), sel.Sel.Name, at))
+			}
+			continue
+		}
+		if sel.Sel.Name != "Registry" {
+			continue
+		}
+		method, ok := parents[sel].(*ast.SelectorExpr)
+		switch {
+		case ok && method.X == sel && method.Sel.Name != "For":
+			// a lookup of the manifests: no user's switches
+		case ok && method.X == sel && where(sel) == "server.go:pluginsFor":
+			saw = true
+		case ok && method.X == sel && where(sel) == "profile.go:profileOf":
+			// the profile owner's enabled plugins (see profileOf)
+		case ok && method.X == sel:
+			errs = append(errs, fmt.Sprintf("%s calls Registry.For (%s); use pluginsFor", where(sel), at))
+		case where(sel) == "server.go:newServer":
+			// the default for a missing registry
+		default:
+			errs = append(errs, fmt.Sprintf("%s uses the registry as a value (%s); call its methods in place", where(sel), at))
+		}
+	}
+	return errs, saw
 }
 
 func isIdent(e ast.Expr, name string) bool {
