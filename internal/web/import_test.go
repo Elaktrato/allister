@@ -294,7 +294,7 @@ func TestImportPagePollsOnlyWhileActive(t *testing.T) {
 	}
 	e.runJob(t)
 	done := e.get("/settings/import", true).Body.String()
-	mustContain(t, done, `id="import-progress"`)
+	mustContain(t, done, `id="import-progress"`, `<div class="h-full w-pct-100 bg-indigo-500">`)
 	mustNotContain(t, done, "hx-trigger", "hx-get")
 }
 

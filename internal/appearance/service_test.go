@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -270,5 +272,44 @@ func TestServicesFontsArePerUser(t *testing.T) {
 	}
 	if n := len(svcs.For(2).Uploads(ctx)); n != 1 {
 		t.Fatalf("user 2 lists %d fonts", n)
+	}
+}
+
+// TestDeleteFontClearsTheAppFontFirst: the app font setting goes back to the
+// default before the font is deleted, so a deletion that fails after its row
+// is gone (here the file cannot be removed) leaves no setting naming the
+// deleted id, which the next upload would take over (ids are reused).
+func TestDeleteFontClearsTheAppFontFirst(t *testing.T) {
+	fonts, _, dir := newFontStore(t)
+	set := &mapStore{m: map[string]string{}}
+	svc := NewService(set, fonts)
+	ctx := context.Background()
+	f, _, err := svc.AddFont(ctx, "Mine", bytes.NewReader(woff2File(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetFont(ctx, uploadedID(f.ID)); err != nil {
+		t.Fatal(err)
+	}
+	// the file turns into a non-empty directory: os.Remove fails
+	p := filepath.Join(dir, f.File)
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(p, "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteFont(ctx, f.ID); err == nil {
+		t.Fatal("the delete reported no error")
+	}
+	if got := set.m[KeyFont]; got != "" {
+		t.Fatalf("app font = %q after the delete, want the default", got)
+	}
+	g, _, err := svc.AddFont(ctx, "Next", bytes.NewReader(fakeFont("OTTO", 128)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.Resolved(ctx).Font.ID; got == uploadedID(g.ID) {
+		t.Fatalf("the next upload (id %d) became the app font", g.ID)
 	}
 }

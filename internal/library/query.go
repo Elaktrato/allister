@@ -1200,18 +1200,25 @@ func (l *Library) CoverShown(ctx context.Context, q Query, name string) (bool, e
 	if name == "" {
 		return false, nil
 	}
-	c, err := l.compile(q)
+	query, args, err := l.coverShownSQL(q, name)
 	if err != nil {
 		return false, err
 	}
-	whereSQL, args := c.where()
 	var shown bool
-	//nolint:gosec // G202: constant SQL and placeholders; values are bound
-	if err := l.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1`+fromSQL+whereSQL+` AND items.cover_path = ?)`,
-		l.userArgs(append(args, name)...)...).Scan(&shown); err != nil {
+	if err := l.db.QueryRowContext(ctx, query, args...).Scan(&shown); err != nil {
 		return false, fmt.Errorf("cover shown: %w", err)
 	}
 	return shown, nil
+}
+
+// coverShownSQL is CoverShown's statement and its arguments.
+func (l *Library) coverShownSQL(q Query, name string) (string, []any, error) {
+	c, err := l.compile(q)
+	if err != nil {
+		return "", nil, err
+	}
+	whereSQL, args := c.where()
+	return `SELECT EXISTS (SELECT 1` + fromSQL + whereSQL + ` AND items.cover_path = ?)`, l.userArgs(append(args, name)...), nil
 }
 
 // Terms returns the genres (kind "genre") or tags (kind "tag") of the

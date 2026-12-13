@@ -611,7 +611,7 @@ func (r *Runner) Handler() jobs.Handler {
 	return func(ctx context.Context, raw json.RawMessage) error {
 		var p Payload
 		if err := json.Unmarshal(raw, &p); err != nil {
-			return fmt.Errorf("import: bad payload: %w", err)
+			return fmt.Errorf("import: bad payload: %w: %w", err, jobs.ErrPermanent)
 		}
 		if p.UserID <= 0 {
 			return fmt.Errorf("import %d: job without user: %w", p.ImportID, jobs.ErrPermanent)

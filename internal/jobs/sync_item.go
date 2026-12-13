@@ -99,7 +99,7 @@ func syncItem(deps SyncDeps) Handler {
 	return func(ctx context.Context, raw json.RawMessage) error {
 		var p SyncPayload
 		if err := json.Unmarshal(raw, &p); err != nil {
-			return fmt.Errorf("sync item: bad payload: %w", err)
+			return fmt.Errorf("sync item: bad payload: %w: %w", err, ErrPermanent)
 		}
 		if err := checkUser(fmt.Sprintf("sync item %d", p.ItemID), p.UserID); err != nil {
 			return err

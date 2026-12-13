@@ -307,7 +307,9 @@ func (l *Library) AddToCustomList(ctx context.Context, listID, itemID int64) err
 }
 
 // RemoveFromCustomList takes the item out of the list (its entry stays); an
-// item that is not in it is a no-op. ErrNoList for an unknown list.
+// own item that is not in it is a no-op that leaves the list untouched.
+// ErrNoList for an unknown list, ErrNoEntry for an item that is not the
+// user's.
 func (l *Library) RemoveFromCustomList(ctx context.Context, listID, itemID int64) error {
 	tx, err := l.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -317,8 +319,17 @@ func (l *Library) RemoveFromCustomList(ctx context.Context, listID, itemID int64
 	if err := ownedList(ctx, tx, l.userID, listID); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM list_items WHERE list_id = ? AND item_id = ?`, listID, itemID); err != nil {
+	if err := ownedItem(ctx, tx, l.userID, itemID); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM list_items WHERE list_id = ? AND item_id = ?`, listID, itemID)
+	if err != nil {
 		return fmt.Errorf("remove from list: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return fmt.Errorf("remove from list: %w", err)
+	} else if n == 0 {
+		return nil // not in the list
 	}
 	if _, err := listMembers.renumber(ctx, tx, listID); err != nil {
 		return fmt.Errorf("remove from list: %w", err)

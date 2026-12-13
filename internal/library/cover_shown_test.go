@@ -114,3 +114,36 @@ func TestCoverShown(t *testing.T) {
 		t.Errorf("bad query: %v %v", got, err)
 	}
 }
+
+// TestCoverShownUsesTheCoverIndex: every /p/ cover request runs CoverShown
+// once per kind, so the statement finds the row through the
+// items_user_cover index (migration 00035) instead of walking every item of
+// the user's plugin and kind.
+func TestCoverShownUsesTheCoverIndex(t *testing.T) {
+	e := newEnv(t)
+	for _, q := range []Query{{PluginID: "book", Kind: "book"}, {PluginID: "book", Kind: "book", Text: "x"}} {
+		query, args, err := e.lib.coverShownSQL(q, coverName('a'))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := e.db.Query(`EXPLAIN QUERY PLAN `+query, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var plan []string
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+				t.Fatal(err)
+			}
+			plan = append(plan, detail)
+		}
+		if err := rows.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(strings.Join(plan, "\n"), "INDEX items_user_cover (user_id=? AND plugin_id=? AND kind=? AND cover_path=?)") {
+			t.Errorf("text %q: the plan does not use items_user_cover:\n%s", q.Text, strings.Join(plan, "\n"))
+		}
+	}
+}

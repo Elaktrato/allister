@@ -41,6 +41,8 @@ var templateFuncs = template.FuncMap{
 	"httpsURL": httpsURL,
 	// fold shortens a long comparison value ("" when it is short).
 	"fold": foldText,
+	// widthClass is a bar's width class (w-pct-0 to w-pct-100).
+	"widthClass": widthClass,
 }
 
 func langLabel(tag string) string {
@@ -89,4 +91,11 @@ func dialogStatuses() string {
 		parts[i] = strconv.Itoa(c)
 	}
 	return strings.Join(parts, " ")
+}
+
+// widthClass is a bar's width as one of the w-pct-0 to w-pct-100 classes
+// (tailwind.config.js safelists them), clamped: a strict CSP forbids an
+// inline style attribute.
+func widthClass(pct int) string {
+	return "w-pct-" + strconv.Itoa(min(max(pct, 0), 100))
 }

@@ -306,8 +306,9 @@ func (s *FontStore) fileReferenced(ctx context.Context, file string) (bool, erro
 
 // SweepFiles removes every stored font file of the fonts dir that no
 // user's font row names any more (a deleted user's fonts, a file left by a
-// crash) and returns how many it removed. Only regular files with a stored
-// font name are considered; other names and directories are left alone. A
+// crash) and returns how many it removed (a file that vanished meanwhile is
+// not counted). Only regular files with a stored font name are considered;
+// other names and directories are left alone. A
 // file another user still references always stays. A missing dir is
 // nothing to sweep. It works on any view of the store (the files are
 // shared).
@@ -335,10 +336,16 @@ func (s *FontStore) SweepFiles(ctx context.Context) (removed int, err error) {
 		if used {
 			continue
 		}
-		if err := os.Remove(filepath.Join(s.dir, e.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := sweepRemove(filepath.Join(s.dir, e.Name())); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue // gone meanwhile: not this sweep's removal
+			}
 			return removed, err
 		}
 		removed++
 	}
 	return removed, nil
 }
+
+// sweepRemove is os.Remove (a test makes a file vanish under the sweep).
+var sweepRemove = os.Remove

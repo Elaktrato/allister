@@ -243,8 +243,7 @@ func TestMixedOwnershipIsRefused(t *testing.T) {
 			}
 			return u2.MoveInList(bg, o.list, f.book, 1)
 		}, nil},
-		{"RemoveFromCustomList(own list, foreign item)", func() error { return u2.RemoveFromCustomList(bg, o.list, f.book) },
-			func(err error) bool { return err == nil }},
+		{"RemoveFromCustomList(own list, foreign item)", func() error { return u2.RemoveFromCustomList(bg, o.list, f.book) }, nil},
 		{"SetListsOfItem(own item, foreign list)", func() error {
 			return u2.SetListsOfItem(bg, o.item, []int64{f.list}, []int64{f.list})
 		}, func(err error) bool { return err == nil }},

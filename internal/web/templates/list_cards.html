@@ -38,7 +38,7 @@
       </span>
     </div>
   </div>
-  {{if ge .BarPct 0}}<div class="absolute inset-x-0 bottom-0 h-1 bg-slate-800" aria-hidden="true"><div class="h-full {{template "status_fill" .StatusKey}}" style="width: {{.BarPct}}%"></div></div>{{end}}
+  {{if ge .BarPct 0}}<div class="absolute inset-x-0 bottom-0 h-1 bg-slate-800" aria-hidden="true"><div class="h-full {{widthClass .BarPct}} {{template "status_fill" .StatusKey}}"></div></div>{{end}}
 </div>
 {{end}}
 

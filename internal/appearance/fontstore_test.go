@@ -343,3 +343,32 @@ func TestSweepFilesKeepsReferenced(t *testing.T) {
 		t.Fatalf("second sweep: %d %v", n, err)
 	}
 }
+
+// TestSweepFilesCountsOnlyItsOwnRemovals: a file that vanished between the
+// listing and the removal (another sweep, a hand clean-up) was not removed
+// by this sweep and is not counted.
+func TestSweepFilesCountsOnlyItsOwnRemovals(t *testing.T) {
+	u1, d, dir := newFontStore(t)
+	ctx := context.Background()
+	f, _, err := u1.Add(ctx, "Gone", bytes.NewReader(woff2File(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`DELETE FROM fonts WHERE id = ?`, f.ID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sweepRemove = os.Remove })
+	sweepRemove = func(p string) error {
+		if err := os.Remove(p); err != nil { // someone else was faster
+			return err
+		}
+		return os.Remove(p)
+	}
+	n, err := u1.SweepFiles(ctx)
+	if err != nil || n != 0 {
+		t.Fatalf("sweep: %d %v, want 0 removed", n, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, f.File)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("file still there: %v", err)
+	}
+}

@@ -686,8 +686,8 @@ func TestCardView(t *testing.T) {
 		mustContain(t, b, `href="/tv/tvdata/1"`, "Dark", "2 / 10",
 			`border-t-indigo-500`,  // active
 			`border-t-emerald-500`, // completed
-			`<div class="h-full bg-indigo-500" style="width: 20%">`,
-			`<div class="h-full bg-emerald-500" style="width: 100%">`,
+			`<div class="h-full w-pct-20 bg-indigo-500">`,
+			`<div class="h-full w-pct-100 bg-emerald-500">`,
 			`action="/list/`+idStr(act)+`/increment"`, `hx-target="closest [data-card]"`,
 			`name="view" value="cards"`, `aria-label="Add one episode to Dark"`,
 			// the little edit button opens the entry dialog from the card

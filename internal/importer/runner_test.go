@@ -1525,3 +1525,14 @@ func TestTitleImporterLookupableIDUsesLookup(t *testing.T) {
 		t.Errorf("looked %v searched %v", src.looked, src.searched)
 	}
 }
+
+// TestBadPayloadIsPermanent: an import job whose payload does not decode
+// can never succeed, so it fails at once instead of being retried.
+func TestBadPayloadIsPermanent(t *testing.T) {
+	h := (&Runner{}).Handler()
+	for _, raw := range []string{`nope`, `{"import_id":"x"}`, `[]`} {
+		if err := h(context.Background(), json.RawMessage(raw)); !errors.Is(err, jobs.ErrPermanent) {
+			t.Errorf("%s: %v, want ErrPermanent", raw, err)
+		}
+	}
+}

@@ -404,6 +404,8 @@ func (s *server) postListRemove(w http.ResponseWriter, r *http.Request, ls libra
 	switch err := s.libFor(r.Context()).RemoveFromCustomList(r.Context(), ls.ID, id); {
 	case errors.Is(err, library.ErrNoList):
 		s.listNotFound(w, r)
+	case errors.Is(err, library.ErrNoEntry):
+		s.errorPage(w, r, http.StatusNotFound, "Not found", "There is no such entry in this list.", "")
 	case err != nil:
 		s.internalError(w, r, err)
 	default:
