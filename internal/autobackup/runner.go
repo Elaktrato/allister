@@ -99,13 +99,16 @@ type Runner struct {
 	uploads sync.WaitGroup
 }
 
-// New returns a runner over d. A runner without a user, or whose settings
-// are another user's, is a wiring error and panics.
+// New returns a runner over d. A runner without a user or settings, or
+// whose settings are another user's, is a wiring error and panics.
 func New(d Deps) *Runner {
 	if d.UserID <= 0 {
 		panic("autobackup: a runner needs its user")
 	}
-	if d.Settings != nil && d.Settings.UserID() != d.UserID {
+	if d.Settings == nil {
+		panic("autobackup: a runner needs its user's settings")
+	}
+	if d.Settings.UserID() != d.UserID {
 		panic(fmt.Sprintf("autobackup: runner of user %d with the settings of user %d", d.UserID, d.Settings.UserID()))
 	}
 	if d.Now == nil {
@@ -158,10 +161,7 @@ func (r *Runner) location(ctx context.Context) *time.Location {
 			return loc
 		}
 	}
-	if r.d.Settings != nil {
-		return r.d.Settings.TimeLocation(ctx)
-	}
-	return time.UTC
+	return r.d.Settings.TimeLocation(ctx)
 }
 
 // Reschedule makes Run read the settings again (after they were saved).
