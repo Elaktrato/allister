@@ -51,6 +51,42 @@ func TestCalendarFeed(t *testing.T) {
 	mustNotContain(t, b, "Light", "Earthsea", "-1@allister")
 }
 
+// TestCalendarLinksUseTheRequestScheme: an event's link has the scheme
+// the feed was fetched with, as the calendar link on the Security page does:
+// https over TLS or from a trusted proxy that says so, http otherwise.
+func TestCalendarLinksUseTheRequestScheme(t *testing.T) {
+	e := newFixtureEnv(t)
+	now := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
+	e.now = &now
+	id := e.addFixture(t, "tv", "show", tvShow("1", "Dark"), library.Entry{Status: library.Active})
+	if err := e.lib.SaveSchedule(context.Background(), id, []library.Airing{{Number: 3, AirsAt: now.Add(time.Hour)}}, now); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, target, remote, proto, want string
+	}{
+		{"plain http", "http://example.com/calendar.ics", "", "", "http://example.com/tv/tvdata/1"},
+		{"tls", "https://example.com/calendar.ics", "", "", "https://example.com/tv/tvdata/1"},
+		{"trusted proxy", "http://example.com/calendar.ics", "10.0.0.5:4000", "https", "https://example.com/tv/tvdata/1"},
+		{"untrusted proxy", "http://example.com/calendar.ics", "192.0.2.9:4000", "https", "http://example.com/tv/tvdata/1"},
+	} {
+		r := httptest.NewRequest("GET", tc.target, nil)
+		if tc.remote != "" {
+			r.RemoteAddr = tc.remote
+		}
+		if tc.proto != "" {
+			r.Header.Set("X-Forwarded-Proto", tc.proto)
+		}
+		rec := e.serve(r)
+		if rec.Code != 200 {
+			t.Fatalf("%s: %d", tc.name, rec.Code)
+		}
+		if b := rec.Body.String(); !strings.Contains(b, "DESCRIPTION:View on Fake TV: "+tc.want+"\r\n") {
+			t.Errorf("%s: want %s in\n%s", tc.name, tc.want, b)
+		}
+	}
+}
+
 // TestCalendarEscapesAndFolds: text values are escaped, and long lines fold
 // at 75 octets without splitting a character.
 func TestCalendarEscapesAndFolds(t *testing.T) {

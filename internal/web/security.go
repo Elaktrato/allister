@@ -76,7 +76,8 @@ func (s *server) calendarURL(r *http.Request, token string) string {
 }
 
 // siteURL is the scheme and host the request came to, for links shown to
-// be copied (the calendar link, an invite link).
+// be copied (the calendar link, an invite link) and the calendar feed's
+// event links.
 func (s *server) siteURL(r *http.Request) string {
 	scheme := "http"
 	if s.overTLS(r) {
