@@ -1,29 +1,37 @@
-{{/* The sidebar (a top bar on small screens): one row per enabled plugin,
-     the Lists group (the overview, each custom list, "New list"),
-     Statistics, Calendar and Settings at the bottom (and Log out with a
-     session of the password lock). Rendered per request
+{{/* The sidebar on large screens; below lg a compact top bar: the logo, the
+     current section and a Menu disclosure (a native <details>, opened
+     without JavaScript) whose panel lays the rows out in a grid. One row per
+     enabled plugin, the Lists group (the overview, each custom list, "New
+     list"), Statistics, Calendar and Settings at the bottom (and Log out
+     with a session of the password lock). On lg the summary is hidden and
+     input.css shows the closed disclosure's content (.nav-menu); app.js
+     closes the panel on Escape or a click outside it. Rendered per request
      into base.html's header (see executeFor); exactly one row carries
      aria-current="page". */}}
-<div class="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 lg:h-full lg:flex-col lg:flex-nowrap lg:items-stretch lg:gap-0 lg:px-3 lg:py-5">
-  <a href="/" class="flex items-center gap-2 rounded-md px-1 text-lg font-semibold tracking-tight text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:mb-6 lg:px-3"><span class="icon text-indigo-400" aria-hidden="true">collections_bookmark</span><span>Allister</span></a>
-  <nav aria-label="Main" class="flex flex-1 flex-wrap items-center gap-1 lg:flex-col lg:flex-nowrap lg:items-stretch">
-    <ul class="flex flex-wrap gap-1 lg:flex-col">
-      {{with .Home}}{{if .Label}}<li>{{template "nav_row" .}}</li>{{end}}{{end}}
-      {{range .Items}}<li>{{template "nav_row" .}}</li>
-      {{end}}
-    </ul>
-    <ul aria-label="Lists" class="flex flex-wrap gap-1 lg:mt-3 lg:flex-col lg:border-t lg:border-slate-800 lg:pt-3">
-      <li>{{template "nav_row" .Lists}}</li>
-      {{range .MyLists}}<li>{{template "nav_row" .}}</li>
-      {{end}}
-      <li>{{template "nav_row" .NewList}}</li>
-    </ul>
-    <ul class="ml-auto flex flex-wrap gap-1 lg:mt-auto lg:ml-0 lg:flex-col lg:border-t lg:border-slate-800 lg:pt-3">
-      <li>{{template "nav_row" .Stats}}</li>
-      <li>{{template "nav_row" .Calendar}}</li>
-      <li>{{template "nav_row" .Settings}}</li>
-      {{if .LogOut}}<li><form method="post" action="/logout"><button type="submit" class="group flex w-full items-center gap-3 rounded-md px-2.5 py-1.5 text-sm font-medium text-slate-400 hover:bg-slate-800/60 hover:text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:px-3 lg:py-2"><span class="icon text-slate-500 group-hover:text-slate-300" aria-hidden="true">logout</span><span>Log out</span></button></form></li>{{end}}
-    </ul>
-  </nav>
+<div class="relative flex h-14 items-center gap-3 px-4 lg:h-full lg:flex-col lg:items-stretch lg:gap-0 lg:px-3 lg:py-5">
+  <a href="/" class="flex shrink-0 items-center gap-2 rounded-md px-1 text-lg font-semibold tracking-tight text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:mb-6 lg:px-3"><span class="icon text-indigo-400" aria-hidden="true">collections_bookmark</span><span>Allister</span></a>
+  {{with .Current}}<span class="min-w-0 truncate border-l border-slate-700 pl-3 text-sm font-medium text-slate-400 lg:hidden">{{.}}</span>{{end}}
+  <details id="nav-menu" class="nav-menu group/menu ml-auto lg:contents">
+    <summary class="flex h-10 cursor-pointer list-none items-center gap-1.5 rounded-md border border-slate-700 px-3 text-sm font-medium text-slate-200 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 group-open/menu:border-indigo-500 group-open/menu:bg-slate-800 lg:hidden [&::-webkit-details-marker]:hidden"><span class="icon group-open/menu:hidden" aria-hidden="true">menu</span><span class="icon hidden group-open/menu:inline-block" aria-hidden="true">close</span><span>Menu</span></summary>
+    <nav aria-label="Main" class="absolute inset-x-0 top-full z-40 max-h-[calc(100dvh-3.5rem)] overflow-y-auto border-b border-slate-800 bg-slate-900 px-4 pb-4 pt-2 lg:static lg:flex lg:max-h-none lg:flex-1 lg:flex-col lg:overflow-visible lg:border-b-0 lg:bg-transparent lg:p-0">
+      <ul class="grid grid-cols-2 gap-1 sm:grid-cols-3 lg:flex lg:flex-col">
+        {{with .Home}}{{if .Label}}<li>{{template "nav_row" .}}</li>{{end}}{{end}}
+        {{range .Items}}<li>{{template "nav_row" .}}</li>
+        {{end}}
+      </ul>
+      <ul aria-label="Lists" class="mt-2 grid grid-cols-2 gap-1 border-t border-slate-800 pt-2 sm:grid-cols-3 lg:mt-3 lg:flex lg:flex-col lg:pt-3">
+        <li>{{template "nav_row" .Lists}}</li>
+        {{range .MyLists}}<li>{{template "nav_row" .}}</li>
+        {{end}}
+        <li>{{template "nav_row" .NewList}}</li>
+      </ul>
+      <ul class="mt-2 grid grid-cols-2 gap-1 border-t border-slate-800 pt-2 sm:grid-cols-3 lg:mt-auto lg:flex lg:flex-col lg:pt-3">
+        <li>{{template "nav_row" .Stats}}</li>
+        <li>{{template "nav_row" .Calendar}}</li>
+        <li>{{template "nav_row" .Settings}}</li>
+        {{if .LogOut}}<li><form method="post" action="/logout"><button type="submit" class="group flex w-full items-center gap-3 rounded-md px-2.5 py-2.5 text-sm font-medium text-slate-400 hover:bg-slate-800/60 hover:text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:px-3 lg:py-2"><span class="icon text-slate-500 group-hover:text-slate-300" aria-hidden="true">logout</span><span>Log out</span></button></form></li>{{end}}
+      </ul>
+    </nav>
+  </details>
 </div>
-{{define "nav_row"}}<a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}} class="group flex items-center gap-3 rounded-md px-2.5 py-1.5 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:py-2 {{if .Sub}}lg:pl-6 lg:pr-3{{else}}lg:px-3{{end}} {{if .Active}}bg-slate-800 text-white{{else}}text-slate-400 hover:bg-slate-800/60 hover:text-slate-100{{end}}"><span class="icon {{if .Active}}text-indigo-400{{else}}text-slate-500 group-hover:text-slate-300{{end}}" aria-hidden="true">{{if eq .Href "/settings"}}settings{{else if eq .Href "/calendar"}}calendar_month{{else}}{{with .Icon}}{{.}}{{else}}category{{end}}{{end}}</span><span>{{.Label}}</span></a>{{end}}
+{{define "nav_row"}}<a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}} class="group flex items-center gap-3 break-words rounded-md px-2.5 py-2.5 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:py-2 {{if .Sub}}lg:pl-6 lg:pr-3{{else}}lg:px-3{{end}} {{if .Active}}bg-slate-800 text-white{{else}}text-slate-400 hover:bg-slate-800/60 hover:text-slate-100{{end}}"><span class="icon shrink-0 {{if .Active}}text-indigo-400{{else}}text-slate-500 group-hover:text-slate-300{{end}}" aria-hidden="true">{{if eq .Href "/settings"}}settings{{else if eq .Href "/calendar"}}calendar_month{{else}}{{with .Icon}}{{.}}{{else}}category{{end}}{{end}}</span><span>{{.Label}}</span></a>{{end}}

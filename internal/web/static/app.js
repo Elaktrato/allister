@@ -410,4 +410,56 @@
     }
     img.src = src;
   });
+
+  // The navigation menu (nav.html): below lg a <details> panel that opens
+  // without JavaScript; here Escape or a click outside closes it, and a page
+  // restored from the back/forward cache comes back closed. On large screens
+  // input.css shows its content as the sidebar; a browser without
+  // ::details-content keeps the disclosure open there instead.
+  var navWide = window.matchMedia ? window.matchMedia("(min-width: 1024px)") : null;
+  var navCSS = !!(window.CSS && CSS.supports && CSS.supports("selector(::details-content)"));
+  function navMenu() {
+    return document.getElementById("nav-menu");
+  }
+  function navSync() {
+    var menu = navMenu();
+    if (!menu || !navWide) {
+      return;
+    }
+    if (!navWide.matches) {
+      menu.open = false;
+    } else if (!navCSS) {
+      menu.open = true;
+    }
+  }
+  if (navWide) {
+    if (navWide.addEventListener) {
+      navWide.addEventListener("change", navSync);
+    }
+    if (navWide.matches && !navCSS) {
+      navSync();
+    }
+  }
+  window.addEventListener("pageshow", function (event) {
+    if (event.persisted) {
+      navSync();
+    }
+  });
+  function navNarrowOpen() {
+    var menu = navMenu();
+    return menu && menu.open && !(navWide && navWide.matches) ? menu : null;
+  }
+  document.addEventListener("keydown", function (event) {
+    var menu = navNarrowOpen();
+    if (menu && event.key === "Escape") {
+      menu.open = false;
+      menu.querySelector("summary").focus();
+    }
+  });
+  document.addEventListener("click", function (event) {
+    var menu = navNarrowOpen();
+    if (menu && !menu.contains(event.target)) {
+      menu.open = false;
+    }
+  });
 })();

@@ -210,6 +210,21 @@ type navView struct {
 	LogOut bool
 }
 
+// Current is the label of the active row ("" when none is): the compact
+// top bar of a small screen names the section next to the logo.
+func (v navView) Current() string {
+	rows := append([]navItem{v.Home}, v.Items...)
+	rows = append(rows, v.Lists)
+	rows = append(rows, v.MyLists...)
+	rows = append(rows, v.Stats, v.Calendar, v.Settings)
+	for _, r := range rows {
+		if r.Active {
+			return r.Label
+		}
+	}
+	return ""
+}
+
 // navCtxKey keys the plugin id a page belongs to when its path is outside
 // the plugin's prefix (a person page, a list entry route): see withNavPlugin.
 type navCtxKey struct{}
