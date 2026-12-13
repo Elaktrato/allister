@@ -13,6 +13,7 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 
 ### Changed
 
+- **Compact navigation on phones.** Below the sidebar's width (1024 px) the navigation is one slim bar with the logo, the current section and a **Menu** button; the menu opens a panel with every entry in a grid of two (three on wider screens) columns: Home, the plugins, Lists, your custom lists, New list, Statistics, Calendar, Settings and Log out. It works without JavaScript (a native disclosure); with it, Escape or a tap outside closes the panel. Large screens keep the sidebar.
 - Migration 00035 adds an index for the cover check of profile link pages.
 
 ## v0.8.0 - 2026-12-12

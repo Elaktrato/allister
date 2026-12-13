@@ -175,3 +175,14 @@
     user-select: none;
   }
 }
+
+/* The navigation (nav.html) is a <details> disclosure below lg; on large
+   screens its summary is hidden and the content stays shown as the sidebar
+   even while the disclosure is closed. A browser without ::details-content
+   drops this rule; app.js then keeps the disclosure open on large screens. */
+@media (min-width: 1024px) {
+  .nav-menu::details-content {
+    display: contents;
+    content-visibility: visible;
+  }
+}

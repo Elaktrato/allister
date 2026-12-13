@@ -468,7 +468,11 @@ func TestGenreAndTagChipsRender(t *testing.T) {
 	d.Genres = []string{"Drama", "<b>Bold</b>"}
 	d.Tags = []plugin.Tag{{Name: "Time Travel", Rank: ip(85)}, {Name: "Plot Twist", Rank: ip(60), Spoiler: true}, {Name: "<i>Tag</i>"}}
 	e.tv.Data = d
-	b := e.get("/tv/tvdata/1").Body.String()
+	main := func() string { // the page without the header (its menu is a <details> too)
+		b := e.get("/tv/tvdata/1").Body.String()
+		return b[strings.Index(b, "<main"):]
+	}
+	b := main()
 	mustContain(t, b, ">Genres<", "Drama", "&lt;b&gt;Bold&lt;/b&gt;", ">Tags<", "Time Travel", "85%", "&lt;i&gt;Tag&lt;/i&gt;",
 		"<details", "<summary", "Show spoiler tags</summary>", "Plot Twist")
 	mustNotContain(t, b, "<b>Bold</b>", "<i>Tag</i>")
@@ -481,7 +485,7 @@ func TestGenreAndTagChipsRender(t *testing.T) {
 	// no spoiler tags: no control
 	d.Tags = d.Tags[:1]
 	e.tv.Data = d
-	mustNotContain(t, e.get("/tv/tvdata/1").Body.String(), "<details", "Show spoiler tags")
+	mustNotContain(t, main(), "<details", "Show spoiler tags")
 }
 
 func TestOverviewEmptySectionsRenderNothing(t *testing.T) {

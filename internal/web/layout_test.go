@@ -305,28 +305,62 @@ func TestPluginHintsLeadToSettingsPlugins(t *testing.T) {
 	mustContain(t, e.get("/settings/import", false).Body.String(), `Enable a plugin in <a href="/settings/plugins"`)
 }
 
-// TestNavRowsWrapOnSmallScreens: on a small screen (below lg) the top bar
-// must fit a phone's width, Log out included, so every row group of the
-// main nav wraps instead of overflowing the page.
-func TestNavRowsWrapOnSmallScreens(t *testing.T) {
-	e := newEnv(t)
+// TestNavIsACompactMenuOnSmallScreens: below lg the header is one compact
+// bar (the logo, the current section and a Menu disclosure); every row,
+// Log out included, sits inside the native <details> (no JavaScript needed
+// to open it), laid out as a grid of columns instead of wrapped rows. The
+// Menu control is a real <summary> with a visible name and is hidden on
+// large screens, where the sidebar shows the rows as before.
+func TestNavIsACompactMenuOnSmallScreens(t *testing.T) {
+	e := newEnvWith(t, withPlugins(plugintest.BookPlugin(), plugintest.TVPlugin()))
 	e.lock(t)
 	body := e.serve(withCookie(htmlReq("/settings"), e.login(t))).Body.String()
-	mustContain(t, body, `action="/logout"`)
-	nav := mainNav(t, body)
-	uls := regexp.MustCompile(`<ul[^>]*class="([^"]*)"`).FindAllStringSubmatch(nav, -1)
+	header := body[strings.Index(body, "<header"):strings.Index(body, "</header>")]
+	i := strings.Index(header, `<details id="nav-menu"`)
+	if i < 0 {
+		t.Fatalf("no nav menu disclosure in %s", header)
+	}
+	j := strings.Index(header[i:], "</details>")
+	if j < 0 {
+		t.Fatalf("unclosed nav menu in %s", header)
+	}
+	menu := header[i : i+j]
+	if strings.Contains(menu[:strings.Index(menu, ">")], " open") {
+		t.Errorf("the menu starts open: %s", menu[:strings.Index(menu, ">")+1])
+	}
+	sum := regexp.MustCompile(`(?s)<summary([^>]*)>(.*?)</summary>`).FindStringSubmatch(menu)
+	if sum == nil {
+		t.Fatalf("no summary in %s", menu)
+	}
+	if !strings.Contains(sum[1], "lg:hidden") || !strings.Contains(sum[2], ">Menu<") {
+		t.Errorf("summary must be named Menu and hidden on lg: %s", sum[0])
+	}
+	for _, want := range []string{`<nav aria-label="Main"`, `href="/"`, `href="/anime"`, `href="/book"`, `href="/tv"`,
+		`href="/lists"`, `href="/lists#new-list"`, `href="/stats"`, `href="/calendar"`, `href="/settings"`, `action="/logout"`} {
+		if !strings.Contains(menu, want) {
+			t.Errorf("%s is not inside the menu", want)
+		}
+	}
+	if strings.Count(header, `aria-current="page"`) != 1 || !strings.Contains(navRow(t, mainNav(t, body), "/settings"), `aria-current="page"`) {
+		t.Errorf("settings must be the one current row: %s", header)
+	}
+	// the bar names the current section next to the logo, outside the menu
+	bar := header[:i]
+	if !strings.Contains(bar, `href="/"`) || !regexp.MustCompile(`lg:hidden[^"]*">Settings</span>`).MatchString(bar) {
+		t.Errorf("the bar lacks the logo or the current section: %s", bar)
+	}
+	if regexp.MustCompile(`style=|<script|\son[a-z]+=`).MatchString(header) {
+		t.Errorf("inline style or script in the header: %s", header)
+	}
+	// every row group is a grid of columns below lg and a column on lg
+	uls := regexp.MustCompile(`<ul[^>]*class="([^"]*)"`).FindAllStringSubmatch(mainNav(t, body), -1)
 	if len(uls) < 3 {
 		t.Fatalf("only %d row groups", len(uls))
 	}
 	for _, m := range uls {
-		var small []string
-		for _, c := range strings.Fields(m[1]) {
-			if !strings.Contains(c, ":") {
-				small = append(small, c)
-			}
-		}
-		if slices.Contains(small, "flex") && !slices.Contains(small, "flex-wrap") {
-			t.Errorf("nav row group %q does not wrap below lg", m[1])
+		cls := strings.Fields(m[1])
+		if !slices.Contains(cls, "grid") || !slices.Contains(cls, "grid-cols-2") || !slices.Contains(cls, "lg:flex") || !slices.Contains(cls, "lg:flex-col") {
+			t.Errorf("nav row group %q is not a grid below lg and a column on lg", m[1])
 		}
 	}
 }
