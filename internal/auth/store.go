@@ -262,10 +262,7 @@ func (s *Store) Reset(ctx context.Context) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE settings SET value = '' WHERE key GLOB ?`, calendarTokenGlob); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	return s.perUser(OwnerID).Set(ctx, keyCalendarToken, "")
+	return tx.Commit()
 }
 
 // ResetAccess is the lockout recovery of ALLISTER_RESET_ACCESS: Reset, then
