@@ -471,7 +471,7 @@ func TestItemChangesBannerTrailerLinks(t *testing.T) {
 	if tr := changeByKey(cs, "trailer"); tr.Label != "Trailer" || tr.Incoming != "https://v.example/watch?v=x" {
 		t.Fatalf("trailer = %+v", *tr)
 	}
-	if l := changeByKey(cs, "links"); l.Label != "Links" || !slices.Equal(l.Added, []string{"Stream A", "Stream B"}) {
+	if l := changeByKey(cs, "links"); l.Label != "Links" || !slices.Equal(l.Added, []string{"Stream A (a.example)", "Stream B (b.example)"}) {
 		t.Fatalf("links = %+v", *l)
 	}
 	// an empty incoming value is no difference
@@ -526,5 +526,36 @@ func TestItemChangesBannerTrailerLinks(t *testing.T) {
 	bad := plugin.ItemData{Links: []plugin.Link{{Label: "L", URL: "http://l.example/"}}}
 	if _, err := e.lib.ItemChanges(ctx, id, bad, nil, false); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("bad link: err = %v", err)
+	}
+}
+
+// TestItemChangesLinksShowWhere: a link row names each link with its host,
+// so a link whose address changed under the same label reads as two
+// different links; where the host does not tell them apart, the whole
+// address does.
+func TestItemChangesLinksShowWhere(t *testing.T) {
+	e := newEnv(t)
+	id := changesBook(t, e)
+	stored := plugin.ItemData{Links: []plugin.Link{{Label: "Stream", URL: "https://a.example/1"}, {Label: "Shop", URL: "https://shop.example/x"}}}
+	if _, err := e.lib.ApplyChanges(ctx, id, stored, nil, false, []string{"links"}); err != nil {
+		t.Fatal(err)
+	}
+	in := plugin.ItemData{Links: []plugin.Link{{Label: "Stream", URL: "https://b.example/1"}, {Label: "Shop", URL: "https://shop.example/y"}}}
+	cs, err := e.lib.ItemChanges(ctx, id, in, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := changeByKey(cs, "links")
+	if l == nil {
+		t.Fatalf("no links row: %+v", cs)
+	}
+	if want := []string{"Stream (b.example)", "Shop (https://shop.example/y)"}; !slices.Equal(l.Added, want) {
+		t.Errorf("added = %q, want %q", l.Added, want)
+	}
+	if want := []string{"Stream (a.example)", "Shop (https://shop.example/x)"}; !slices.Equal(l.Removed, want) {
+		t.Errorf("removed = %q, want %q", l.Removed, want)
+	}
+	if l.Stored == l.Incoming {
+		t.Errorf("both sides read %q", l.Stored)
 	}
 }
