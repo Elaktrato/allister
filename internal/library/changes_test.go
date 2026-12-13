@@ -559,3 +559,27 @@ func TestItemChangesLinksShowWhere(t *testing.T) {
 		t.Errorf("both sides read %q", l.Stored)
 	}
 }
+
+// TestItemChangesTrailerThumbnailOnly: a trailer whose link stays but whose
+// thumbnail changed says so, instead of showing the same link on both
+// sides.
+func TestItemChangesTrailerThumbnailOnly(t *testing.T) {
+	e := newEnv(t)
+	id := changesBook(t, e)
+	in := plugin.ItemData{Trailer: &plugin.Trailer{URL: "https://v.example/watch?v=x", ThumbnailURL: "https://img.example/a.jpg"}}
+	if _, err := e.lib.ApplyChanges(ctx, id, in, nil, false, []string{"trailer"}); err != nil {
+		t.Fatal(err)
+	}
+	in.Trailer = &plugin.Trailer{URL: "https://v.example/watch?v=x", ThumbnailURL: "https://img.example/b.jpg"}
+	cs, err := e.lib.ItemChanges(ctx, id, in, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := changeByKey(cs, "trailer")
+	if tr == nil {
+		t.Fatalf("no trailer row: %+v", cs)
+	}
+	if tr.Stored != "https://v.example/watch?v=x" || tr.Incoming != "https://v.example/watch?v=x (new thumbnail)" {
+		t.Errorf("trailer = %q -> %q", tr.Stored, tr.Incoming)
+	}
+}

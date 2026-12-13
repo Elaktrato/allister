@@ -549,7 +549,8 @@ func bannerPart(userID int64, it *Item, in string, byValue bool) (changePart, bo
 }
 
 // trailerPart is the trailer part, shown by its link: it differs when the
-// link does or the thumbnail does (see imageDiffers). An incoming trailer
+// link does or the thumbnail does (see imageDiffers); a thumbnail-only
+// difference reads "<link> (new thumbnail)" on the incoming side. An incoming trailer
 // without link and thumbnail is none. it is user userID's item.
 func trailerPart(userID int64, it *Item, in *plugin.Trailer, byValue bool) (changePart, bool) {
 	if in == nil || (strings.TrimSpace(in.URL) == "" && strings.TrimSpace(in.ThumbnailURL) == "") {
@@ -565,9 +566,14 @@ func trailerPart(userID int64, it *Item, in *plugin.Trailer, byValue bool) (chan
 	}
 	// outside a merge a missing incoming thumbnail is no difference
 	thumbDiffers := imageDiffers(stored.ThumbnailURL, tr.ThumbnailURL, byValue) && (byValue || tr.ThumbnailURL != "")
+	// a thumbnail-only difference would show the same link on both sides
+	incoming := tr.URL
+	if stored.URL == tr.URL && thumbDiffers {
+		incoming = strings.TrimSpace(incoming + " (new thumbnail)")
+	}
 	id := it.ID
 	return changePart{
-		change:  Change{Key: "trailer", Label: "Trailer", Stored: stored.URL, Incoming: tr.URL, StoredEmpty: it.Trailer == nil},
+		change:  Change{Key: "trailer", Label: "Trailer", Stored: stored.URL, Incoming: incoming, StoredEmpty: it.Trailer == nil},
 		differs: stored.URL != tr.URL || thumbDiffers,
 		write: func(ctx context.Context, tx *sql.Tx) error {
 			if _, err := tx.ExecContext(ctx, `UPDATE items SET trailer_url = ?, trailer_thumb = ? WHERE id = ? AND user_id = ?`, tr.URL, tr.ThumbnailURL, id, userID); err != nil {
