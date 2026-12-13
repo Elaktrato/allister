@@ -360,8 +360,8 @@ func TestAppearanceForWithoutUserFailsClosed(t *testing.T) {
 }
 
 // TestAppearanceStylesheetFallsBackToTheAdmins: a request whose session
-// cookie is invalid, expired (the user is gone) or stale in Open mode gets
-// the admin's stylesheet, never a 5xx.
+// cookie is invalid, expired (the user is gone), stale in Open mode or
+// cannot be looked up gets the admin's stylesheet, never a 5xx.
 func TestAppearanceStylesheetFallsBackToTheAdmins(t *testing.T) {
 	e := newEnv(t)
 	if err := e.srv.appearances.For(1).SetPreset(context.Background(), "sand"); err != nil {
@@ -387,4 +387,14 @@ func TestAppearanceStylesheetFallsBackToTheAdmins(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("locked, deleted user's cookie", anna)
+	// a session lookup that fails (the database answers an error) is no
+	// session either: the admin's stylesheet, not a 5xx and not another's
+	if _, err := e.d.Exec(`ALTER TABLE sessions RENAME TO sessions_gone`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = e.d.Exec(`ALTER TABLE sessions_gone RENAME TO sessions`) })
+	if _, _, err := e.acc.Session(context.Background(), "any"); err == nil {
+		t.Fatal("the session lookup did not fail")
+	}
+	check("locked, session lookup error", &http.Cookie{Name: sessionCookieName, Value: "any"})
 }
