@@ -855,3 +855,17 @@ func TestMergeKeepsTheOtherItemsDismissedAttention(t *testing.T) {
 		t.Fatalf("dismissed attention = %v, want %v", got, want)
 	}
 }
+
+func TestMergeRepointsImportRowsToTheSurvivor(t *testing.T) {
+	e := newEnv(t)
+	keep := mergeBook(t, e, "books", "k", "Dune", nil, true, "")
+	other := mergeBook(t, e, "books", "o", "Dune Messiah", nil, true, "")
+	mustExec(t, e.db, `INSERT INTO imports(id, filename, state, total, plugin_id, importer_id, user_id) VALUES (1, 'x.csv', 'done', 2, 'book', 'books-csv', 1)`)
+	mustExec(t, e.db, `INSERT INTO import_rows(import_id, seq, title, outcome, item_id) VALUES (1, 1, 'Dune', 'imported', ?), (1, 2, 'Dune Messiah', 'imported', ?)`, keep, other)
+	if err := e.lib.MergeItems(bg, keep, other, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := mergeIDs(t, e.db, `SELECT item_id FROM import_rows ORDER BY seq`); !slices.Equal(got, []int64{keep, keep}) {
+		t.Fatalf("import row items = %v, want both %d", got, keep)
+	}
+}

@@ -128,7 +128,7 @@ Automatic backups (1a), deferred from review: the replace transaction should dro
   - Apply: an unreachable `old == nil` branch; no test for a whole-batch rollback.
   - Bulk edit: `expect` compares counts only (a same-size different set passes); the confirmation count includes ids that will be skipped (other plugin); `bulkBar` loads all lists and series on every rows partial; a +1 swap drops that row's tick and resets `scope=filter`; no multi-page web test for "Select all N matching"; the card checkbox class order dodges a test string; tags are one comma-separated field.
   - Duplicate finder: no cross-kind same-id or dismissed title-pair test; `kindHasYear` hides errors; O(n^2) per title group; `DismissDuplicate` has no plugin/kind check; empty external-id values are not excluded; the page runs 4 queries per pair; a quiet `m.Kinds[0]` fallback.
-  - Merge: `import_rows` of the merged-away item are not re-pointed to the survivor; no test for several open runs plus a later completed run; a race turns a merge 422 into 500 (should answer 404 when the error is `ErrInvalid`); the alias redirect drops the query string; a manual survivor's old URL answers 404 (documented); the warning wording when the other item has no entry.
+  - Merge: no test for several open runs plus a later completed run; a manual survivor's old URL answers 404 (documented); the warning wording when the other item has no entry. (Fixed on 2026-12-14: import rows of the merged-away item point to the survivor, an item that went away meanwhile answers 404, and the alias redirect keeps the query string.)
 
 - Deferred, minor, from the finding-what's-next work:
   - Contract: `AiredCounts` builds an unchunked `IN` list (callers pass one page); one unchecked `int64` assertion.
