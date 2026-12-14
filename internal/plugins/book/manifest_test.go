@@ -127,7 +127,11 @@ func TestBooksManifest(t *testing.T) {
 		t.Errorf("anilist ids = %v", si.ExternalIDTypes)
 	}
 
-	if len(m.Importers) != 3 {
+	if si, _ := sourceInfo(m, SourceOpenLibrary); !slices.Equal(si.ExternalIDTypes, []string{"isbn", "olid"}) {
+		t.Errorf("open library ids = %v", si.ExternalIDTypes)
+	}
+
+	if len(m.Importers) != 4 {
 		t.Fatalf("importers = %+v", m.Importers)
 	}
 	goodreads := m.Importers[0]
@@ -154,6 +158,10 @@ func TestBooksManifest(t *testing.T) {
 	}
 	if yamtrack := m.Importers[2]; !reflect.DeepEqual(yamtrack, wantYamtrack) {
 		t.Fatalf("yamtrack = %+v, want %+v", yamtrack, wantYamtrack)
+	}
+	if b := m.Importers[3]; b.ID != ImporterYamtrackBook || b.ExternalIDType != "olid" || b.ResolveVia != SourceOpenLibrary ||
+		!b.ManualRows || len(b.ResolveViaFallback) != 0 || !strings.Contains(b.UnmatchedNote, "{id}") {
+		t.Fatalf("yamtrack book = %+v", b)
 	}
 	if len(m.Exporters) != 1 || m.Exporters[0].ID != ExporterJSON {
 		t.Fatalf("exporters = %+v", m.Exporters)

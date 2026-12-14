@@ -20,8 +20,10 @@ const (
 	ImporterGoodreads = "goodreads-csv"
 	ImporterAniList   = "anilist-account"
 	ImporterYamtrack  = "yamtrack-novel"
-	ExporterJSON      = "json"
-	exportFormat      = "allister.book.export"
+	// ImporterYamtrackBook imports the book rows of a Yamtrack export.
+	ImporterYamtrackBook = "yamtrack-book"
+	ExporterJSON         = "json"
+	exportFormat         = "allister.book.export"
 )
 
 func num(f float64) *float64 { return &f }
@@ -54,7 +56,7 @@ func manifest() plugin.Manifest {
 				ID:                SourceOpenLibrary,
 				Name:              "Open Library",
 				RequestsPerMinute: 30,
-				ExternalIDTypes:   []string{"isbn"},
+				ExternalIDTypes:   []string{"isbn", "olid"},
 				SupportsLookup:    true,
 				Kinds:             []string{KindBook},
 				LinkLabel:         "View on Open Library",
@@ -118,6 +120,18 @@ func manifest() plugin.Manifest {
 				ManualRows:        false,
 				FallbackTitleLang: "ja-latn",
 				UnmatchedNote:     "Imported from Yamtrack; AniList had no match for MyAnimeList #{id}.",
+			},
+			{
+				ID:                ImporterYamtrackBook,
+				Name:              "Yamtrack Book CSV",
+				FileHint:          "Upload the Yamtrack general CSV. Only book rows are imported into Books; Open Library books are matched, Hardcover and manual books stay manual entries.",
+				Accept:            []string{".csv"},
+				ExternalIDType:    "olid",
+				ExternalIDLabel:   "Open Library",
+				ResolveVia:        SourceOpenLibrary,
+				ManualRows:        true,
+				FallbackTitleLang: "en",
+				UnmatchedNote:     "Imported from Yamtrack; Open Library had no match for {id}.",
 			},
 		},
 		Exporters: []plugin.ExporterInfo{

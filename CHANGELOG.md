@@ -6,22 +6,9 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 
 ## Unreleased
 
-### Fixed
+## v0.8.0 - 2026-12-14
 
-- Deleting the uploaded font that is your app font could, when the deletion failed halfway, leave the app font pointing at the deleted font, so the next uploaded font silently became the app font. The app font now goes back to the default first.
-- Removing an entry that is not yours (or does not exist) from a custom list answers "Not found" instead of quietly doing nothing.
-- The event links in the calendar feed started with `http://` even when the feed was fetched over https; they now use the same scheme as the calendar link on the Security page.
-- "Update from source" and the merge page name each link with its host (or its whole address where the host is the same), so a link that moved under the same label no longer looks unchanged.
-- "Update from source" and the merge page say "(new thumbnail)" when only the trailer's thumbnail changed, instead of showing the same link on both sides.
-
-### Changed
-
-- **Compact navigation on phones.** Below the sidebar's width (1024 px) the navigation is one slim bar with the logo, the current section and a **Menu** button; the menu opens a panel with every entry in a grid of two (three on wider screens) columns: Home, the plugins, Lists, your custom lists, New list, Statistics, Calendar, Settings and Log out. It works without JavaScript (a native disclosure); with it, Escape or a tap outside closes the panel. Large screens keep the sidebar.
-- Migration 00035 adds an index for the cover check of profile link pages.
-
-## v0.8.0 - 2026-12-12
-
-The largest update so far (migrations 00024 to 00034, backup format 7). **Copy `allister.db` out of the data volume before upgrading**, see Upgrading below.
+The largest update so far (migrations 00024 to 00035, backup format 7). **Copy `allister.db` out of the data volume before upgrading**, see Upgrading below.
 
 ### Added
 
@@ -43,13 +30,24 @@ The largest update so far (migrations 00024 to 00034, backup format 7). **Copy `
 - **Upload to WebDAV or S3.** Each automatic backup can also be uploaded to a WebDAV folder (Nextcloud, ownCloud, Seafile, Synology, Storage Box) or an S3-compatible bucket (Backblaze B2, Wasabi, MinIO, AWS), with the same retention count on the target and a "Test the saved target" button. Targets must use https (plain http only to an address on your own network, when allowed). Secrets are stored like source credentials and never shown.
 - **Encrypted uploads.** With a backup password, uploaded copies are encrypted (`.zip.enc`: PBKDF2-HMAC-SHA256 and AES-256-GCM in chunks); the file layout is documented in `docs/usage.md`. The restore form accepts an encrypted file and the password.
 - **Replace restore.** Settings > Backup can replace the whole library with a backup instead of adding to it: after a confirmation that names what goes and what stays, Allister writes a safety backup (`allister-backup-YYYYMMDD-HHMMSS-before-replace.zip`) to the backup folder, then deletes and restores the library in one transaction, so a backup that cannot be restored completely changes nothing. Credentials, plugin settings and appearance are kept; the backup's time zone and list paging are applied.
+- **Yamtrack Book CSV import.** The books plugin imports the `book` rows of the Yamtrack general export: an Open Library book (Yamtrack keeps its edition id) is matched to its Open Library work, keeping that edition's pages, publisher and cover; status, score, dates, page progress and notes come from the row. Hardcover and manual books become manual entries (Hardcover ones with a note) that you can match by hand with "Match to a source". Every other row is ignored, and a duplicated book is reported once.
 
 ### Changed
 
-- Go 1.27.5 (GO-2026-7052, GO-2026-7051, GO-2026-7049, GO-2026-7039 and more in `net/http`, its HTTP/2 server and `mime/multipart`); goose 3.30.2 and modernc SQLite 1.63.0; new base image digests and workflow actions.
+- Go 1.27.5 (GO-2026-7052, GO-2026-7051, GO-2026-7049, GO-2026-7039 and more in `net/http`, its HTTP/2 server and `mime/multipart`); goose 3.30.2 and modernc SQLite 1.64.0; new base image digests and workflow actions.
 - **Backups are format 7** (dismissed needs-attention problems, on top of format 6's yearly goals, including those of disabled or removed plugins). Older Allister versions refuse such a backup instead of silently dropping them; formats 1 to 7 still restore, a merge skips what exists already, and a replace restore replaces goals and dismissals too. (Breaking for downgrades.)
 - **More reserved plugin ids.** `goals`, `review`, `stats`, `calendar` and `fonts` are core pages, so a plugin with one of these ids is refused (its pages would collide with them).
 - **Data is stored per user underneath.** Items, lists, tags, series, goals, imports, settings and queued jobs now belong to a user (everything of an existing installation belongs to the first account). There is no visible change for a single user. Migrations 00029 to 00031.
+- **Compact navigation on phones.** Below the sidebar's width (1024 px) the navigation is one slim bar with the logo, the current section and a **Menu** button; the menu opens a panel with every entry in a grid of two (three on wider screens) columns: Home, the plugins, Lists, your custom lists, New list, Statistics, Calendar, Settings and Log out. It works without JavaScript (a native disclosure); with it, Escape or a tap outside closes the panel. Large screens keep the sidebar.
+- Migration 00035 adds an index for the cover check of profile link pages.
+
+### Fixed
+
+- Deleting the uploaded font that is your app font could, when the deletion failed halfway, leave the app font pointing at the deleted font, so the next uploaded font silently became the app font. The app font now goes back to the default first.
+- Removing an entry that is not yours (or does not exist) from a custom list answers "Not found" instead of quietly doing nothing.
+- The event links in the calendar feed started with `http://` even when the feed was fetched over https; they now use the same scheme as the calendar link on the Security page.
+- "Update from source" and the merge page name each link with its host (or its whole address where the host is the same), so a link that moved under the same label no longer looks unchanged.
+- "Update from source" and the merge page say "(new thumbnail)" when only the trailer's thumbnail changed, instead of showing the same link on both sides.
 
 ### Upgrading
 

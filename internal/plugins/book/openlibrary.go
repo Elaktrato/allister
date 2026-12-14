@@ -343,6 +343,35 @@ func (c *openLibraryClient) lookupISBN(ctx context.Context, isbn string) (plugin
 	return c.record(ctx, id, w, &ed)
 }
 
+// lookupOLID resolves an Open Library edition id (OL…M, as Yamtrack stores
+// books) to its work, keeping that edition's pages, publisher and cover, or
+// fetches a work id (OL…W) directly.
+func (c *openLibraryClient) lookupOLID(ctx context.Context, olid string) (plugin.ItemData, error) {
+	olid = strings.ToUpper(strings.TrimSpace(olid))
+	if !olidPattern.MatchString(olid) {
+		return plugin.ItemData{}, plugin.ErrNotFound
+	}
+	if strings.HasSuffix(olid, "W") {
+		return c.details(ctx, olid)
+	}
+	var ed olEdition
+	if err := c.get(ctx, "/books/"+url.PathEscape(olid)+".json", &ed); err != nil {
+		return plugin.ItemData{}, err
+	}
+	if len(ed.Works) == 0 {
+		return plugin.ItemData{}, fmt.Errorf("%w: openlibrary edition %s has no work", plugin.ErrBadResponse, olid)
+	}
+	id := olID(ed.Works[0].Key, "/works/")
+	if id == "" {
+		return plugin.ItemData{}, fmt.Errorf("%w: openlibrary edition %s has no work id", plugin.ErrBadResponse, olid)
+	}
+	w, err := c.work(ctx, id)
+	if err != nil {
+		return plugin.ItemData{}, err
+	}
+	return c.record(ctx, id, w, &ed)
+}
+
 type openLibrarySource struct{ c *openLibraryClient }
 
 func (s *openLibrarySource) Search(ctx context.Context, kind, q string) ([]plugin.ItemSummary, error) {
@@ -378,10 +407,13 @@ func (s *openLibrarySource) Lookup(ctx context.Context, kind, idType, value stri
 	if kind != KindBook {
 		return plugin.ItemData{}, plugin.ErrNotFound
 	}
-	if idType != "isbn" {
-		return plugin.ItemData{}, fmt.Errorf("openlibrary: cannot look up %q ids", idType)
+	switch idType {
+	case "isbn":
+		return s.c.lookupISBN(ctx, value)
+	case "olid":
+		return s.c.lookupOLID(ctx, value)
 	}
-	return s.c.lookupISBN(ctx, value)
+	return plugin.ItemData{}, fmt.Errorf("openlibrary: cannot look up %q ids", idType)
 }
 
 func olID(raw, prefix string) string {
