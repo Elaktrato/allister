@@ -597,7 +597,8 @@ func resolveSourceKeyField(ctx context.Context, stored func(context.Context, str
 // down gracefully and returns only after Shutdown has finished. A normal
 // shutdown returns nil; a listen/serve failure is returned.
 func serve(ctx context.Context, srv *http.Server, shutdownTimeout time.Duration) error {
-	ln, err := net.Listen("tcp", srv.Addr)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", srv.Addr)
 	if err != nil {
 		return err
 	}

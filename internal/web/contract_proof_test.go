@@ -138,6 +138,9 @@ func (e *proofEnv) drain(t *testing.T) {
 				return true
 			}
 		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
 		return false
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -183,6 +186,9 @@ func (e *proofEnv) jobRows(t *testing.T) []jobRow {
 			t.Fatal(err)
 		}
 		out = append(out, j)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 	return out
 }
@@ -574,6 +580,9 @@ func (e *proofEnv) people(t *testing.T) []library.Person {
 		rows.Scan(&id)
 		ids = append(ids, id)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	rows.Close()
 	var out []library.Person
 	for _, id := range ids {
@@ -590,7 +599,7 @@ func (e *proofEnv) people(t *testing.T) []library.Person {
 func (e *proofEnv) uploadImport(t *testing.T, importerRef, name, data string) *httptest.ResponseRecorder {
 	t.Helper()
 	body, ct := multipartBody(t, url.Values{"importer": {importerRef}}, &upload{field: "file", filename: name, ctype: "text/plain", data: []byte(data)})
-	req := httptest.NewRequest("POST", "/settings/import", body)
+	req := httptest.NewRequest(http.MethodPost, "/settings/import", body)
 	req.Header.Set("Content-Type", ct)
 	rec := httptest.NewRecorder()
 	e.h.ServeHTTP(rec, req)

@@ -2,6 +2,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"embed"
 	"fmt"
@@ -47,7 +48,7 @@ func open(path string) (*sql.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
-	if err := d.Ping(); err != nil {
+	if err := d.PingContext(context.Background()); err != nil {
 		d.Close()
 		return nil, fmt.Errorf("ping sqlite: %w", err)
 	}

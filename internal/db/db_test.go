@@ -240,7 +240,11 @@ func TestMigrationsApplyOnEmptyAndExistingVolume(t *testing.T) {
 		t.Fatal(err)
 	} else {
 		bad := rows.Next()
+		err := rows.Err()
 		rows.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
 		if bad {
 			t.Fatal("foreign_key_check reports violations after the upgrade")
 		}
@@ -299,6 +303,9 @@ func TestCreditsForeignKeysFollowRename(t *testing.T) {
 	} else {
 		if rows.Next() {
 			t.Error("foreign_key_check reports violations")
+		}
+		if err := rows.Err(); err != nil {
+			t.Error(err)
 		}
 		rows.Close()
 	}

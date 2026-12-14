@@ -348,7 +348,7 @@ func hrefWith(t *testing.T, page, prefix string) string {
 
 // browserPost submits form to target as a same-origin browser form post.
 func (e *env) browserPost(target string, form url.Values) *httptest.ResponseRecorder {
-	req := httptest.NewRequest("POST", target, strings.NewReader(form.Encode()))
+	req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	req.Header.Set("Origin", "http://"+req.Host)
@@ -656,7 +656,7 @@ func TestBackupEndToEnd(t *testing.T) {
 func (e *proofEnv) restoreAt(t *testing.T, target string, data []byte, name string) *httptest.ResponseRecorder {
 	t.Helper()
 	body, ct := multipartBody(t, nil, &upload{field: "file", filename: name, ctype: "application/zip", data: data})
-	req := httptest.NewRequest("POST", target, body)
+	req := httptest.NewRequest(http.MethodPost, target, body)
 	req.Header.Set("Content-Type", ct)
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	rec := httptest.NewRecorder()

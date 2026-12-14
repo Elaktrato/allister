@@ -377,7 +377,7 @@ func (s *server) postEdit(w http.ResponseWriter, r *http.Request) {
 			change = keys // UpdateEntry leaves an unchanged combination alone
 		}
 	}
-	var clear []string
+	var cleared []string
 	for _, def := range t.kind.Progress.Eligible {
 		name := progressField + def.Key
 		vals, posted := r.PostForm[name]
@@ -385,7 +385,7 @@ func (s *server) postEdit(w http.ResponseWriter, r *http.Request) {
 		case !slices.Contains(keys, def.Key):
 			delete(r.PostForm, name) // ignored: not part of the target combination
 		case posted && len(vals) > 0 && strings.TrimSpace(vals[0]) == "":
-			clear = append(clear, def.Key)
+			cleared = append(cleared, def.Key)
 		}
 	}
 	v, entry, perr := s.parseEntryForm(t.kind, keys, r)
@@ -427,7 +427,7 @@ func (s *server) postEdit(w http.ResponseWriter, r *http.Request) {
 		today = s.now().In(s.location(ctx))
 	}
 	if msg == "" {
-		for _, key := range clear {
+		for _, key := range cleared {
 			if _, typed := entry.Progress[key]; !typed {
 				entry.Progress[key] = 0
 			}

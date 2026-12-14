@@ -58,6 +58,9 @@ func dump(t *testing.T, e *env) string {
 		rows.Scan(&n)
 		tables = append(tables, n)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	rows.Close()
 	var b strings.Builder
 	for _, tb := range tables {
@@ -74,6 +77,9 @@ func dump(t *testing.T, e *env) string {
 			}
 			r.Scan(ptrs...)
 			fmt.Fprintf(&b, "%s %v\n", tb, vals)
+		}
+		if err := r.Err(); err != nil {
+			t.Fatal(err)
 		}
 		r.Close()
 	}
@@ -219,7 +225,7 @@ func TestNavMarksActiveItem(t *testing.T) {
 func TestSettingsTogglePersistsAndIsCSRFProtected(t *testing.T) {
 	e := newEnv(t)
 	post := func(hdr map[string]string, form url.Values) *httptest.ResponseRecorder {
-		req := httptest.NewRequest("POST", "/settings/plugins/anime", strings.NewReader(form.Encode()))
+		req := httptest.NewRequest(http.MethodPost, "/settings/plugins/anime", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		for k, v := range hdr {
 			req.Header.Set(k, v)
