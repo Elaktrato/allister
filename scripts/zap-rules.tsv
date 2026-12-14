@@ -1,0 +1,75 @@
+# Rule levels for the ZAP baseline scan (scripts/ci.sh zap). Tab separated:
+# rule id, level, and a note that ZAP prints with the alert. Levels: FAIL
+# fails the check, WARN and INFO are reported only, IGNORE is dropped.
+# A rule missing here (a new ZAP release adds one) counts as WARN.
+# Raise a WARN to FAIL once the app passes it; never lower a FAIL to make
+# a change pass, fix the answer instead.
+#
+# Headers and cookies
+10010	FAIL	Cookie No HttpOnly Flag
+10054	FAIL	Cookie without SameSite Attribute
+90033	FAIL	Loosely Scoped Cookie
+10011	IGNORE	Cookie Without Secure Flag: the scan runs over plain HTTP, where Allister leaves Secure off on purpose (it sets it over TLS or behind a trusted proxy)
+10035	IGNORE	Strict-Transport-Security: TLS and HSTS belong to the reverse proxy, Allister speaks plain HTTP
+10020	WARN	Anti-clickjacking Header: not set yet, the security headers are in a separate change; make this FAIL once it is merged
+10021	WARN	X-Content-Type-Options Header Missing: as 10020
+10038	WARN	Content Security Policy Header Not Set: as 10020
+10055	WARN	CSP: findings about the policy itself
+10015	WARN	Re-examine Cache-control Directives
+10019	WARN	Content-Type Header Missing
+10036	FAIL	HTTP Server Response Header
+10037	FAIL	X-Powered-By header
+10039	FAIL	X-Backend-Server header
+10052	FAIL	X-ChromeLogger-Data header
+10056	FAIL	X-Debug-Token header
+10061	FAIL	X-AspNet-Version header
+10098	FAIL	Cross-Domain Misconfiguration (CORS)
+#
+# Leaks and errors
+10009	FAIL	In Page Banner Information Leak
+10023	FAIL	Debug Error Messages
+90022	FAIL	Application Error Disclosure
+10024	WARN	Sensitive Information in URL: the calendar and profile links carry their token in the URL by design
+10025	WARN	Sensitive Information in HTTP Referrer Header
+10044	FAIL	Big Redirect Detected
+10057	FAIL	Username Hash Found
+10062	WARN	PII Disclosure
+10096	INFO	Timestamp Disclosure: dates of the library are shown on purpose
+10097	WARN	Hash Disclosure: static and cover file names carry content hashes
+2	WARN	Private IP Disclosure
+3	FAIL	Session ID in URL Rewrite
+10027	IGNORE	Suspicious Comments: matches ordinary words (select, from) in the comments of static/app.js
+#
+# Scripts and redirects
+10003	FAIL	Vulnerable JS Library (Retire.js): htmx is vendored and pinned, a known vulnerability in it must be fixed
+10017	FAIL	Cross-Domain JavaScript Source File Inclusion: every script is served by Allister
+10115	FAIL	Script Served From Malicious Domain (polyfill)
+90003	FAIL	Sub Resource Integrity Attribute Missing: only matters for other origins, and there are none
+10108	FAIL	Reverse Tabnabbing
+10028	FAIL	Off-site Redirect
+10040	FAIL	Secure Pages Include Mixed Content
+10041	FAIL	HTTP to HTTPS Insecure Transition in Form Post
+10042	FAIL	HTTPS to HTTP Insecure Transition in Form Post
+10029	WARN	Cookie Poisoning
+10030	WARN	User Controllable Charset
+10031	INFO	User Controllable HTML Element Attribute: query values (view, month) echoed into escaped attributes; html/template escapes them
+10043	WARN	User Controllable JavaScript Event (XSS)
+90011	WARN	Charset Mismatch
+50001	WARN	Script Passive Scan Rules
+#
+# Informational and not applicable
+10202	IGNORE	Absence of Anti-CSRF Tokens: cross-site requests are refused by Sec-Fetch-Site and Origin (internal/web/csrf.go), not by tokens
+10109	IGNORE	Modern Web Application: informational
+10111	INFO	Authentication Request Identified: informational
+10112	INFO	Session Management Response Identified: informational
+10113	INFO	Verification Request Identified: informational
+10050	INFO	Retrieved from Cache
+10116	IGNORE	ZAP is Out of Date: the ZAP image is pinned on purpose (PINS.md)
+10105	FAIL	Weak Authentication Method
+10032	IGNORE	Viewstate: ASP.NET only
+90001	IGNORE	Insecure JSF ViewState: Java only
+90002	IGNORE	Java Serialization Object: Java only
+10033	FAIL	Directory Browsing
+10034	IGNORE	Heartbleed: no TLS in the scan
+20020	WARN	Server Side Technology Version with Known Vulnerabilities
+90030	FAIL	WSDL File Detection

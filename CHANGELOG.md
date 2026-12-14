@@ -6,6 +6,10 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 
 ## Unreleased
 
+### Added
+
+- **CI: OWASP ZAP baseline scan of the running app.** The image job now runs ZAP's passive baseline scan against the built image, in Open mode and in Accounts mode as a visitor without a session; rule levels are in `scripts/zap-rules.tsv`, reports are the `zap-reports` artifact, and `scripts/ci.sh zap <image>` runs it locally. Details: `docs/ci.md`.
+
 ## v0.8.0 - 2026-12-14
 
 The largest update so far (migrations 00024 to 00035, backup format 7). **Copy `allister.db` out of the data volume before upgrading**, see Upgrading below.
