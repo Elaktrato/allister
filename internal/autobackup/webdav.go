@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"path"
 	"strings"
+
+	"github.com/allister/allister/internal/httperr"
 )
 
 // webDAV is a folder on a WebDAV server (Nextcloud, ownCloud, Synology,
@@ -20,7 +22,7 @@ type webDAV struct {
 	user     string
 	password string
 	hc       *http.Client
-	rd       redactor
+	rd       httperr.Redactor
 }
 
 // NewWebDAV returns the WebDAV folder at rawURL (with or without a trailing
@@ -30,7 +32,7 @@ type webDAV struct {
 func NewWebDAV(rawURL, user, password string, hc *http.Client) Target {
 	w := &webDAV{user: user, password: password, hc: targetClient(hc)}
 	basic := base64.StdEncoding.EncodeToString([]byte(user + ":" + password))
-	w.rd = redactor{password, basic}
+	w.rd = newRedactor(password, basic)
 	u, err := url.Parse(rawURL)
 	switch {
 	case err != nil:
@@ -38,9 +40,9 @@ func NewWebDAV(rawURL, user, password string, hc *http.Client) Target {
 		w.baseErr = fmt.Errorf("WebDAV: invalid folder URL")
 		return w
 	case u.User != nil:
-		w.rd = append(w.rd, u.User.String())
+		w.rd.Secrets = append(w.rd.Secrets, u.User.String())
 		if p, ok := u.User.Password(); ok {
-			w.rd = append(w.rd, p)
+			w.rd.Secrets = append(w.rd.Secrets, p)
 		}
 		u.User = nil
 	}
@@ -87,11 +89,11 @@ func (w *webDAV) do(ctx context.Context, method string, u *url.URL, body io.Read
 func (w *webDAV) call(ctx context.Context, op, method string, u *url.URL, body io.ReadCloser, size int64, hdr map[string]string, ok ...int) error {
 	resp, err := w.do(ctx, method, u, body, size, hdr)
 	if err != nil {
-		return w.rd.transportError(op, err)
+		return w.rd.TransportError(op, err)
 	}
 	for _, c := range ok {
 		if resp.StatusCode == c {
-			drain(resp)
+			httperr.Drain(resp)
 			return nil
 		}
 	}
@@ -100,14 +102,14 @@ func (w *webDAV) call(ctx context.Context, op, method string, u *url.URL, body i
 
 func (w *webDAV) statusError(op string, resp *http.Response) error {
 	e := &StatusError{Op: op, Code: resp.StatusCode}
-	body := readError(resp)
+	body := httperr.ReadError(resp)
 	switch resp.StatusCode {
 	case http.StatusUnauthorized, http.StatusForbidden:
 		e.Detail = "check the user name and password and the folder's permissions"
 	case http.StatusNotFound, http.StatusConflict:
 		e.Detail = "does the folder exist?"
 	default:
-		e.Detail = w.rd.detail(body)
+		e.Detail = w.rd.Detail(body)
 	}
 	return e
 }
@@ -145,11 +147,11 @@ func (w *webDAV) Delete(ctx context.Context, name string) error {
 	}
 	resp, err := w.do(ctx, http.MethodDelete, w.fileURL(name), nil, 0, nil)
 	if err != nil {
-		return w.rd.transportError("WebDAV DELETE "+name, err)
+		return w.rd.TransportError("WebDAV DELETE "+name, err)
 	}
 	switch resp.StatusCode {
 	case http.StatusOK, http.StatusAccepted, http.StatusNoContent, http.StatusNotFound:
-		drain(resp)
+		httperr.Drain(resp)
 		return nil
 	}
 	return w.statusError("WebDAV DELETE "+name, resp)
@@ -180,12 +182,12 @@ func (w *webDAV) List(ctx context.Context) ([]string, error) {
 	hdr := map[string]string{"Depth": "1", "Content-Type": "application/xml; charset=utf-8"}
 	resp, err := w.do(ctx, "PROPFIND", w.base, io.NopCloser(strings.NewReader(propfindBody)), int64(len(propfindBody)), hdr)
 	if err != nil {
-		return nil, w.rd.transportError(op, err)
+		return nil, w.rd.TransportError(op, err)
 	}
 	if resp.StatusCode != http.StatusMultiStatus {
 		return nil, w.statusError(op, resp)
 	}
-	defer drain(resp)
+	defer httperr.Drain(resp)
 	var ms davMultistatus
 	if err := xml.NewDecoder(io.LimitReader(resp.Body, listLimit)).Decode(&ms); err != nil {
 		return nil, fmt.Errorf("%s: the server's answer could not be read", op)
