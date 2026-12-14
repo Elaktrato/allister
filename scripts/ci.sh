@@ -277,7 +277,9 @@ zap)
 	# mode (every page, as the owner sees them) and Accounts mode as an
 	# anonymous visitor (the login page and what answers without a session).
 	# The level of each rule (FAIL, WARN, INFO, IGNORE) is in
-	# scripts/zap-rules.tsv; only FAIL fails the check.
+	# scripts/zap-rules.tsv; only FAIL fails the check. -silent keeps ZAP from
+	# updating its add-ons from the internet at start, so the rules are the
+	# ones in the pinned image, the same on every run and locally.
 	image=${1:?usage: scripts/ci.sh zap <image>}
 	port=${ZAP_APP_PORT:-18394}
 	name=allister-ci-zap-$$
@@ -300,7 +302,7 @@ zap)
 		local label=$1 path=$2 log=$out/zap/$1.log rc=0
 		docker run --rm --network "$net" -v "$out/zap":/zap/wrk:rw "$ZAP_IMAGE" \
 			zap-baseline.py -t "http://allister:8080$path" -c rules.tsv -m 2 -I \
-			-z '-config spider.postform=false' \
+			-z '-silent -config spider.postform=false' \
 			-r "$label.html" -J "$label.json" -w "$label.md" >"$log" 2>&1 || rc=$?
 		grep -vE '^PASS: ' "$log" || true
 		# the reports are written by ZAP's user; make them readable for upload
