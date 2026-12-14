@@ -823,7 +823,7 @@ func (s *server) buildSeriesTab(r *http.Request, m plugin.Manifest, lq listQuery
 			sk = k
 		}
 		rv := seriesRowView{Title: row.Series.Title, Href: seriesURL(m.ID, row.Series.UID), Cover: covers.Src(row.Cover),
-			PartsURL: seriesURL(m.ID, row.Series.UID) + "/parts", Progress: strconv.Itoa(row.Completed) + "/" + strconv.Itoa(row.PartsTotal),
+			PartsURL: seriesURL(m.ID, row.Series.UID) + "/parts", Progress: seriesProgress(row.Completed, row.PartsTotal),
 			Status: statusLabel(sk, row.Status), StatusKey: string(row.Status), BarPct: -1}
 		if row.PartsTotal > 0 {
 			rv.BarPct = min(row.Completed*100/row.PartsTotal, 100)
