@@ -115,6 +115,7 @@ Every third-party action in `.github/workflows` is referenced by its full commit
 | `docker/login-action` | `v4.8.0` | `8aa5831fb8d48d8f76594c7ddde61ae58019f550` |
 | `docker/metadata-action` | `v6.2.0` | `dc802804100637a589fabce1cb79ff13a1411302` |
 | `sigstore/cosign-installer` | `v4.1.4` | `881c63bd87e38389154debd8331404ce7ca8a3ab` |
+| `dependabot/fetch-metadata` | `v3.1.0` | `25dd0e34f4fe68f24cc83900b1fe3fe149efef98` |
 
 The release workflow's signing tool, installed by `sigstore/cosign-installer` (which checks its signature with a bootstrap cosign of known sha256; `TestPinsDocumentListsCosign` checks this row):
 

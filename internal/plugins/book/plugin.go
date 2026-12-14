@@ -48,9 +48,10 @@ func New(opts Options) plugin.Plugin {
 			SourceAniList:     &anilistSource{c: ac},
 		},
 		importers: map[string]plugin.Importer{
-			ImporterGoodreads: goodreadsImporter{},
-			ImporterAniList:   anilistAccountImporter{c: ac},
-			ImporterYamtrack:  yamtrackNovelImporter{c: ac},
+			ImporterGoodreads:    goodreadsImporter{},
+			ImporterAniList:      anilistAccountImporter{c: ac},
+			ImporterYamtrack:     yamtrackNovelImporter{c: ac},
+			ImporterYamtrackBook: yamtrackBookImporter{},
 		},
 		exporter: jsonexport.New(exportFormat),
 	}
