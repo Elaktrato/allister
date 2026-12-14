@@ -99,7 +99,7 @@ var personRe = regexp.MustCompile(`href="(/people/\d+)"`)
 func TestManualEntryAndPersonFlow(t *testing.T) {
 	imgs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/jpeg")
-		w.Write([]byte("img:" + r.URL.Path))
+		w.Write([]byte(jpegMagic + "img:" + r.URL.Path))
 	}))
 	t.Cleanup(imgs.Close)
 
@@ -207,7 +207,7 @@ func TestImportFlow(t *testing.T) {
 func TestMatchFlowEndToEnd(t *testing.T) {
 	imgs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/jpeg")
-		w.Write([]byte("img:" + r.URL.Path))
+		w.Write([]byte(jpegMagic + "img:" + r.URL.Path))
 	}))
 	t.Cleanup(imgs.Close)
 
@@ -729,3 +729,7 @@ func TestDisablingAPluginPausesItsRunningImport(t *testing.T) {
 		t.Fatalf("%d items after resume", n)
 	}
 }
+
+// jpegMagic starts the fake cover bodies: the cover store sniffs the content
+// and ignores the Content-Type header.
+const jpegMagic = "\xff\xd8\xff"
