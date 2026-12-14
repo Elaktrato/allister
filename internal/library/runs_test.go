@@ -775,3 +775,43 @@ func TestStillAiring(t *testing.T) {
 		}
 	}
 }
+
+// Editing or deleting a run that is not the display run still changes the
+// entry: its updated_at moves.
+func TestNonDisplayRunChangesTouchTheEntry(t *testing.T) {
+	e := newEnv(t)
+	l := e.lib
+	id := addShow(t, l, "s1", fp(12), Entry{Status: Completed, Rating: ip(6)})
+	run1 := displayRunOf(t, e, id)
+	run2 := seedRun(t, e, id, 2, Completed, 8, nil, nil, nil)
+	seedRun(t, e, id, 3, Active, nil, nil, nil, nil)
+	refresh(t, e, id)
+	const old = "2000-01-01T00:00:00Z"
+	stamp := func() string {
+		t.Helper()
+		var s string
+		if err := e.db.QueryRow(`SELECT updated_at FROM entries WHERE item_id = ?`, id).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	reset := func() {
+		t.Helper()
+		mustExec(t, e.db, `UPDATE entries SET updated_at = ? WHERE item_id = ?`, old, id)
+		mustExec(t, e.db, `UPDATE entry_runs SET updated_at = ? WHERE item_id = ?`, old, id)
+	}
+	reset()
+	if err := l.UpdateRun(bg, run1, RunUpdate{Status: Completed, Rating: ip(9)}); err != nil {
+		t.Fatal(err)
+	}
+	if s := stamp(); s == old {
+		t.Fatal("UpdateRun of a past run left the entry's updated_at")
+	}
+	reset()
+	if err := l.DeleteRun(bg, run2); err != nil {
+		t.Fatal(err)
+	}
+	if s := stamp(); s == old {
+		t.Fatal("DeleteRun of a past run left the entry's updated_at")
+	}
+}
