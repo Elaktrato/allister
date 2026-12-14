@@ -165,7 +165,7 @@ func (s *s3Target) Put(ctx context.Context, name string, r io.Reader, size int64
 	if err != nil {
 		return err
 	}
-	httperr.Drain(resp)
+	drain(resp)
 	return nil
 }
 
@@ -184,7 +184,7 @@ func (s *s3Target) Delete(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	httperr.Drain(resp)
+	drain(resp)
 	return nil
 }
 
@@ -221,7 +221,7 @@ func (s *s3Target) List(ctx context.Context) ([]string, error) {
 		}
 		var res listBucketResult
 		err = xml.NewDecoder(io.LimitReader(resp.Body, listLimit)).Decode(&res)
-		httperr.Drain(resp)
+		drain(resp)
 		if err != nil {
 			return nil, fmt.Errorf("%s: the server's answer could not be read", op)
 		}

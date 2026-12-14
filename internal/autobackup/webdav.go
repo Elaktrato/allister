@@ -93,7 +93,7 @@ func (w *webDAV) call(ctx context.Context, op, method string, u *url.URL, body i
 	}
 	for _, c := range ok {
 		if resp.StatusCode == c {
-			httperr.Drain(resp)
+			drain(resp)
 			return nil
 		}
 	}
@@ -151,7 +151,7 @@ func (w *webDAV) Delete(ctx context.Context, name string) error {
 	}
 	switch resp.StatusCode {
 	case http.StatusOK, http.StatusAccepted, http.StatusNoContent, http.StatusNotFound:
-		httperr.Drain(resp)
+		drain(resp)
 		return nil
 	}
 	return w.statusError("WebDAV DELETE "+name, resp)
@@ -187,7 +187,7 @@ func (w *webDAV) List(ctx context.Context) ([]string, error) {
 	if resp.StatusCode != http.StatusMultiStatus {
 		return nil, w.statusError(op, resp)
 	}
-	defer httperr.Drain(resp)
+	defer drain(resp)
 	var ms davMultistatus
 	if err := xml.NewDecoder(io.LimitReader(resp.Body, listLimit)).Decode(&ms); err != nil {
 		return nil, fmt.Errorf("%s: the server's answer could not be read", op)

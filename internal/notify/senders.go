@@ -84,6 +84,7 @@ func (ep *endpoint) post(ctx context.Context, u *url.URL, contentType string, bo
 	if err != nil {
 		return ep.rd.TransportError(op, err)
 	}
+	defer resp.Body.Close() // Drain and ReadError close it already; a second Close is a no-op
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		httperr.Drain(resp)
 		return nil

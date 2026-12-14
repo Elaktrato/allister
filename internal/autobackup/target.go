@@ -143,3 +143,11 @@ func (e *StatusError) Error() string {
 	}
 	return msg
 }
+
+// drain reads and discards the rest of a body so the connection is reused,
+// and closes it. It is httperr.Drain, kept in this package so the bodyclose
+// linter sees the Close of the responses s3Target.send hands back.
+func drain(resp *http.Response) {
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	_ = resp.Body.Close()
+}
