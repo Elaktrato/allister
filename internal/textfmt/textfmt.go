@@ -160,18 +160,28 @@ func link(s string, i int) (string, int) {
 	}
 	textEnd := i + mid
 	urlStart := textEnd + 2
-	urlLen := strings.IndexByte(s[urlStart:], ')')
+	// the URL ends at the ")" that balances the opening one, so a link to
+	// https://en.wikipedia.org/wiki/Dune_(novel) keeps its last part; a space
+	// or control character before that ends the attempt
+	urlLen, depth := -1, 0
+	for k := urlStart; k < len(s) && urlLen < 0; k++ {
+		switch c := s[k]; {
+		case c <= ' ' || c == 0x7f:
+			return "", 0
+		case c == '(':
+			depth++
+		case c == ')' && depth == 0:
+			urlLen = k - urlStart
+		case c == ')':
+			depth--
+		}
+	}
 	if urlLen < 0 {
 		return "", 0
 	}
 	url := s[urlStart : urlStart+urlLen]
 	if !strings.HasPrefix(url, "https://") || len(url) == len("https://") {
 		return "", 0
-	}
-	for k := 0; k < len(url); k++ {
-		if url[k] <= ' ' || url[k] == 0x7f {
-			return "", 0
-		}
 	}
 	return linkOpen + html.EscapeString(url) + linkOpenEnd + inline(s[i+1:textEnd], true) + "</a>",
 		urlStart + urlLen + 1 - i
