@@ -112,7 +112,7 @@ Automatic backups (1a), deferred from review: the replace transaction should dro
 
 - **Not run in the tracking-depth session (no Docker):** golangci-lint, the Tailwind build with `internal/appearance/css-smoke.sh`, and `scripts/ci.sh all`. Run them before merging; only `go test` and gofmt were run.
 - Deferred, minor, from the tracking-depth work:
-  - Runs: DeleteRun/UpdateRun of a non-display run do not bump `entries.updated_at`; a NULL `display_run_id` gives a generic "no rows" error; `validateRunUpdate` duplicates `ValidateEntry`'s scalar rules; some coverage gaps (display run planned/paused, deleting run 1 of several).
+  - Runs: a NULL `display_run_id` gives a generic "no rows" error; `validateRunUpdate` duplicates `ValidateEntry`'s scalar rules; some coverage gaps (display run planned/paused, deleting run 1 of several). (Fixed on 2026-12-14: DeleteRun/UpdateRun of a non-display run bump `entries.updated_at`.)
   - Start again: `run_choice=new` is not one transaction (compensating delete leaves a status event; a concurrent removal gives 500, not 404); the raw-form finish>=start check precedes the merge; repeat-badge markup is duplicated in four templates; the latest-run form accepts any status by URL; the rating error text is duplicated and a start-run htmx error returns a full page.
   - Statistics: averages, "across N entries" and `KnownZeroTime` drift when past runs add time but not `TimeEntries`; `MissingTime`/`TimeEntries`/`UnitEntries` ignore past runs (undocumented); no StatsRows+Build seam test; the past-run progress query reloads the display run's progress.
   - Timeline: a removed track falls back to the raw key as a count, a nil `To` shows as 0 and one unparseable `occurred_at` fails the fragment.
