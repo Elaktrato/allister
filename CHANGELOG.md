@@ -6,6 +6,10 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 
 ## Unreleased
 
+### Security
+
+- Every response now forbids framing (`X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'`) and MIME sniffing (`X-Content-Type-Options: nosniff`) and sends `Referrer-Policy: same-origin`, so another site can no longer show Allister in a frame and trick clicks. Pages that set a stricter policy of their own (profile links, invites, share cards) keep it. See `docs/threat-model.md` (T11).
+
 ## v0.8.0 - 2026-12-14
 
 The largest update so far (migrations 00024 to 00035, backup format 7). **Copy `allister.db` out of the data volume before upgrading**, see Upgrading below.

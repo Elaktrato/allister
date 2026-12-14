@@ -150,7 +150,7 @@ The admin as an attacker; a compromised host or container runtime; supply chain 
 | # | Fix | Findings | Size |
 |---|---|---|---|
 | 1 | Restrict user-chosen outbound targets (notify, WebDAV, S3) for non-admin users to public addresses with the dial-time check, add an admin switch to allow LAN targets, and stop echoing response bodies to non-admin users | T9, T10 | Medium; needs a decision on the default |
-| 2 | Send `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `nosniff` and `Referrer-Policy` on every response | T11 | Small (separate PR) |
+| 2 | Send `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `nosniff` and `Referrer-Policy` on every response | T11 | Small (done in the PR that adds this document) |
 | 3 | Warn about Open mode when reachable beyond localhost (startup log and an in-page banner); document a loopback-only Compose binding for proxy setups | T3 | Small |
 | 4 | Cross-user IDOR integration test over every id-taking `Library` method | T1 | Medium |
 | 5 | Per-user storage caps (restore size, covers and fonts bytes), admin-configurable | T7 | Medium |
