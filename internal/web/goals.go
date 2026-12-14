@@ -406,7 +406,8 @@ func (s *server) postGoalDelete(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		s.internalError(w, r, err)
 	default:
-		http.Redirect(w, r, goalsURL(g.Year), http.StatusSeeOther)
+		// the button asks first (hx-confirm); htmx gets HX-Redirect
+		s.redirectAfterAdd(w, r, goalsURL(g.Year))
 	}
 }
 
