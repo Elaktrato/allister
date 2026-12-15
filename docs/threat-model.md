@@ -116,11 +116,12 @@ Two kinds of outbound traffic: **fixed hosts** (plugin sources) and **user-chose
 **Gaps:**
 
 - **T9 (High in Accounts mode, otherwise n/a). User-chosen targets reach the host's private network.** Notification targets (Gotify, ntfy, webhook) and backup upload targets (WebDAV, S3) accept any `https://` host, including `https://127.0.0.1`, `https://192.168.1.1` and internal names, and accept `http://` to private, loopback and link-local addresses (including `169.254.169.254`) when the user ticks "Allow plain http on my network". These settings are per user, so in Accounts mode **any non-admin user** can make the server send POST (notify), PUT/PROPFIND/DELETE (WebDAV) or signed S3 requests into the LAN, and the **Test** buttons show the result: the HTTP status and up to `maxDetail` characters of the response body, or the transport error (connection refused vs timeout, which is enough to port-scan). That is a working SSRF with partial read-back. The feature is deliberate for the owner (Gotify on the LAN is the common case), so the fix has to keep that:
+  - **Status:** fixed as below, with `ALLISTER_PRIVATE_TARGETS` (`admin`, the default, or `all`) as the switch. Response bodies are still shown: with private addresses refused, they can only come from public servers.
   - Default: for users other than the admin, dial user-chosen targets through the same public-only `Control` hook as covers (so private, loopback, link-local and CGNAT addresses are refused after DNS, which also stops DNS rebinding).
   - Admin switch (instance setting or env var such as `ALLISTER_PRIVATE_TARGETS=all|admin`) to let every user target the LAN when the admin trusts them.
   - Don't echo the response body to non-admin users; keep the status code and a fixed message.
   - Also apply the dial check to the admin when the URL is a name that resolves privately but was typed as https, if we want consistency; optional.
-- **T10 (Low). `publicIP` misses a few special ranges.** It treats as public: NAT64 `64:ff9b::/96` (which maps to IPv4 and can reach a private v4 address on NAT64 networks), 6to4 `2002::/16` with an embedded private address, `192.0.0.0/24`, `198.18.0.0/15` (benchmarking), `240.0.0.0/4` (reserved) and `0.0.0.0/8` other than `0.0.0.0` itself. Extend the deny list and its table test; reuse it for T9.
+- **T10 (Low). `publicIP` misses a few special ranges.** It treats as public: NAT64 `64:ff9b::/96` (which maps to IPv4 and can reach a private v4 address on NAT64 networks), 6to4 `2002::/16` with an embedded private address, `192.0.0.0/24`, `198.18.0.0/15` (benchmarking), `240.0.0.0/4` (reserved) and `0.0.0.0/8` other than `0.0.0.0` itself. Extend the deny list and its table test; reuse it for T9. **Status:** fixed; the check now lives in `internal/netguard` and serves covers, notifications and backup uploads.
 
 ## Area 5: Browser-side protections
 
@@ -149,12 +150,12 @@ The admin as an attacker; a compromised host or container runtime; supply chain 
 
 | # | Fix | Findings | Size |
 |---|---|---|---|
-| 1 | Restrict user-chosen outbound targets (notify, WebDAV, S3) for non-admin users to public addresses with the dial-time check, add an admin switch to allow LAN targets, and stop echoing response bodies to non-admin users | T9, T10 | Medium; needs a decision on the default |
+| 1 | Restrict user-chosen outbound targets (notify, WebDAV, S3) for non-admin users to public addresses with the dial-time check, with `ALLISTER_PRIVATE_TARGETS=all` as the admin's switch | T9, T10 | Done in this PR (`internal/netguard`) |
 | 2 | Send `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `nosniff` and `Referrer-Policy` on every response | T11 | Small (done in the PR that adds this document) |
 | 3 | Warn about Open mode when reachable beyond localhost (startup log and an in-page banner); document a loopback-only Compose binding for proxy setups | T3 | Small |
 | 4 | Cross-user IDOR integration test over every id-taking `Library` method | T1 | Medium |
 | 5 | Per-user storage caps (restore size, covers and fonts bytes), admin-configurable | T7 | Medium |
-| 6 | Extend `publicIP` with NAT64, 6to4, benchmarking and reserved ranges | T10 | Small |
+| 6 | Extend `publicIP` with NAT64, 6to4, benchmarking and reserved ranges | T10 | Done in this PR (`netguard.Public`) |
 | 7 | Absolute session lifetime; `__Host-` cookie name over https | T4, T5 | Small |
 | 8 | Sniff downloaded covers instead of trusting `Content-Type` | T8 | Small |
 | 9 | Concurrency cap on password hashing | T6 | Small |

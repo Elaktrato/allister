@@ -9,6 +9,7 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 ### Security
 
 - Every response now forbids framing (`X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'`) and MIME sniffing (`X-Content-Type-Options: nosniff`) and sends `Referrer-Policy: same-origin`, so another site can no longer show Allister in a frame and trick clicks. Pages that set a stricter policy of their own (profile links, invites, share cards) keep it. See `docs/threat-model.md` (T11).
+- In Accounts mode, only the admin can send notifications (Gotify, ntfy, webhook) and backup uploads (WebDAV, S3) to an address on the local network (private, loopback, link-local or other special-purpose addresses, checked after DNS on every connection). Other users' targets on such an address fail with a message that names no address, so they can no longer use Allister to reach or probe the host's network. Set `ALLISTER_PRIVATE_TARGETS=all` to let every user reach the local network again. Cover downloads also refuse NAT64, 6to4, Teredo, benchmarking and reserved ranges now. See `docs/threat-model.md` (T9, T10).
 
 ## v0.8.0 - 2026-12-14
 

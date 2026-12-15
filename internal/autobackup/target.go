@@ -17,6 +17,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/allister/allister/internal/netguard"
 )
 
 // Target is a remote place backups are uploaded to (WebDAV folder or S3
@@ -93,6 +95,12 @@ func defaultClient() *http.Client {
 	tr.ExpectContinueTimeout = time.Second
 	return &http.Client{Transport: tr}
 }
+
+// PublicOnlyClient is the default client with connections to public
+// addresses only (netguard): the uploads of a user who may not reach the
+// host's local network (in Accounts mode, everyone but the admin unless the
+// admin allows it).
+func PublicOnlyClient() *http.Client { return netguard.PublicOnly(defaultClient()) }
 
 // targetClient copies hc (or the default client) and turns off redirects: a
 // redirected upload cannot replay its body, a signed request would not match
@@ -212,6 +220,11 @@ func (rd redactor) scrub(s string) string {
 
 // transportError reports a failed request without its URL.
 func (rd redactor) transportError(op string, err error) error {
+	if errors.Is(err, netguard.ErrNotPublic) {
+		// the resolved address is not shown: it would tell a user who may
+		// not reach the local network what a name there resolves to
+		return fmt.Errorf("%s: %w: the server is on a private network, which only the admin may use", op, netguard.ErrNotPublic)
+	}
 	var ue *url.Error
 	if errors.As(err, &ue) {
 		err = ue.Err
