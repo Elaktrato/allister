@@ -6,7 +6,7 @@ Allister's checks run on GitHub Actions and, identically, on your machine: every
 
 | Workflow | When | What it gates |
 |---|---|---|
-| `ci.yml` (CI) | pull requests; pushes to `main` and `dev`; called by the release | Lint, security advisories, tests, Dockerfile/workflow/script lint, secret scan, image build + smoke test + Trivy |
+| `ci.yml` (CI) | pull requests; pushes to `main` and `dev`; called by the release | Lint, security advisories, tests, Dockerfile/workflow/script lint, secret scan, image build + smoke test + Trivy + ZAP baseline |
 | `mutation.yml` (Mutation) | pushes to `main` and `dev`; Mondays; on demand | Mutation test efficacy per package |
 | `codeql.yml` (CodeQL) | pull requests and pushes to `main`/`dev`; Tuesdays; on demand | Static analysis findings (code scanning) |
 | `dependency-review.yml` | pull requests | New dependencies with known vulnerabilities (moderate or worse) |
@@ -26,6 +26,19 @@ The job names below are the status checks to require in branch protection (see t
 - **Dockerfile and workflows**: hadolint (`.hadolint.yaml`), actionlint (with shellcheck on every `run:` script) and shellcheck on `scripts/*.sh`.
 - **Secret scan**: gitleaks over the whole git history (a secret committed and later removed is still found).
 - **Image build, smoke test and scan**: builds the Dockerfile with buildx (GitHub Actions cache), runs the image, checks that `GET /healthz` answers `ok` and `GET /version` answers the version JSON, and scans it with Trivy. The findings go to code scanning as SARIF; fixable HIGH or CRITICAL vulnerabilities fail the job (unfixed ones cannot be acted on and only show up in code scanning).
+  Then the **OWASP ZAP baseline** scans the running image (below).
+
+### ZAP baseline (the running app)
+
+The other checks read the code, the dependencies or the image; none of them looks at what the running app answers. `scripts/ci.sh zap <image>` starts the image and runs ZAP's baseline scan against it twice: in Open mode (the spider walks every page, as the owner sees them), then, after switching on Accounts with a throwaway admin, as a visitor without a session starting at `/login` (the login page and whatever answers without a session). The scan is passive: ZAP only inspects the answers (security headers, cookie flags, error pages, information leaks, scripts from other origins, redirects), and its spider submits no forms, so it cannot switch a mode or delete anything.
+
+Each rule's level is set in `scripts/zap-rules.tsv` with its reason: **FAIL** fails the job, **WARN** and **INFO** are only reported, **IGNORE** is dropped (for example "no anti-CSRF tokens": Allister refuses cross-site requests by `Sec-Fetch-Site`/`Origin`, see `internal/web/csrf.go`). ZAP runs with `-silent`, so it does not update its add-ons from the internet at start: the rules are exactly those of the pinned image, on every run and locally (without it, each run would pick up whatever beta rules were published that day). A rule a newer ZAP image adds counts as WARN until it is listed. The job summary lists every alert per scan; the full reports (HTML, JSON, Markdown) are the `zap-reports` artifact. A scan whose spider finds fewer than three URLs fails, because ZAP itself answers success when it cannot reach the target.
+
+State when it was added (2026-12-14, ZAP 2.17.1): no FAIL. Three WARNs on the HTML pages, which a separate change addresses: no anti-clickjacking header (`X-Frame-Options` or CSP `frame-ancestors`), no `X-Content-Type-Options: nosniff`, no `Content-Security-Policy`. Once those headers are in, raise 10020, 10021 and 10038 to FAIL so they stay.
+
+Not covered yet: an authenticated scan in Accounts mode, and ZAP's active scan (it sends attacks; the outbound URL settings for notifications and backups, the uploads and the list filters are the interesting targets). Both would need a seeded instance and take far longer; they are better run by hand or on a schedule than on every pull request.
+
+Locally: `docker build -t allister-local . && scripts/ci.sh zap allister-local` (about three minutes; reports in `.ci/zap/`).
 
 Pull request runs are cancelled when the branch gets a newer push; runs on `main` and `dev` always finish. Every job has a timeout, the workflow token is read-only unless a job needs more (code scanning uploads, the release), and checkouts keep no credentials.
 
