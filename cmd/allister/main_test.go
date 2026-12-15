@@ -758,7 +758,7 @@ func backupsFixture(t *testing.T) (*autobackup.Runners, *auth.Store, *appearance
 	access := auth.NewStore(database, root, func(id int64) auth.SettingsStore { return root.For(id) }, time.Now)
 	appearances := appearance.NewServices(func(id int64) appearance.Store { return root.For(id) }, appearance.NewFontStore(database, t.TempDir()))
 	dir := filepath.Join(t.TempDir(), "backups")
-	rs := newBackupRunners(dir, reg, libStore, root, access, t.TempDir(), appearances, func(int64, string, string) {})
+	rs := newBackupRunners(dir, reg, libStore, root, access, t.TempDir(), appearances, func(int64, string, string) {}, func(int64) bool { return false })
 	return rs, access, appearances, dir
 }
 
@@ -920,5 +920,29 @@ func TestUserDeletedDropsTheirNotifications(t *testing.T) {
 	<-done
 	if len(sink.ids) != 1 || sink.ids[0] != 3 {
 		t.Fatalf("delivered to users %v, want only 3", sink.ids)
+	}
+}
+
+// TestPrivateTargetsConfig: ALLISTER_PRIVATE_TARGETS decides who may send
+// notifications and backups to private addresses: by default only the admin
+// (user 1), with "all" everyone; any other value stops the start.
+func TestPrivateTargetsConfig(t *testing.T) {
+	for v, wantOthers := range map[string]bool{"": true, "admin": true, "ADMIN": true, "all": false, " all ": false} {
+		publicOnly, err := privateTargets(v)
+		if err != nil {
+			t.Fatalf("%q: %v", v, err)
+		}
+		if publicOnly(1) {
+			t.Errorf("%q: the admin is limited to public targets", v)
+		}
+		if got := publicOnly(2); got != wantOthers {
+			t.Errorf("%q: user 2 public-only = %v, want %v", v, got, wantOthers)
+		}
+		if publicOnly(0) != true {
+			t.Errorf("%q: a request without a user is not limited", v)
+		}
+	}
+	if _, err := privateTargets("everyone"); err == nil {
+		t.Error("an unknown value was accepted")
 	}
 }
