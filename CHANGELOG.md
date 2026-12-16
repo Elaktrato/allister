@@ -6,6 +6,10 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 
 ## Unreleased
 
+### Changed
+
+- **No "Note on ..." link on cards.** After a +1 in the cards view (and on the home page) the card no longer shows the "Note on Episode n" link, which crowded the card. The table view still offers it, and a unit note can always be added from the run's timeline.
+
 ## v0.8.0 - 2026-12-14
 
 The largest update so far (migrations 00024 to 00035, backup format 7). **Copy `allister.db` out of the data volume before upgrading**, see Upgrading below.
