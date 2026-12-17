@@ -10,6 +10,10 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 
 - **No "Note on ..." link on cards.** After a +1 in the cards view (and on the home page) the card no longer shows the "Note on Episode n" link, which crowded the card. The table view still offers it, and a unit note can always be added from the run's timeline.
 
+### Fixed
+
+- **Manga from AniList: "Update from source" works again, and new manga get their staff.** AniList staff came without their person id, so saving a manga's credits failed with "credit person needs a person id": "Update from source" was refused, and the background sync after adding a manga failed before storing the staff. Staff now carry their AniList id; a staff entry without one is left out. Manga added before this fix have no staff credits yet: an "Update from source" adds them.
+
 ## v0.8.0 - 2026-12-14
 
 The largest update so far (migrations 00024 to 00035, backup format 7). **Copy `allister.db` out of the data volume before upgrading**, see Upgrading below.
