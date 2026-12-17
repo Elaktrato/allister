@@ -145,6 +145,7 @@ type TrailerRef struct{ ID, Site, Thumbnail string }
 
 // StaffMember is one staff credit of a media item.
 type StaffMember struct {
+	ID            string // the source's person id
 	Role          string
 	Name          string
 	ImageURL, URL string
