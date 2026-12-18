@@ -205,14 +205,14 @@ func messageText(e Event) string {
 // ntfyMaxBody is the longest message body ntfy accepts as plain text.
 const ntfyMaxBody = 4096
 
-// capBytes shortens s to at most max bytes on a rune boundary, ending with
+// capBytes shortens s to at most limit bytes on a rune boundary, ending with
 // an ellipsis when it was cut.
-func capBytes(s string, max int) string {
-	if len(s) <= max {
+func capBytes(s string, limit int) string {
+	if len(s) <= limit {
 		return s
 	}
 	const ell = "…"
-	cut := max - len(ell)
+	cut := limit - len(ell)
 	for cut > 0 && !utf8.RuneStart(s[cut]) {
 		cut--
 	}

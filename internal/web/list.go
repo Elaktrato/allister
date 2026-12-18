@@ -314,6 +314,8 @@ func coreSort(key string) bool {
 	switch library.SortKind(key) {
 	case library.SortUpdated, library.SortTitle, library.SortRating, library.SortProgress:
 		return true
+	default:
+		// a field sort is not a core sort
 	}
 	return false
 }

@@ -44,6 +44,7 @@ func day(y int, m time.Month, d int) *time.Time {
 // its parent (lower id), a parent with every value, a spin-off part and a
 // cover shared with an item.
 func buildSeriesData(t *testing.T) (a *env, cover string, child, parent library.Series) {
+	t.Helper()
 	a = newEnv(t)
 	cover = a.saveCover(7)
 	i1 := a.book("1", cover, &library.Entry{Status: library.Planned})

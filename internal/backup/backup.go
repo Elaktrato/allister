@@ -1577,11 +1577,11 @@ var errPrefix = errors.New("data before the zip directory")
 // offset of prepended data) and walks the central directory headers the
 // way it reads them (until the first header without the signature), without
 // keeping anything. It returns the number of headers walked (it stops
-// counting at max+1) and the number the end record declares. archive/zip
+// counting at limit+1) and the number the end record declares. archive/zip
 // compares only the low 16 bits of the two, so a directory can hold far
 // more headers than declared; the caller refuses both a count over the cap
 // and a mismatch before zip.NewReader allocates anything.
-func scanDirectory(ra io.ReaderAt, size int64, max int) (walked, declared uint64, err error) {
+func scanDirectory(ra io.ReaderAt, size int64, limit int) (walked, declared uint64, err error) {
 	le := binary.LittleEndian
 	var buf []byte
 	var endOff int64
@@ -1640,7 +1640,7 @@ func scanDirectory(ra io.ReaderAt, size int64, max int) (walked, declared uint64
 	}
 	start := int64(dirOffset)
 	br := bufio.NewReaderSize(io.NewSectionReader(ra, start, size-start), 64<<10)
-	for walked <= uint64(max) { //nolint:gosec // G115: max is the positive entry limit
+	for walked <= uint64(limit) { //nolint:gosec // G115: limit is the positive entry limit
 		if _, ok := nextHeader(br); !ok {
 			break
 		}

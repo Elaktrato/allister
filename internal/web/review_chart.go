@@ -66,13 +66,13 @@ func reviewMonthValue(v float64, unit string) string {
 	return strconv.FormatInt(int64(v), 10) + " finished"
 }
 
-// columnHeight scales v against max over the plot height; a positive value
+// columnHeight scales v against peak over the plot height; a positive value
 // keeps a visible column.
-func columnHeight(v, max float64) int {
-	if !(v > 0) || !(max > 0) {
+func columnHeight(v, peak float64) int {
+	if !(v > 0) || !(peak > 0) {
 		return 0
 	}
-	h := int(math.Round(v / max * float64(reviewBaseline-reviewTopPad)))
+	h := int(math.Round(v / peak * float64(reviewBaseline-reviewTopPad)))
 	if h == 0 {
 		h = 1
 	}
@@ -82,21 +82,21 @@ func columnHeight(v, max float64) int {
 // buildMonthChart draws the twelve months of a year; nil when every month is
 // empty.
 func buildMonthChart(months [12]float64, unit string) *monthChart {
-	var max float64
+	var peak float64
 	at := 0
 	for i, v := range months {
-		if v > max {
-			max, at = v, i
+		if v > peak {
+			peak, at = v, i
 		}
 	}
-	if !(max > 0) {
+	if !(peak > 0) {
 		return nil
 	}
 	c := &monthChart{Width: 12 * reviewMonthSlot, Height: reviewChartHeight, Baseline: reviewBaseline, LabelY: reviewLabelY,
-		Busiest: time.Month(at + 1).String(), BusiestValue: reviewMonthValue(max, unit)}
+		Busiest: time.Month(at + 1).String(), BusiestValue: reviewMonthValue(peak, unit)}
 	for i, v := range months {
 		name := time.Month(i + 1).String()
-		h := columnHeight(v, max)
+		h := columnHeight(v, peak)
 		x := i*reviewMonthSlot + (reviewMonthSlot-reviewMonthBar)/2
 		c.Bars = append(c.Bars, monthBar{Busiest: i == at, reviewColumn: reviewColumn{
 			X: x, Y: reviewBaseline - h, Width: reviewMonthBar, Height: h,
@@ -122,10 +122,10 @@ type ratingChart struct {
 
 // buildRatingChart draws the scores 0-10 of dist; nil without a rating.
 func buildRatingChart(dist []int) *ratingChart {
-	max, at := 0, -1
+	peak, at := 0, -1
 	for i, n := range dist {
-		if n > 0 && n >= max {
-			max, at = n, i
+		if n > 0 && n >= peak {
+			peak, at = n, i
 		}
 	}
 	if at < 0 {
@@ -133,7 +133,7 @@ func buildRatingChart(dist []int) *ratingChart {
 	}
 	c := &ratingChart{Width: len(dist) * reviewRatingSlot, Height: reviewChartHeight, Baseline: reviewBaseline, LabelY: reviewLabelY}
 	for i, n := range dist {
-		h := columnHeight(float64(n), float64(max))
+		h := columnHeight(float64(n), float64(peak))
 		x := i*reviewRatingSlot + (reviewRatingSlot-reviewRatingBar)/2
 		c.Cols = append(c.Cols, ratingColumn{Score: i, Count: n, Top: i == at, reviewColumn: reviewColumn{
 			X: x, Y: reviewBaseline - h, Width: reviewRatingBar, Height: h,
@@ -202,10 +202,10 @@ type shareBar struct {
 // buildShareBars lists the time per plugin (most first, as given) with
 // names from name.
 func buildShareBars(times []stats.PluginTime, name func(string) string) []shareBar {
-	var total, max float64
+	var total, peak float64
 	for _, pt := range times {
 		total += pt.Seconds
-		max = math.Max(max, pt.Seconds)
+		peak = math.Max(peak, pt.Seconds)
 	}
 	if !(total > 0) {
 		return nil
@@ -214,7 +214,7 @@ func buildShareBars(times []stats.PluginTime, name func(string) string) []shareB
 	for i, pt := range times {
 		out = append(out, shareBar{Name: name(pt.PluginID), Value: fmtSpan(pt.Seconds),
 			Pct:   int(math.Round(pt.Seconds * 100 / total)),
-			Width: int(math.Round(pt.Seconds * 100 / max)), Hue: i % reviewHueCount})
+			Width: int(math.Round(pt.Seconds * 100 / peak)), Hue: i % reviewHueCount})
 	}
 	return out
 }

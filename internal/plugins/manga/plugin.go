@@ -116,7 +116,7 @@ func checkID(id string) error {
 	if id == "" || len(id) > 12 {
 		return fmt.Errorf("manga: bad id %q: %w", id, plugin.ErrNotFound)
 	}
-	for i := 0; i < len(id); i++ {
+	for i := range len(id) {
 		if id[i] < '0' || id[i] > '9' {
 			return fmt.Errorf("manga: bad id %q: %w", id, plugin.ErrNotFound)
 		}

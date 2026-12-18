@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"reflect"
@@ -440,7 +441,7 @@ func TestEntryRoutesRefuseCrossOrigin(t *testing.T) {
 	id := e.addFixture(t, "tv", "show", tvShow("1", "Csrf"), library.Entry{Status: library.Active, Progress: map[string]float64{"episode": 1}})
 	before := dump(t, e.env)
 	for _, path := range []string{"/list/" + idStr(id) + "/increment", "/list/" + idStr(id) + "/edit", "/list/" + idStr(id) + "/remove"} {
-		req := httptest.NewRequest("POST", path, strings.NewReader(url.Values{"status": {"dropped"}}.Encode()))
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(url.Values{"status": {"dropped"}}.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("Sec-Fetch-Site", "cross-site")
 		rec := httptest.NewRecorder()

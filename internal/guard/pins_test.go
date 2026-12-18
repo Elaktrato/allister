@@ -340,7 +340,7 @@ func TestGoVersionPinnedExactly(t *testing.T) {
 // argument that is not an option or an option's value.
 func dockerRunImage(cmd string) string {
 	fields := strings.Fields(cmd)
-	for i := 0; i < len(fields)-1; i++ {
+	for i := range len(fields) - 1 {
 		if fields[i] != "docker" || fields[i+1] != "run" {
 			continue
 		}

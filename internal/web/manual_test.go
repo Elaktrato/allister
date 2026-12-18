@@ -54,7 +54,7 @@ func multipartBody(t testing.TB, v url.Values, up *upload) (*bytes.Buffer, strin
 func (e *env) postMultipart(t testing.TB, target string, v url.Values, up *upload) *httptest.ResponseRecorder {
 	t.Helper()
 	body, ct := multipartBody(t, v, up)
-	req := httptest.NewRequest("POST", target, body)
+	req := httptest.NewRequest(http.MethodPost, target, body)
 	req.Header.Set("Content-Type", ct)
 	rec := httptest.NewRecorder()
 	e.h.ServeHTTP(rec, req)
