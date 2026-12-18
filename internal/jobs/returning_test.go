@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -65,7 +66,7 @@ func TestScheduleAsksCompletedGroupedEntries(t *testing.T) {
 	if err := h(context.Background(), b); err != nil {
 		t.Fatal(err)
 	}
-	got, err := e.lib.ScheduleEntries(context.Background())
+	got, err := e.lib.ScheduleEntries(context.Background(), time.Now())
 	if err != nil || len(got) != 1 || got[0].ItemID != id || got[0].Season != 3 || !got[0].Returning {
 		t.Fatalf("ScheduleEntries = %+v, %v; want season 3 of the completed show", got, err)
 	}
@@ -122,5 +123,42 @@ func TestEnqueueFinishedSchedules(t *testing.T) {
 	// a second look queues nothing while those jobs wait
 	if n, err := q.EnqueueFinishedSchedules(ctx, e.store, all, start, start, 10*time.Second); err != nil || n != 0 {
 		t.Fatalf("second look: %d, %v; want 0", n, err)
+	}
+}
+
+// TestScheduleTouchesFinishedWithoutCredential: a completed entry whose
+// source has no usable credential is marked as asked (its stored airings
+// kept), so the weekly refresh does not queue it again every round; an
+// active one stays unmarked, as before.
+func TestScheduleTouchesFinishedWithoutCredential(t *testing.T) {
+	e := newSeasonsEnv(t)
+	ctx := context.Background()
+	done := e.show(t, "k1", 2, library.Completed)
+	watching := e.show(t, "k2", 2, library.Active)
+	e.tvr.Errs = map[string]error{plugintest.OpSchedule: plugin.ErrNotConfigured}
+	h := Schedule(ScheduleDeps{Library: e.store, Registry: e.reg})
+	for _, id := range []int64{done, watching} {
+		b, _ := json.Marshal(SchedulePayload{UserID: 1, ItemID: id, PluginID: "tvr"})
+		if err := h(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cutoff := time.Now().Add(-time.Hour)
+	if got, err := e.lib.FinishedSchedules(ctx, cutoff, KindSchedule); err != nil || len(got) != 0 {
+		t.Fatalf("FinishedSchedules after a keyless ask = %+v, %v; want none", got, err)
+	}
+	// an unusable answer fails the job for good and also waits for the next round
+	bad := e.show(t, "k3", 2, library.Completed)
+	e.tvr.Errs = map[string]error{plugintest.OpSchedule: plugin.ErrBadResponse}
+	b, _ := json.Marshal(SchedulePayload{UserID: 1, ItemID: bad, PluginID: "tvr"})
+	if err := h(ctx, b); !errors.Is(err, ErrPermanent) {
+		t.Fatalf("bad response: err = %v, want ErrPermanent", err)
+	}
+	if got, err := e.lib.FinishedSchedules(ctx, cutoff, KindSchedule); err != nil || len(got) != 0 {
+		t.Fatalf("FinishedSchedules after an unusable answer = %+v, %v; want none", got, err)
+	}
+	st, err := e.lib.StaleSchedules(ctx, cutoff)
+	if err != nil || len(st) != 1 || st[0].ItemID != watching {
+		t.Fatalf("StaleSchedules = %+v, %v; want the active entry still unasked", st, err)
 	}
 }

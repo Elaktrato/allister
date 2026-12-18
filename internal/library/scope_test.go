@@ -375,6 +375,9 @@ var scopeCases = map[string]func(f *scopeFixture, u *Library) error{
 	"SaveSchedule": func(f *scopeFixture, u *Library) error {
 		return u.SaveSchedule(bg, f.show, []Airing{{Number: 1, AirsAt: f.now}}, f.now)
 	},
+	"TouchSchedule": func(f *scopeFixture, u *Library) error {
+		return u.TouchSchedule(bg, f.show, f.now)
+	},
 	"RecordRefresh": func(f *scopeFixture, u *Library) error {
 		return u.RecordRefresh(bg, f.refresh, RefreshFailed, "taken")
 	},
@@ -812,7 +815,7 @@ func TestUserTwoReadsNothingOfUserOne(t *testing.T) {
 		{"Timeline", func(u *Library) (int, error) { es, err := u.Timeline(bg, f.run); return len(es), err }},
 		{"Appearances", func(u *Library) (int, error) { as, err := u.Appearances(bg, f.person); return len(as), err }},
 		{"ExportEntries", func(u *Library) (int, error) { xs, err := u.ExportEntries(bg, "book", ""); return len(xs), err }},
-		{"ScheduleEntries", func(u *Library) (int, error) { ss, err := u.ScheduleEntries(bg); return len(ss), err }},
+		{"ScheduleEntries", func(u *Library) (int, error) { ss, err := u.ScheduleEntries(bg, time.Now()); return len(ss), err }},
 		{"ScheduleBetween", func(u *Library) (int, error) {
 			ss, err := u.ScheduleBetween(bg, past, future, wide, 100)
 			return len(ss), err
