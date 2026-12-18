@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -145,6 +146,16 @@ func TestScheduleTouchesFinishedWithoutCredential(t *testing.T) {
 	cutoff := time.Now().Add(-time.Hour)
 	if got, err := e.lib.FinishedSchedules(ctx, cutoff, KindSchedule); err != nil || len(got) != 0 {
 		t.Fatalf("FinishedSchedules after a keyless ask = %+v, %v; want none", got, err)
+	}
+	// an unusable answer fails the job for good and also waits for the next round
+	bad := e.show(t, "k3", 2, library.Completed)
+	e.tvr.Errs = map[string]error{plugintest.OpSchedule: plugin.ErrBadResponse}
+	b, _ := json.Marshal(SchedulePayload{UserID: 1, ItemID: bad, PluginID: "tvr"})
+	if err := h(ctx, b); !errors.Is(err, ErrPermanent) {
+		t.Fatalf("bad response: err = %v, want ErrPermanent", err)
+	}
+	if got, err := e.lib.FinishedSchedules(ctx, cutoff, KindSchedule); err != nil || len(got) != 0 {
+		t.Fatalf("FinishedSchedules after an unusable answer = %+v, %v; want none", got, err)
 	}
 	st, err := e.lib.StaleSchedules(ctx, cutoff)
 	if err != nil || len(st) != 1 || st[0].ItemID != watching {

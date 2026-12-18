@@ -87,8 +87,10 @@ func schedule(deps ScheduleDeps) Handler {
 // stored (the feed ignores it): only active ones are asked, and with finished
 // set (the sync_schedule job) also completed entries of a kind that releases
 // in groups. Sources without the capability are skipped. A source that still
-// needs its credential keeps the stored schedule and counts as done (asked
-// again only after a key is saved).
+// needs its credential keeps the stored schedule and counts as done: an
+// active entry is asked again by the next calendar view, a completed one is
+// marked as asked and waits for the next weekly round, as after an unusable
+// answer.
 func refreshSchedule(ctx context.Context, lib *library.Library, reg *plugin.Registry, it *library.Item, finished bool) error {
 	en, err := lib.Entry(ctx, it.ID)
 	if err != nil {
@@ -130,6 +132,9 @@ func refreshSchedule(ctx context.Context, lib *library.Library, reg *plugin.Regi
 	case errors.Is(err, plugin.ErrRateLimited), errors.Is(err, plugin.ErrUnavailable):
 		return fmt.Errorf("fetch schedule: %w: %w", err, ErrRetryLater)
 	case errors.Is(err, plugin.ErrBadResponse):
+		if serr := skip(); serr != nil {
+			return serr
+		}
 		return fmt.Errorf("fetch schedule: %w: %w", err, ErrPermanent)
 	case err != nil:
 		return fmt.Errorf("fetch schedule: %w", err)
