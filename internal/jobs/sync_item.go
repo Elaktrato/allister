@@ -203,7 +203,7 @@ func syncItem(deps SyncDeps) Handler {
 
 		// the calendar feed's schedule: best effort, the feed reports stale
 		// ones and the sync_schedule job retries them
-		if err := refreshSchedule(ctx, lib, deps.Registry, it); err != nil {
+		if err := refreshSchedule(ctx, lib, deps.Registry, it, false); err != nil {
 			log.Printf("sync item %d: schedule: %v", it.ID, err)
 		}
 

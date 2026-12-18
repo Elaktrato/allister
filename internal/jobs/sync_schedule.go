@@ -2,8 +2,10 @@ package jobs
 
 // The sync_schedule job refreshes one item's stored airing schedule for the
 // calendar feed. The schedule is fetched only for entries that are still
-// active and whose source declares the optional schedule capability; the
-// queue's plugin gate holds the job while the plugin is disabled.
+// active, or completed ones whose kind releases in groups (a new season can
+// appear on them: library.GroupBounded), and whose source declares the
+// optional schedule capability; the queue's plugin gate holds the job while
+// the plugin is disabled.
 
 import (
 	"context"
@@ -73,7 +75,7 @@ func schedule(deps ScheduleDeps) Handler {
 			return fmt.Errorf("schedule item %d: job names plugin %q but the item belongs to plugin %q: %w",
 				it.ID, p.PluginID, it.PluginID, ErrPermanent)
 		}
-		if err := refreshSchedule(ctx, lib, deps.Registry, it); err != nil {
+		if err := refreshSchedule(ctx, lib, deps.Registry, it, true); err != nil {
 			return fmt.Errorf("schedule item %d: %w", it.ID, err)
 		}
 		return nil
@@ -81,16 +83,23 @@ func schedule(deps ScheduleDeps) Handler {
 }
 
 // refreshSchedule stores the item's airing schedule; it is the shared path of
-// the sync_schedule job and the item sync. Inactive entries keep whatever is
-// stored (the feed ignores it), sources without the capability are skipped. A
-// source that still needs its credential keeps the stored schedule and counts
-// as done (asked again only after a key is saved).
-func refreshSchedule(ctx context.Context, lib *library.Library, reg *plugin.Registry, it *library.Item) error {
+// the sync_schedule job and the item sync. Other entries keep whatever is
+// stored (the feed ignores it): only active ones are asked, and with finished
+// set (the sync_schedule job) also completed entries of a kind that releases
+// in groups. Sources without the capability are skipped. A source that still
+// needs its credential keeps the stored schedule and counts as done (asked
+// again only after a key is saved).
+func refreshSchedule(ctx context.Context, lib *library.Library, reg *plugin.Registry, it *library.Item, finished bool) error {
 	en, err := lib.Entry(ctx, it.ID)
 	if err != nil {
 		return err
 	}
-	if en == nil || en.Status != library.Active {
+	switch {
+	case en == nil:
+		return nil
+	case en.Status == library.Active:
+	case en.Status == library.Completed && finished && groupBounded(reg, it):
+	default:
 		return nil
 	}
 	src, supported := scheduleSource(reg, it)
@@ -147,4 +156,52 @@ func scheduleSource(reg *plugin.Registry, it *library.Item) (plugin.ScheduleSour
 		return src, true
 	}
 	return nil, false
+}
+
+// groupBounded reports whether the item's kind releases in groups whose
+// count the item can know (library.GroupBounded).
+func groupBounded(reg *plugin.Registry, it *library.Item) bool {
+	m, ok := reg.Manifest(it.PluginID)
+	if !ok {
+		return false
+	}
+	for _, k := range m.Kinds {
+		if k.Key == it.Kind {
+			return library.GroupBounded(k)
+		}
+	}
+	return false
+}
+
+// EnqueueFinishedSchedules enqueues one sync_schedule job for every
+// completed entry, of any user, a new group could show up on and whose
+// schedule is older than olderThan (library.Library.FinishedSchedules), when
+// supports says the item's source has the schedule capability. The jobs run
+// spacing apart from start, so a large library does not flood its sources.
+// It reports how many jobs it enqueued; an item that already has a pending
+// job is skipped, so calling it again is harmless.
+func (q *Queue) EnqueueFinishedSchedules(ctx context.Context, store *library.Store, supports func(pluginID, source string) bool,
+	olderThan, start time.Time, spacing time.Duration) (int, error) {
+	users, err := store.UserIDs(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("finished schedules: %w", err)
+	}
+	n := 0
+	for _, uid := range users {
+		stale, err := store.For(uid).FinishedSchedules(ctx, olderThan, KindSchedule)
+		if err != nil {
+			return n, fmt.Errorf("finished schedules: %w", err)
+		}
+		for _, st := range stale {
+			if !supports(st.PluginID, st.Source) {
+				continue
+			}
+			at := start.Add(time.Duration(n) * spacing)
+			if err := q.EnqueueAt(ctx, KindSchedule, SchedulePayload{UserID: uid, ItemID: st.ItemID, PluginID: st.PluginID}, at); err != nil {
+				return n, fmt.Errorf("finished schedules: %w", err)
+			}
+			n++
+		}
+	}
+	return n, nil
 }

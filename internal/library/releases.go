@@ -18,7 +18,7 @@ type ReleaseKey struct {
 // from < airs_at <= to (titles included), in air order: the releases that
 // came out since the last check.
 func (l *Library) ReleasedBetween(ctx context.Context, from, to time.Time) ([]ScheduledEntry, error) {
-	return l.scheduleQuery(ctx, " AND a.airs_at > ? AND a.airs_at <= ?",
+	return l.scheduleQuery(ctx, false, " AND a.airs_at > ? AND a.airs_at <= ?",
 		[]any{from.UTC().Format(scheduleLayout), to.UTC().Format(scheduleLayout)}, -1)
 }
 
