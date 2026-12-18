@@ -6,6 +6,10 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 
 ## Unreleased
 
+### Added
+
+- **Remove an entry from the Edit dialog.** The Edit dialog now has a "Remove from library" button, so an entry can be deleted from the cards view, the home page and the item page too, not only from the table's trash icon or the bulk bar. It asks first; removing from the item page returns to the list.
+
 ### Changed
 
 - **No "Note on ..." link on cards.** After a +1 in the cards view (and on the home page) the card no longer shows the "Note on Episode n" link, which crowded the card. The table view still offers it, and a unit note can always be added from the run's timeline.
