@@ -619,6 +619,16 @@ func TestPartlessSeriesPages(t *testing.T) {
 	if rec := fe.get("/"); rec.Code != http.StatusOK {
 		t.Fatalf("home: %d", rec.Code)
 	}
+	// without expected parts it reads "No parts", not "0/0"
+	if err := fe.lib.UpdateSeriesDetails(bg, ser.ID, k, library.SeriesDetails{Title: "Saga", Description: "Kept text"}); err != nil {
+		t.Fatal(err)
+	}
+	body = fe.get(base).Body.String()
+	mustContain(t, body, "<span>No parts</span>")
+	mustNotContain(t, body, "0/0")
+	tab = fe.get("/book?tab=series&view=table").Body.String()
+	mustContain(t, tab, base, "No parts")
+	mustNotContain(t, tab, "0/0")
 	// a series without own data still goes with its last part
 	bare, bareIDs := fe.bookSeries(t, "Bare")
 	fe.do("POST", seriesURL("book", bare.UID)+"/parts/"+idStr(bareIDs[0])+"/remove", url.Values{}, false)

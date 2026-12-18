@@ -7,7 +7,7 @@
       <a href="{{.ListURL}}" class="text-sm text-indigo-300 hover:underline">All series</a>
       <h1 class="mt-1 text-3xl font-semibold">{{.Title}}</h1>
       {{if .ParentTitle}}<p class="mt-1 text-sm text-slate-300">Spin-off of <a href="{{.ParentHref}}" class="text-indigo-300 hover:underline">{{.ParentTitle}}</a></p>{{end}}
-      <p class="mt-1 text-slate-300"><span>{{.Done}}/{{.Total}}</span> <span class="text-slate-400">completed</span> · <span>{{.Status}}</span></p>
+      <p class="mt-1 text-slate-300">{{if .Total}}<span>{{.Done}}/{{.Total}}</span> <span class="text-slate-400">completed</span>{{else}}<span>No parts</span>{{end}} · <span>{{.Status}}</span></p>
       {{with .Info}}
       <dl class="mt-3 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
         {{range .}}<dt class="text-slate-400">{{.Label}}</dt><dd>{{if .Href}}<a href="{{.Href}}" rel="noopener noreferrer" class="text-indigo-300 hover:underline">{{.Text}}</a>{{else}}{{.Text}}{{end}}</dd>{{end}}
@@ -33,7 +33,7 @@
         {{else}}<span class="block h-20 w-14 rounded bg-slate-800" aria-hidden="true"></span>{{end}}
         <div class="min-w-0 flex-1">
           <a href="{{.Href}}" class="font-medium text-indigo-300 hover:underline">{{.Title}}</a>
-          <p class="mt-1 text-sm text-slate-300">{{.Done}}/{{.Total}} completed · {{.Status}}</p>
+          <p class="mt-1 text-sm text-slate-300">{{if .Total}}{{.Done}}/{{.Total}} completed{{else}}No parts{{end}} · {{.Status}}</p>
         </div>
       </li>
       {{end}}

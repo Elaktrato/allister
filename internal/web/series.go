@@ -620,3 +620,12 @@ func (s *server) getSeriesParts(w http.ResponseWriter, r *http.Request, m plugin
 	}
 	s.renderPartial(w, "list", "series_parts", v)
 }
+
+// seriesProgress is a series' completed parts out of its total ("3/12"), or
+// "No parts" for a series with neither parts nor expected parts (not "0/0").
+func seriesProgress(done, total int) string {
+	if total == 0 {
+		return "No parts"
+	}
+	return strconv.Itoa(done) + "/" + strconv.Itoa(total)
+}
