@@ -134,6 +134,16 @@
     cursor: auto;
     color: inherit;
   }
+  /* Forced colours replace both the text and the background colour, which
+     would show a hidden spoiler: hide its text and outline the box. */
+  @media (forced-colors: active) {
+    .spoiler:not(.revealed) {
+      outline: 1px solid ButtonText;
+    }
+    .spoiler:not(.revealed) > [aria-hidden="true"] {
+      visibility: hidden;
+    }
+  }
 
   /* Formatted notes and reviews (internal/textfmt): lists keep their
      markers, links are underlined. */

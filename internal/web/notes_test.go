@@ -122,7 +122,7 @@ func TestItemPageRendersFormattedNotesAndReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := e.get("/tv/tvdata/3").Body.String()
-	mustContain(t, b, "<strong>bold</strong>", `<span class="spoiler" tabindex="0">secret</span>`, "<em>fine</em>", "&lt;b&gt;x&lt;/b&gt;")
+	mustContain(t, b, "<strong>bold</strong>", `<span class="spoiler" role="button" tabindex="0" aria-expanded="false"><span class="sr-only">Spoiler </span><span aria-hidden="true">secret</span></span>`, "<em>fine</em>", "&lt;b&gt;x&lt;/b&gt;")
 	mustNotContain(t, b, "**bold**", "||secret||", "<b>x</b>")
 }
 
