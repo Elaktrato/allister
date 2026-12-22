@@ -87,8 +87,10 @@ func schedule(deps ScheduleDeps) Handler {
 // stored (the feed ignores it): only active ones are asked, and with finished
 // set (the sync_schedule job) also completed entries of a kind that releases
 // in groups. Sources without the capability are skipped. A source that still
-// needs its credential keeps the stored schedule and counts as done (asked
-// again only after a key is saved).
+// needs its credential keeps the stored schedule and counts as done: an
+// active entry is asked again by the next calendar view, a completed one is
+// marked as asked and waits for the next weekly round, as after an unusable
+// answer.
 func refreshSchedule(ctx context.Context, lib *library.Library, reg *plugin.Registry, it *library.Item, finished bool) error {
 	en, err := lib.Entry(ctx, it.ID)
 	if err != nil {
@@ -102,12 +104,21 @@ func refreshSchedule(ctx context.Context, lib *library.Library, reg *plugin.Regi
 	default:
 		return nil
 	}
-	src, supported := scheduleSource(reg, it)
-	if !supported {
+	// a finished entry that cannot be asked now is marked as asked, so the
+	// weekly refresh (FinishedSchedules) does not queue it again every round
+	finished = en.Status == library.Completed
+	skip := func() error {
+		if finished {
+			return lib.TouchSchedule(ctx, it.ID, time.Now())
+		}
 		return nil
 	}
+	src, supported := scheduleSource(reg, it)
+	if !supported {
+		return skip()
+	}
 	if src == nil {
-		return nil // the plugin is gone; nothing to ask
+		return skip() // the plugin is gone; nothing to ask
 	}
 	airings, err := src.Schedule(ctx, it.Kind, it.SourceID)
 	switch {
@@ -117,10 +128,13 @@ func refreshSchedule(ctx context.Context, lib *library.Library, reg *plugin.Regi
 		// The source has no usable credential: it cannot answer until the
 		// user configures it, so retrying is pointless. Keep the stored
 		// schedule and finish; the key itself is never logged.
-		return nil
+		return skip()
 	case errors.Is(err, plugin.ErrRateLimited), errors.Is(err, plugin.ErrUnavailable):
 		return fmt.Errorf("fetch schedule: %w: %w", err, ErrRetryLater)
 	case errors.Is(err, plugin.ErrBadResponse):
+		if serr := skip(); serr != nil {
+			return serr
+		}
 		return fmt.Errorf("fetch schedule: %w: %w", err, ErrPermanent)
 	case err != nil:
 		return fmt.Errorf("fetch schedule: %w", err)

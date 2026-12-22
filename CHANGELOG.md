@@ -8,7 +8,7 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 
 ### Added
 
-- **New seasons of finished shows.** Once a week Allister now asks for the air dates of your completed TV shows. When a show gets a season past the number it had when you added it, its episodes appear in the calendar and the calendar feed, and you get one "New season" notification (under the existing new releases switch): "Dark: season 3 starts 2 Mar 2027". The entry stays completed until you change it. Shows from TMDB now have air dates too, taken from TVmaze. Migration 00036 remembers which seasons were announced.
+- **New seasons of finished shows.** Once a week Allister now asks for the air dates of your completed TV shows. When a show gets a season after the one you finished (your season progress, else the season count it had when you added it), its episodes appear in the calendar and the calendar feed, and you get one "New season" notification (under the existing new releases switch): "Dark: season 3 starts 2 Mar 2027". Only seasons starting in the last 30 days (and after releases were switched on) or later are announced, so upgrading sends no history; shows numbered by year are left alone. The entry stays completed until you change it. Shows from TMDB now have air dates too, taken from TVmaze. Migration 00036 remembers which seasons were announced.
 
 ### Changed
 

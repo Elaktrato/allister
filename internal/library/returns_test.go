@@ -59,13 +59,25 @@ func TestGroupBoundedAndNewGroup(t *testing.T) {
 	for _, c := range []struct {
 		season int
 		want   bool
-	}{{0, false}, {1, false}, {2, false}, {3, true}} {
-		if got := NewGroup(k, totals, c.season); got != c.want {
+	}{{0, false}, {1, false}, {2, false}, {3, true}, {5, true}, {6, false}, {2024, false}} {
+		if got := NewGroup(k, totals, nil, c.season); got != c.want {
 			t.Errorf("NewGroup(season %d of 2) = %v, want %v", c.season, got, c.want)
 		}
 	}
-	if NewGroup(k, nil, 3) {
+	if NewGroup(k, nil, nil, 3) {
 		t.Error("a season is new while the item's season count is unknown")
+	}
+	// the season the entry finished on wins over the count: a season
+	// announced before the entry was completed, or counted by a refresh
+	progress := map[string]float64{"season": 2, "episode": 10}
+	if !NewGroup(k, map[string]float64{"season": 3}, progress, 3) {
+		t.Error("season 3 of a show finished on season 2 (count 3) is not new")
+	}
+	if NewGroup(k, nil, progress, 2) {
+		t.Error("the season the entry finished on is new")
+	}
+	if !NewGroup(k, nil, progress, 3) {
+		t.Error("season 3 after finishing season 2 (count unknown) is not new")
 	}
 }
 
@@ -88,7 +100,7 @@ func TestReturningReleasesOnTheCalendar(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := l.ScheduleEntries(bg)
+	got, err := l.ScheduleEntries(bg, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,6 +123,17 @@ func TestReturningReleasesOnTheCalendar(t *testing.T) {
 	}
 	if mine != 2 || theirs != 3 {
 		t.Fatalf("rows: completed %d (want 2), active %d (want 3)", mine, theirs)
+	}
+	// a finished entry's new season that aired before the window is history
+	later := now.Add(ReturningWindow + 9*24*time.Hour)
+	got, err = l.ScheduleEntries(bg, later)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range got {
+		if r.ItemID == done {
+			t.Errorf("release %d/%d aired before the window but is listed: %+v", r.Season, r.Number, r)
+		}
 	}
 	rel, err := l.ReleasedBetween(bg, now.Add(-48*time.Hour), now.Add(48*time.Hour))
 	if err != nil {
@@ -141,6 +164,8 @@ func TestFinishedSchedules(t *testing.T) {
 	addSeasonsShow(t, l, "f4", fp(2), Entry{Status: Active})  // the calendar refreshes it
 	addShow(t, l, "f5", fp(12), Entry{Status: Completed})     // no group track
 	queued := addSeasonsShow(t, l, "f6", fp(2), Entry{Status: Completed})
+	// the count is unknown, but the entry finished on season 1
+	known := addSeasonsShow(t, l, "f7", nil, Entry{Status: Completed, Progress: map[string]float64{"season": 1, "episode": 8}})
 	old := now.Add(-30 * 24 * time.Hour)
 	if err := l.SaveSchedule(bg, stale, nil, old); err != nil {
 		t.Fatal(err)
@@ -156,8 +181,15 @@ func TestFinishedSchedules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || got[0].ItemID != stale || got[0].PluginID != "tvr" || got[0].Source != "tvdata" {
-		t.Fatalf("FinishedSchedules = %+v, want only the stale completed show %d", got, stale)
+	if len(got) != 2 || got[0].ItemID != stale || got[0].PluginID != "tvr" || got[0].Source != "tvdata" || got[1].ItemID != known {
+		t.Fatalf("FinishedSchedules = %+v, want the stale completed show %d and %d", got, stale, known)
+	}
+	// a touched schedule is fresh again
+	if err := l.TouchSchedule(bg, stale, now); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := l.FinishedSchedules(bg, now.Add(-7*24*time.Hour), "sync_schedule"); err != nil || len(got) != 1 || got[0].ItemID != known {
+		t.Fatalf("after TouchSchedule: %+v, %v", got, err)
 	}
 }
 
@@ -173,17 +205,27 @@ func TestNewGroupsOncePerSeason(t *testing.T) {
 	}, now); err != nil {
 		t.Fatal(err)
 	}
-	got, err := l.NewGroups(bg)
+	since := now.Add(-ReturningWindow)
+	got, err := l.NewGroups(bg, since)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 || got[0].Season != 3 || got[0].Number != 1 || got[1].Season != 4 {
+	if len(got) != 2 || got[0].Season != 3 || got[0].Number != 1 || got[1].Season != 4 ||
+		!got[0].GroupStart.Equal(now.Add(24*time.Hour)) || !got[1].GroupStart.Equal(now.Add(400*24*time.Hour)) {
 		t.Fatalf("NewGroups = %+v, want the first release of seasons 3 and 4", got)
+	}
+	// from a later since, season 3 is listed by its second release with the
+	// group's real start
+	if got, err := l.NewGroups(bg, now.Add(36*time.Hour)); err != nil || len(got) != 2 || got[0].Number != 2 || !got[0].GroupStart.Equal(now.Add(24*time.Hour)) {
+		t.Fatalf("NewGroups from inside season 3 = %+v, %v", got, err)
+	}
+	if got, err := l.NewGroups(bg, time.Time{}); err != nil || len(got) != 0 {
+		t.Fatalf("NewGroups without since = %+v, %v", got, err)
 	}
 	if err := l.MarkGroupsNotified(bg, []GroupKey{{ItemID: id, Season: 3}}, now); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := l.NewGroups(bg); err != nil || len(got) != 1 || got[0].Season != 4 {
+	if got, err := l.NewGroups(bg, since); err != nil || len(got) != 1 || got[0].Season != 4 {
 		t.Fatalf("after marking season 3: %+v, %v", got, err)
 	}
 	// marking again keeps the first time
@@ -207,7 +249,7 @@ func TestNewGroupsPerUser(t *testing.T) {
 	if err := u1.SaveSchedule(bg, id, []Airing{{Season: 2, Number: 1, AirsAt: now}}, now); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := u2.NewGroups(bg); err != nil || len(got) != 0 {
+	if got, err := u2.NewGroups(bg, now.Add(-time.Hour)); err != nil || len(got) != 0 {
 		t.Fatalf("user 2 sees user 1's new groups: %+v, %v", got, err)
 	}
 	if got, err := u2.FinishedSchedules(bg, now.Add(time.Hour), "sync_schedule"); err != nil || len(got) != 0 {
@@ -219,7 +261,7 @@ func TestNewGroupsPerUser(t *testing.T) {
 	if n := count(t, e.db, `SELECT COUNT(*) FROM notified_returns`); n != 0 {
 		t.Fatalf("user 2 recorded user 1's group (%d rows)", n)
 	}
-	if got, err := u1.NewGroups(bg); err != nil || len(got) != 1 {
+	if got, err := u1.NewGroups(bg, now.Add(-time.Hour)); err != nil || len(got) != 1 {
 		t.Fatalf("user 1's new group after user 2 marked it: %+v, %v", got, err)
 	}
 }

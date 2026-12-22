@@ -21,8 +21,9 @@ type GroupKey struct {
 // FinishedSchedules returns the completed entries (display run) whose
 // schedule was never stored or is older than olderThan and that have no
 // pending or running job of jobKind, limited to items from a source whose
-// kind is GroupBounded with a known group total: the finished entries a new
-// group can show up on. The caller filters by source capability.
+// kind is GroupBounded with a known group total or a group value in the
+// display run's progress: the finished entries a new group can show up on
+// (NewGroup). The caller filters by source capability.
 func (l *Library) FinishedSchedules(ctx context.Context, olderThan time.Time, jobKind string) ([]StaleSchedule, error) {
 	rows, err := l.db.QueryContext(ctx, `SELECT i.id, i.plugin_id, i.kind, i.source
 		FROM `+viewEntryState+` e
@@ -62,25 +63,37 @@ func (l *Library) FinishedSchedules(ctx context.Context, olderThan time.Time, jo
 	if err != nil {
 		return nil, err
 	}
+	progress, err := l.displayProgress(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
 	var out []StaleSchedule
 	for _, c := range cands {
 		def, err := l.kindDef(c.s.PluginID, c.kind)
 		if err != nil || !GroupBounded(def) {
 			continue
 		}
-		if t := scheduledTotals(def, totals[c.s.ItemID])[def.Progress.GroupKey]; t <= 0 {
-			continue // the group count is unknown: nothing could be new
+		g := def.Progress.GroupKey
+		if scheduledTotals(def, totals[c.s.ItemID])[g] <= 0 && progress[c.s.ItemID][g] <= 0 {
+			continue // the finished group is unknown: nothing could be new
 		}
 		out = append(out, c.s)
 	}
 	return out, nil
 }
 
-// NewGroups returns the first stored release of each new group (NewGroup)
-// of the completed entries that MarkGroupsNotified has not recorded, titles
-// included, in air order. The caller filters by source capability.
-func (l *Library) NewGroups(ctx context.Context) ([]ScheduledEntry, error) {
-	rows, err := l.scheduleRows(ctx, []any{string(Completed)},
+// NewGroups returns one stored release of each new group (NewGroup) of the
+// completed entries that has a release at or after since and that
+// MarkGroupsNotified has not recorded: the group's first release from since
+// on, titles included, in air order, with the group's first air time in
+// GroupStart (before since for a group that began earlier). Groups whose
+// releases all aired before since are not listed. The caller filters by
+// source capability.
+func (l *Library) NewGroups(ctx context.Context, since time.Time) ([]ScheduledEntry, error) {
+	if since.IsZero() {
+		return nil, nil
+	}
+	rows, err := l.scheduleRows(ctx, false, since,
 		" AND NOT EXISTS (SELECT 1 FROM notified_returns n WHERE n.item_id = a.item_id AND n.season = a.season)", nil, -1)
 	if err != nil {
 		return nil, err
