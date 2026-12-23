@@ -2,6 +2,9 @@ package textfmt
 
 import "testing"
 
+// sp is the markup of a spoiler around inner.
+func sp(inner string) string { return spoilerOpen + inner + spoilerClose }
+
 func TestRender(t *testing.T) {
 	const rel = `rel="noopener noreferrer nofollow"`
 	tests := []struct{ name, in, want string }{
@@ -31,11 +34,11 @@ func TestRender(t *testing.T) {
 		{"https case", "[x](HTTPS://e.com)", "<p>[x](HTTPS://e.com)</p>"},
 		{"link url with space", "[x](https://e.com a)", "<p>[x](https://e.com a)</p>"},
 		{"link url quote", `[x](https://e.com/"onclick=1)`, `<p><a href="https://e.com/&#34;onclick=1" ` + rel + `>x</a></p>`},
-		{"spoiler", "a ||b|| c", `<p>a <span class="spoiler" tabindex="0">b</span> c</p>`},
-		{"spoiler whole paragraph", "||a\nb||", `<p><span class="spoiler" tabindex="0">a<br>b</span></p>`},
-		{"bold in spoiler", "||**b**||", `<p><span class="spoiler" tabindex="0"><strong>b</strong></span></p>`},
-		{"spoiler in bold", "**||b||**", `<p><strong><span class="spoiler" tabindex="0">b</span></strong></p>`},
-		{"spoiler in link", "[||a||](https://e.com)", `<p><a href="https://e.com" ` + rel + `><span class="spoiler" tabindex="0">a</span></a></p>`},
+		{"spoiler", "a ||b|| c", `<p>a ` + sp("b") + ` c</p>`},
+		{"spoiler whole paragraph", "||a\nb||", `<p>` + sp("a<br>b") + `</p>`},
+		{"bold in spoiler", "||**b**||", `<p>` + sp("<strong>b</strong>") + `</p>`},
+		{"spoiler in bold", "**||b||**", `<p><strong>` + sp("b") + `</strong></p>`},
+		{"spoiler in link", "[||a||](https://e.com)", `<p><a href="https://e.com" ` + rel + `>` + sp("a") + `</a></p>`},
 		{"unclosed bold", "a **b", "<p>a **b</p>"},
 		{"unclosed italic", "a *b", "<p>a *b</p>"},
 		{"unclosed spoiler", "a ||b", "<p>a ||b</p>"},

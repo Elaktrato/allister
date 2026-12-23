@@ -3,8 +3,9 @@
 // separates them, a single newline is a line break), **bold**, *italic*,
 // "- " and "1. " lists, [text](https://...) links and ||spoiler|| spans.
 // Everything else is escaped, so the output holds only the tags p, br,
-// strong, em, ul, ol, li, a (https href plus a fixed rel) and span
-// (class "spoiler", tabindex 0). Markers without a partner stay literal.
+// strong, em, ul, ol, li, a (https href plus a fixed rel) and the three
+// spans of a spoiler (see spoilerOpen). Markers without a partner stay
+// literal.
 package textfmt
 
 import (
@@ -16,7 +17,11 @@ import (
 const (
 	linkOpen    = `<a href="`
 	linkOpenEnd = `" rel="noopener noreferrer nofollow">`
-	spoilerOpen = `<span class="spoiler" tabindex="0">`
+	// A hidden spoiler is a button named "Spoiler" whose text is hidden
+	// from screen readers too; app.js reveals it (and turns it back into
+	// plain text) on a click, Enter or Space.
+	spoilerOpen  = `<span class="spoiler" role="button" tabindex="0" aria-expanded="false"><span class="sr-only">Spoiler </span><span aria-hidden="true">`
+	spoilerClose = `</span></span>`
 )
 
 // Render converts s to HTML. The result is safe to embed in a page: the
@@ -95,7 +100,7 @@ func inline(s string, noLink bool) string {
 		var n int // bytes consumed from i
 		switch {
 		case strings.HasPrefix(s[i:], "||"):
-			markup, n = wrapped(s, i, "||", spoilerOpen, "</span>", false, noLink)
+			markup, n = wrapped(s, i, "||", spoilerOpen, spoilerClose, false, noLink)
 		case strings.HasPrefix(s[i:], "**"):
 			markup, n = wrapped(s, i, "**", "<strong>", "</strong>", true, noLink)
 		case s[i] == '*':
