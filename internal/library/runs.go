@@ -284,7 +284,8 @@ func (l *Library) StartRun(ctx context.Context, itemID int64, today time.Time) (
 	if err != nil {
 		return Run{}, fmt.Errorf("start run: %w", err)
 	}
-	if err := insertEvent(ctx, tx, itemID, runID, eventStatus, "", nil, nil, string(Completed), string(Active), OriginManual); err != nil {
+	events := eventLog{tx: tx, itemID: itemID, runID: runID, origin: OriginManual}
+	if err := events.status(ctx, Completed, Active); err != nil {
 		return Run{}, err
 	}
 	if err := refreshDisplayRun(ctx, tx, itemID); err != nil {
@@ -378,8 +379,9 @@ func (l *Library) UpdateRun(ctx context.Context, runID int64, u RunUpdate) error
 		updated_at = `+nowSQL+` WHERE id = ?`, string(u.Status), newRating, u.Review, nullDay(u.StartedOn), nullDay(u.FinishedOn), runID); err != nil {
 		return fmt.Errorf("update run: %w", err)
 	}
+	events := eventLog{tx: tx, itemID: itemID, runID: runID, origin: OriginManual}
 	if Status(status) != u.Status {
-		if err := insertEvent(ctx, tx, itemID, runID, eventStatus, "", nil, nil, status, string(u.Status), OriginManual); err != nil {
+		if err := events.status(ctx, Status(status), u.Status); err != nil {
 			return err
 		}
 	}
@@ -389,7 +391,7 @@ func (l *Library) UpdateRun(ctx context.Context, runID int64, u RunUpdate) error
 		oldRating = &r
 	}
 	if !sameRating(oldRating, u.Rating) {
-		if err := insertEvent(ctx, tx, itemID, runID, eventRating, "", ratingNum(oldRating), ratingNum(u.Rating), "", "", OriginManual); err != nil {
+		if err := events.rating(ctx, oldRating, u.Rating); err != nil {
 			return err
 		}
 	}
