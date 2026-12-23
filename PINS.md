@@ -129,8 +129,8 @@ Built from the separate module `tools/` (`tools/go.mod` with `tool` directives; 
 
 | Module | Version | Tool |
 |---|---|---|
-| `golang.org/x/vuln` | `v1.9.0` | `govulncheck` (security advisories) |
-| `github.com/go-gremlins/gremlins` | `v0.6.0` | `gremlins` (mutation testing) |
+| `golang.org/x/vuln` | `v1.11.0` | `govulncheck` (security advisories) |
+| `github.com/go-gremlins/gremlins` | `v0.8.0` | `gremlins` (mutation testing) |
 
 Update with `scripts/go.sh -C tools get -tool <module>/cmd/<tool>@<version>` and `scripts/go.sh -C tools mod tidy`, then edit this table (Dependabot proposes updates of `tools/` too).
 
