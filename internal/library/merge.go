@@ -341,6 +341,8 @@ func mergeRuns(ctx context.Context, tx *sql.Tx, keepID, otherID int64) error {
 		switch Status(status) {
 		case Planned, Active, Paused:
 			r.open = true
+		default:
+			// completed and dropped runs are closed
 		}
 		runs = append(runs, r)
 	}

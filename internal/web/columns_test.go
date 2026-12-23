@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"regexp"
@@ -145,7 +146,7 @@ func TestUndeclaredColumnsKeepTheDerivedTable(t *testing.T) {
 
 // postColumns posts the column form of plugin id.
 func (e *env) postColumns(id string, v url.Values, headers map[string]string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest("POST", "/settings/plugins/"+id+"/columns", strings.NewReader(v.Encode()))
+	req := httptest.NewRequest(http.MethodPost, "/settings/plugins/"+id+"/columns", strings.NewReader(v.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	for k, val := range headers {
 		req.Header.Set(k, val)

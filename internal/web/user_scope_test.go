@@ -178,6 +178,9 @@ func userOneDump(t *testing.T, d *sql.DB) string {
 		tables[n] = strings.Split(cols, ",")
 		names = append(names, n)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	if err := rows.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -222,6 +225,9 @@ func userOneDump(t *testing.T, d *sql.DB) string {
 				parts[i] = fmt.Sprintf("%s=%v", cols[i], v)
 			}
 			out = append(out, n+": "+strings.Join(parts, " "))
+		}
+		if err := rs.Err(); err != nil {
+			t.Fatalf("%s: %v", n, err)
 		}
 		if err := rs.Close(); err != nil {
 			t.Fatal(err)
@@ -305,14 +311,14 @@ func TestGuardAlwaysSetsUser(t *testing.T) {
 	e := newEnv(t)
 	s, h := newServer(Deps{Settings: e.srv.deps.Settings, Registry: e.reg, Library: e.srv.deps.Library}, time.Now)
 	s.mux.HandleFunc("GET /probe-user", probe)
-	check(t, h, httptest.NewRequest("GET", "/probe-user", nil), "1 true")
+	check(t, h, httptest.NewRequest(http.MethodGet, "/probe-user", nil), "1 true")
 
 	e.srv.mux.HandleFunc("GET /probe-user", probe)
-	check(t, e.h, httptest.NewRequest("GET", "/probe-user", nil), "1 true") // open mode
+	check(t, e.h, httptest.NewRequest(http.MethodGet, "/probe-user", nil), "1 true") // open mode
 	e.lock(t)
 	e.addUser(t, 2)
-	check(t, e.h, withCookie(httptest.NewRequest("GET", "/probe-user", nil), e.login(t)), "1 true")
-	check(t, e.h, withCookie(httptest.NewRequest("GET", "/probe-user", nil), e.sessionOf(t, 2)), "2 true")
+	check(t, e.h, withCookie(httptest.NewRequest(http.MethodGet, "/probe-user", nil), e.login(t)), "1 true")
+	check(t, e.h, withCookie(httptest.NewRequest(http.MethodGet, "/probe-user", nil), e.sessionOf(t, 2)), "2 true")
 }
 
 // TestCalendarFeedIsTheTokensUser: in password mode the feed under user 2's
@@ -340,7 +346,7 @@ func TestCalendarFeedIsTheTokensUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.jobs.got = nil
-	rec := e.serve(httptest.NewRequest("GET", "/calendar.ics?token="+url.QueryEscape(tok2), nil))
+	rec := e.serve(httptest.NewRequest(http.MethodGet, "/calendar.ics?token="+url.QueryEscape(tok2), nil))
 	if rec.Code != 200 {
 		t.Fatalf("user 2's feed: %d", rec.Code)
 	}
@@ -352,7 +358,7 @@ func TestCalendarFeedIsTheTokensUser(t *testing.T) {
 	if j := e.userOneJobs(t); len(j) > 0 {
 		t.Errorf("user 2's feed enqueued user 1's jobs: %v", j)
 	}
-	rec = e.serve(httptest.NewRequest("GET", "/calendar.ics?token="+url.QueryEscape(tok1), nil))
+	rec = e.serve(httptest.NewRequest(http.MethodGet, "/calendar.ics?token="+url.QueryEscape(tok1), nil))
 	b = rec.Body.String()
 	mustContain(t, b, "UID:"+idStr(f.show)+"-3@allister")
 	mustNotContain(t, b, "Second Show")
@@ -983,7 +989,7 @@ func TestBackupAppearanceIsTheUsers(t *testing.T) {
 	restore := func(c *http.Cookie, data []byte) {
 		t.Helper()
 		body, ct := multipartBody(t, nil, &upload{field: "file", filename: "b.zip", ctype: "application/zip", data: data})
-		req := httptest.NewRequest("POST", "/settings/backup/restore", body)
+		req := httptest.NewRequest(http.MethodPost, "/settings/backup/restore", body)
 		req.Header.Set("Content-Type", ct)
 		req.AddCookie(c)
 		if rec := e.serve(req); rec.Code != 200 {
@@ -1283,6 +1289,9 @@ func TestNewUserStartsEmpty(t *testing.T) {
 		}
 		keys = append(keys, k)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	if err := rows.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -1370,6 +1379,9 @@ func TestDeletedUserWalkIsLoggedOut(t *testing.T) {
 			t.Fatal(err)
 		}
 		names = append(names, n)
+	}
+	if err := tables.Err(); err != nil {
+		t.Fatal(err)
 	}
 	if err := tables.Close(); err != nil {
 		t.Fatal(err)
@@ -1483,7 +1495,7 @@ func postTargets(t *testing.T, e *env, body string) map[string]string {
 	out := map[string]string{}
 	for _, m := range formTargets.FindAllStringSubmatch(body, -1) {
 		target := html.UnescapeString(m[1])
-		req := httptest.NewRequest("POST", target, nil)
+		req := httptest.NewRequest(http.MethodPost, target, nil)
 		_, pattern := e.srv.mux.Handler(req)
 		out[target] = pattern
 	}
@@ -1513,7 +1525,7 @@ func TestNonAdminFormsAreReachable(t *testing.T) {
 		_, path := routeTarget(p, f2)
 		rec := e.as(c2, "GET", path, nil)
 		for _, target := range postOnlyTargets(rec.Body.String()) {
-			_, pattern := e.srv.mux.Handler(httptest.NewRequest("POST", target, nil))
+			_, pattern := e.srv.mux.Handler(httptest.NewRequest(http.MethodPost, target, nil))
 			forms = append(forms, form{path, target, pattern})
 			if adminRoutes[pattern] {
 				t.Errorf("GET %s as user 2 offers a form to %s (%s)", path, target, pattern)
@@ -1635,7 +1647,7 @@ func (e *env) restoreAs(t *testing.T, c *http.Cookie, mode string, data []byte) 
 		fields = url.Values{"mode": {mode}}
 	}
 	body, ct := multipartBody(t, fields, &upload{field: "file", filename: "b.zip", ctype: "application/zip", data: data})
-	req := httptest.NewRequest("POST", "/settings/backup/restore", body)
+	req := httptest.NewRequest(http.MethodPost, "/settings/backup/restore", body)
 	req.Header.Set("Content-Type", ct)
 	req.AddCookie(c)
 	return e.serve(req)

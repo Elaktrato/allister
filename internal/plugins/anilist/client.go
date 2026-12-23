@@ -67,7 +67,7 @@ const mediaFields = `id idMal ` + titleFields + ` format episodes duration chapt
     trailer { id site thumbnail } externalLinks { url site type }
     description(asHtml: true) coverImage { large }
     studios { edges { isMain node { name isAnimationStudio } } } siteUrl
-    staff(perPage: 10) { edges { role node { name { full } image { medium } siteUrl } } }
+    staff(perPage: 10) { edges { role node { id name { full } image { medium } siteUrl } } }
     genres tags { name rank isMediaSpoiler }
     relations { edges { relationType node { id type format isAdult ` + titleFields + ` status startDate { year month day } } } }
     recommendations(perPage: $recs, sort: RATING_DESC) {
@@ -318,6 +318,7 @@ type apiMedia struct {
 		Edges []struct {
 			Role string `json:"role"`
 			Node struct {
+				ID   int `json:"id"`
 				Name struct {
 					Full string `json:"full"`
 				} `json:"name"`
@@ -362,7 +363,7 @@ type apiMedia struct {
 	} `json:"recommendations"`
 }
 
-func (m apiMedia) searchResult() SearchResult {
+func (m *apiMedia) searchResult() SearchResult {
 	r := SearchResult{
 		Source:   AniList,
 		ID:       strconv.Itoa(m.ID),
@@ -391,7 +392,7 @@ func (m apiMedia) searchResult() SearchResult {
 
 // animationStudios returns the names of the animation studios among the
 // studio edges, main studios first (only those when mainOnly).
-func (m apiMedia) animationStudios(mainOnly bool) []string {
+func (m *apiMedia) animationStudios(mainOnly bool) []string {
 	var main, other []string
 	for _, e := range m.Studios.Edges {
 		name := strings.TrimSpace(e.Node.Name)
@@ -619,7 +620,11 @@ func (m *apiMedia) media() Media {
 		a.StreamingLinks = append(a.StreamingLinks, LinkRef{Site: l.Site, URL: l.URL, Type: l.Type})
 	}
 	for _, e := range m.Staff.Edges {
-		a.Staff = append(a.Staff, StaffMember{Role: e.Role, Name: e.Node.Name.Full,
+		id := ""
+		if e.Node.ID > 0 {
+			id = strconv.Itoa(e.Node.ID)
+		}
+		a.Staff = append(a.Staff, StaffMember{ID: id, Role: e.Role, Name: e.Node.Name.Full,
 			ImageURL: e.Node.Image.Medium, URL: e.Node.SiteURL})
 	}
 	if m.IDMal != nil {

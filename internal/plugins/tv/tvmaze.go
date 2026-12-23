@@ -227,12 +227,25 @@ func (c *tvmazeClient) lookup(ctx context.Context, idType, value string) (plugin
 	return plugin.ItemData{}, fmt.Errorf("tvmaze: cannot look up %q ids", idType)
 }
 
-func (c *tvmazeClient) lookupExternal(ctx context.Context, param, value string) (plugin.ItemData, error) {
+// lookupID returns the TVmaze id of the show another site's id names (param
+// is TVmaze's lookup parameter: thetvdb or imdb).
+func (c *tvmazeClient) lookupID(ctx context.Context, param, value string) (string, error) {
 	var s tvShow
 	if err := c.get(ctx, "/lookup/shows?"+param+"="+url.QueryEscape(value), &s); err != nil {
+		return "", err
+	}
+	if s.ID <= 0 {
+		return "", fmt.Errorf("%w: tvmaze lookup without an id", plugin.ErrBadResponse)
+	}
+	return fmt.Sprint(s.ID), nil
+}
+
+func (c *tvmazeClient) lookupExternal(ctx context.Context, param, value string) (plugin.ItemData, error) {
+	id, err := c.lookupID(ctx, param, value)
+	if err != nil {
 		return plugin.ItemData{}, err
 	}
-	return c.details(ctx, fmt.Sprint(s.ID))
+	return c.details(ctx, id)
 }
 
 func tvmazeData(s tvShow, eps []tvEpisode) plugin.ItemData {

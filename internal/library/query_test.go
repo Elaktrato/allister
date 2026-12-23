@@ -450,7 +450,7 @@ func TestQuerySortsAndPagination(t *testing.T) {
 	e := newEnv(t)
 	l := e.lib
 	var ids []int64
-	for i := 0; i < 101; i++ {
+	for i := range 101 {
 		ids = append(ids, bookT(t, l, fmt.Sprint(i), fmt.Sprintf("Book %03d", i), nil, Entry{}))
 	}
 	setEntryUpdated(t, e.db, "2024-01-01T00:00:00Z")
@@ -628,7 +628,7 @@ func TestCountsIgnoreStatusButKeepFilters(t *testing.T) {
 	}
 	// every status: Counts agrees with List totals
 	for _, st := range []Status{Planned, Active, Paused, Completed, Dropped} {
-		st := st
+
 		lq := bookQ
 		lq.Status = &st
 		if pg := mustList(t, l, lq); pg.Total != wantAll[st] {
@@ -760,7 +760,7 @@ func TestQueryTermsHostileInputIsBound(t *testing.T) {
 	}
 	// too many selected terms is a typed error, not a SQL variable overflow
 	q = tvQ
-	for i := 0; i < 500; i++ {
+	for i := range 500 {
 		q.Genres = append(q.Genres, fmt.Sprint("g", i))
 	}
 	_, err := l.List(bg, q, "en")
@@ -873,7 +873,7 @@ func (c *countingConn) PrepareContext(ctx context.Context, q string) (driver.Stm
 
 func TestListLoadsRowsWithBoundedQueries(t *testing.T) {
 	e := newEnv(t)
-	for i := 0; i < 120; i++ {
+	for i := range 120 {
 		d := tvData(fmt.Sprint(i), fp(12))
 		d.Genres = []string{"Drama"}
 		d.Tags = []plugin.Tag{{Name: "T"}}
