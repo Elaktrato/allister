@@ -314,6 +314,8 @@ func coreSort(key string) bool {
 	switch library.SortKind(key) {
 	case library.SortUpdated, library.SortTitle, library.SortRating, library.SortProgress:
 		return true
+	default:
+		// a field sort is not a core sort
 	}
 	return false
 }
@@ -378,7 +380,7 @@ func (s *server) rowView(m plugin.Manifest, row library.Row, ret string, cols []
 		PartialSync: row.Flags.PartialSync, Unmatched: row.Flags.Unmatched, UnmatchedHint: unmatchedRowHint(m),
 		Return: ret, IncrementURL: "/list/" + id + "/increment", RemoveURL: "/list/" + id + "/remove",
 		EditURL:       "/list/" + id + "/edit?" + url.Values{"return": {ret}}.Encode(),
-		RemoveConfirm: "Remove this " + lowerFirst(k.Label) + " and all its saved details from your list?",
+		RemoveConfirm: removeConfirm(k),
 	}
 	if v.Title == "" {
 		v.Title = "(untitled)"

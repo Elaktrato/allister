@@ -90,7 +90,7 @@ func TestHomeInProgressSpansPluginsInUpdateOrder(t *testing.T) {
 
 func TestHomeInProgressLimit(t *testing.T) {
 	e := newFixtureEnv(t)
-	for i := 0; i < 15; i++ {
+	for i := range 15 {
 		e.addFixture(t, "tv", "show", tvShow(fmt.Sprint(i), fmt.Sprintf("Show%02d", i)), library.Entry{Status: library.Active})
 	}
 	sec := section(t, e.get("/").Body.String(), "Up next")
@@ -159,7 +159,7 @@ func TestHomeSeriesInProgress(t *testing.T) {
 
 func TestHomeSeriesLimit(t *testing.T) {
 	e := newFixtureEnv(t)
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		e.tvSeries(t, fmt.Sprintf("Saga%d", i))
 	}
 	sec := section(t, e.get("/").Body.String(), "Series in progress")
@@ -171,7 +171,7 @@ func TestHomeSeriesLimit(t *testing.T) {
 func TestHomeRecentlyUpdated(t *testing.T) {
 	e := newFixtureEnv(t)
 	base := time.Date(2025, 12, 1, 10, 0, 0, 0, time.UTC)
-	for i := 0; i < 12; i++ {
+	for i := range 12 {
 		id := e.addFixture(t, "tv", "show", tvShow(fmt.Sprint(i), fmt.Sprintf("Show%02d", i)), library.Entry{Status: library.Completed})
 		e.stamp(t, id, base.Add(time.Duration(i)*time.Hour))
 	}

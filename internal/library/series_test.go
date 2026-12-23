@@ -162,6 +162,9 @@ func partIDs(t *testing.T, e *env, seriesID int64) []int64 {
 		}
 		out = append(out, id)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	return out
 }
 

@@ -216,8 +216,8 @@ func TestSeriesEditRoundTrip(t *testing.T) {
 		t.Fatalf("url cover: %+v file %v", got, hasFile(fe.env, uploaded))
 	}
 	// clearing a field clears the own value
-	clear := url.Values{"title": {"Saga"}, "cover_url": {""}, "remove_cover": {"1"}, "parent": {"0"}}
-	if rec := fe.do("POST", base+"/edit", clear, false); rec.Code != http.StatusSeeOther {
+	cleared := url.Values{"title": {"Saga"}, "cover_url": {""}, "remove_cover": {"1"}, "parent": {"0"}}
+	if rec := fe.do("POST", base+"/edit", cleared, false); rec.Code != http.StatusSeeOther {
 		t.Fatalf("clear: %d", rec.Code)
 	}
 	got = mustSeriesWeb(t, fe, ser.UID)

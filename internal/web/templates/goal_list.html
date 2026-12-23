@@ -13,7 +13,7 @@
       {{if $.Controls}}
       <span class="flex shrink-0 gap-2{{if not .Progress}} ml-auto{{end}}">
         <a href="{{.EditURL}}" class="text-indigo-300 hover:underline">Edit</a>
-        <form method="post" action="{{.DeleteURL}}"><button type="submit" class="text-indigo-300 hover:underline">Delete<span class="sr-only"> {{.Title}}</span></button></form>
+        <form method="post" action="{{.DeleteURL}}" hx-post="{{.DeleteURL}}" hx-confirm="Delete the goal “{{.Title}}”?"><button type="submit" class="text-indigo-300 hover:underline">Delete<span class="sr-only"> {{.Title}}</span></button></form>
       </span>
       {{end}}
     </div>

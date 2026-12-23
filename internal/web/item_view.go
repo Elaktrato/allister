@@ -393,6 +393,8 @@ func fmtProgress(def plugin.ProgressDef, v float64, fields map[string]plugin.Fie
 		return fmtNum(v) + "%"
 	case plugin.Duration:
 		return fmtDuration(v)
+	default:
+		// counts and pages are plain numbers
 	}
 	out := fmtNum(v)
 	if def.TotalField != "" {

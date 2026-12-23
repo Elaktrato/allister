@@ -68,7 +68,7 @@ func TestListLinksDuplicatesOnlyWhenPairsExist(t *testing.T) {
 	body := fe.get("/book").Body.String()
 	mustContain(t, body, `href="/book/duplicates"`, "Possible duplicates (1)")
 	// a rows partial skips the count
-	req := httptest.NewRequest("GET", "/book?status=all", nil)
+	req := httptest.NewRequest(http.MethodGet, "/book?status=all", nil)
 	req.Header.Set("HX-Request", "true")
 	req.Header.Set("HX-Target", "list-rows")
 	rec := httptest.NewRecorder()
@@ -88,7 +88,7 @@ func TestDuplicateRowsSkipAPairWhoseItemIsGone(t *testing.T) {
 	fe := newFixtureEnv(t)
 	a, b := fe.twoBooksSameISBN(t)
 	m, _ := fe.reg.Manifest("book")
-	r := asOwner(httptest.NewRequest("GET", "/book/duplicates", nil))
+	r := asOwner(httptest.NewRequest(http.MethodGet, "/book/duplicates", nil))
 	pairs := []library.DuplicatePair{{A: a, B: 999999, Reason: "id:isbn"}, {A: 999998, B: b, Reason: "id:isbn"}, {A: a, B: b, Reason: "id:isbn"}}
 	rows, err := fe.srv.duplicateRows(r, m, pairs)
 	if err != nil {

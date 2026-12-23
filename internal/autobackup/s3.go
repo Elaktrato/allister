@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/allister/allister/internal/httperr"
 )
 
 // emptySHA256 is the hex SHA-256 of an empty payload.
@@ -33,7 +35,7 @@ type s3Target struct {
 	access       string
 	secret       string
 	hc           *http.Client
-	rd           redactor
+	rd           httperr.Redactor
 	now          func() time.Time
 }
 
@@ -46,7 +48,7 @@ type s3Target struct {
 func NewS3(endpoint, region, bucket, prefix, accessKey, secretKey string, pathStyle bool, hc *http.Client) Target {
 	s := &s3Target{
 		region: region, access: accessKey, secret: secretKey,
-		hc: targetClient(hc), rd: redactor{secretKey}, now: time.Now,
+		hc: targetClient(hc), rd: newRedactor(secretKey), now: time.Now,
 	}
 	if s.region == "" {
 		s.region = "us-east-1"
@@ -99,7 +101,7 @@ func (s *s3Target) request(ctx context.Context, method, key string, query url.Va
 func (s *s3Target) send(op string, req *http.Request, ok ...int) (*http.Response, error) {
 	resp, err := s.hc.Do(req)
 	if err != nil {
-		return nil, s.rd.transportError(op, err)
+		return nil, s.rd.TransportError(op, err)
 	}
 	for _, c := range ok {
 		if resp.StatusCode == c {
@@ -111,7 +113,7 @@ func (s *s3Target) send(op string, req *http.Request, ok ...int) (*http.Response
 
 func (s *s3Target) statusError(op string, resp *http.Response) error {
 	e := &StatusError{Op: op, Code: resp.StatusCode}
-	body := readError(resp)
+	body := httperr.ReadError(resp)
 	var xe struct {
 		Code    string `xml:"Code"`
 		Message string `xml:"Message"`
@@ -125,9 +127,9 @@ func (s *s3Target) statusError(op string, resp *http.Response) error {
 		}
 	default:
 		if parsed {
-			e.Detail = s.rd.detail([]byte(strings.TrimSpace(xe.Code + ": " + xe.Message)))
+			e.Detail = s.rd.Detail([]byte(strings.TrimSpace(xe.Code + ": " + xe.Message)))
 		} else {
-			e.Detail = s.rd.detail(body)
+			e.Detail = s.rd.Detail(body)
 		}
 	}
 	return e
@@ -245,7 +247,7 @@ func (s *s3Target) List(ctx context.Context) ([]string, error) {
 func uriEncode(s string, encodeSlash bool) string {
 	const hexDigits = "0123456789ABCDEF"
 	var b strings.Builder
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		c := s[i]
 		switch {
 		case 'A' <= c && c <= 'Z', 'a' <= c && c <= 'z', '0' <= c && c <= '9',
@@ -263,14 +265,26 @@ func uriEncode(s string, encodeSlash bool) string {
 // canonicalQuery is the query in Signature Version 4 form: encoded names
 // and values, sorted by name, then value.
 func canonicalQuery(q url.Values) string {
-	pairs := make([]string, 0, len(q))
+	// AWS sorts by encoded name, then by encoded value; sorting the joined
+	// "name=value" strings would put "a-b=" before "a=" ('-' < '=')
+	type pair struct{ k, v string }
+	pairs := make([]pair, 0, len(q))
 	for k, vs := range q {
 		for _, v := range vs {
-			pairs = append(pairs, uriEncode(k, true)+"="+uriEncode(v, true))
+			pairs = append(pairs, pair{uriEncode(k, true), uriEncode(v, true)})
 		}
 	}
-	sort.Strings(pairs)
-	return strings.Join(pairs, "&")
+	sort.Slice(pairs, func(i, j int) bool {
+		if pairs[i].k != pairs[j].k {
+			return pairs[i].k < pairs[j].k
+		}
+		return pairs[i].v < pairs[j].v
+	})
+	out := make([]string, len(pairs))
+	for i, p := range pairs {
+		out[i] = p.k + "=" + p.v
+	}
+	return strings.Join(out, "&")
 }
 
 func hmacSHA256(key []byte, data string) []byte {

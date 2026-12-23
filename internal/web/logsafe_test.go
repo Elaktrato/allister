@@ -2,6 +2,7 @@ package web
 
 import (
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 )
@@ -26,7 +27,7 @@ func TestLogSafe(t *testing.T) {
 // neither the font type nor the immutable cache.
 func TestStaticFont404HasNosniff(t *testing.T) {
 	rec := httptest.NewRecorder()
-	staticHandler().ServeHTTP(rec, httptest.NewRequest("GET", "/static/missing-v1.woff2", nil))
+	staticHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/static/missing-v1.woff2", nil))
 	if rec.Code != 404 || rec.Header().Get("X-Content-Type-Options") != "nosniff" ||
 		rec.Header().Get("Content-Type") == "font/woff2" || rec.Header().Get("Cache-Control") != "" {
 		t.Fatalf("%d %v", rec.Code, rec.Header())

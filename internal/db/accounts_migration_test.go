@@ -30,7 +30,8 @@ func TestAccountsMigration(t *testing.T) {
 		t.Errorf("invites has %d rows after the migration", n)
 	}
 	delete(after, "invites")
-	delete(after, "user_ids") // 00033, TestUserIDsMigration
+	delete(after, "user_ids")         // 00033, TestUserIDsMigration
+	delete(after, "notified_returns") // 00036, empty
 	compareDumps(t, before, after)
 	if n := rowCount(t, d, `SELECT count(*) FROM users WHERE id = 1 AND is_admin = 1 AND last_active_at IS NULL AND username = 'owner'`); n != 1 {
 		t.Error("user 1 is not the admin with its name kept")

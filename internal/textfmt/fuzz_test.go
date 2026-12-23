@@ -10,7 +10,7 @@ const allowedRel = `rel="noopener noreferrer nofollow"`
 
 // checkTags scans out and reports the first tag outside the allowed set:
 // every '<' must open or close p, br, strong, em, ul, ol, li, a (href
-// https only plus the exact rel) or span (class="spoiler" tabindex="0"),
+// https only plus the exact rel) or the spans of a spoiler (spoilerOpen),
 // and opening and closing tags must nest properly.
 func checkTags(out string) error {
 	var stack []string
@@ -53,7 +53,8 @@ func checkTags(out string) error {
 				return fmt.Errorf("href %q has unsafe characters", href)
 			}
 			stack = append(stack, "a")
-		case tag == `span class="spoiler" tabindex="0"`:
+		case tag == `span class="spoiler" role="button" tabindex="0" aria-expanded="false"`,
+			tag == `span class="sr-only"`, tag == `span aria-hidden="true"`:
 			stack = append(stack, "span")
 		default:
 			return fmt.Errorf("tag %q not allowed", tag)
