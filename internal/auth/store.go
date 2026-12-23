@@ -27,6 +27,9 @@ const (
 	// at most once per SessionRenewEvery, to limit writes.
 	SessionLifetime   = 90 * 24 * time.Hour
 	SessionRenewEvery = time.Hour
+	// SessionMaxAge is how long a session lasts at most, however often it
+	// is used: a stolen cookie that keeps being used still ends.
+	SessionMaxAge = 365 * 24 * time.Hour
 
 	// OwnerID is the user the single-password lock belongs to.
 	OwnerID int64 = 1
@@ -314,8 +317,8 @@ func (s *Store) Session(ctx context.Context, plain string) (userID int64, ok boo
 		return 0, false, nil
 	}
 	hash := HashToken(plain)
-	var lastSeen, expires string
-	err = s.db.QueryRowContext(ctx, `SELECT user_id, last_seen_at, expires_at FROM sessions WHERE token_hash = ?`, hash).Scan(&userID, &lastSeen, &expires)
+	var created, lastSeen, expires string
+	err = s.db.QueryRowContext(ctx, `SELECT user_id, created_at, last_seen_at, expires_at FROM sessions WHERE token_hash = ?`, hash).Scan(&userID, &created, &lastSeen, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, nil
 	}
@@ -324,27 +327,34 @@ func (s *Store) Session(ctx context.Context, plain string) (userID int64, ok boo
 	}
 	now := s.now()
 	exp, perr := time.Parse(time.RFC3339, expires)
-	if perr != nil || !now.Before(exp) {
+	born, cerr := time.Parse(time.RFC3339, created)
+	end := born.Add(SessionMaxAge)
+	if perr != nil || cerr != nil || !now.Before(exp) || !now.Before(end) {
 		return 0, false, s.DeleteSessionByHash(ctx, hash)
 	}
 	if seen, perr := time.Parse(time.RFC3339, lastSeen); perr != nil || now.Sub(seen) >= SessionRenewEvery {
-		if err := s.renew(ctx, hash, userID, now); err != nil {
+		if err := s.renew(ctx, hash, userID, now, end); err != nil {
 			return 0, false, err
 		}
 	}
 	return userID, true, nil
 }
 
-// renew moves a session's last use and expiry and the user's last activity
-// to now, in one transaction.
-func (s *Store) renew(ctx context.Context, hash string, userID int64, now time.Time) error {
+// renew moves a session's last use and the user's last activity to now, and
+// its expiry to SessionLifetime from now but never past end (its creation
+// plus SessionMaxAge), in one transaction.
+func (s *Store) renew(ctx context.Context, hash string, userID int64, now, end time.Time) error {
+	exp := now.Add(SessionLifetime)
+	if exp.After(end) {
+		exp = end
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE token_hash = ?`,
-		s.stamp(now), s.stamp(now.Add(SessionLifetime)), hash); err != nil {
+		s.stamp(now), s.stamp(exp), hash); err != nil {
 		return err
 	}
 	if err := s.touchUser(ctx, tx, userID, now); err != nil {

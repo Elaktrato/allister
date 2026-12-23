@@ -51,7 +51,7 @@ func htmlReq(target string) *http.Request {
 func sessionCookie(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
 	t.Helper()
 	for _, c := range rec.Result().Cookies() {
-		if c.Name == sessionCookieName {
+		if c.Name == sessionCookieName || c.Name == secureSessionCookieName {
 			return c
 		}
 	}
