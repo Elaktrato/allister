@@ -519,7 +519,7 @@ func TestUserTwoSeesNoneOfUserOnesItems(t *testing.T) {
 // cover them (TestScopeWalkCoversBackupAndRestore checks that they call each
 // one).
 var noIDMethodFiles = map[string]bool{
-	"admin.go": true, "backup.go": true, "backup_lists.go": true, "backup_refs.go": true, "backup_series.go": true, "restore.go": true, "export.go": true, "events.go": true, "fields.go": true, "releases.go": true, "returns.go": true, "sequels.go": true, "statstime.go": true,
+	"admin.go": true, "backup.go": true, "backup_lists.go": true, "backup_refs.go": true, "backup_series.go": true, "restore.go": true, "export.go": true, "events.go": true, "fields.go": true, "ordered_members.go": true, "releases.go": true, "returns.go": true, "sequels.go": true, "statstime.go": true,
 	"textcheck.go": true, "upgrades.go": true, "wipe.go": true, "years.go": true,
 }
 
