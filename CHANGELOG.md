@@ -18,6 +18,7 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 
 ### Fixed
 
+- A custom list opened or searched at the moment it is deleted now answers "Not found" instead of an internal error (found by the ZAP scan).
 - **Manga from AniList: "Update from source" works again, and new manga get their staff.** AniList staff came without their person id, so saving a manga's credits failed with "credit person needs a person id": "Update from source" was refused, and the background sync after adding a manga failed before storing the staff. Staff now carry their AniList id; a staff entry without one is left out. Manga added before this fix have no staff credits yet: an "Update from source" adds them.
 
 ### Security
