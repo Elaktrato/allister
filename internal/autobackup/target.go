@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/allister/allister/internal/httperr"
+	"github.com/allister/allister/internal/netguard"
 )
 
 // Target is a remote place backups are uploaded to (WebDAV folder or S3
@@ -93,6 +94,12 @@ func defaultClient() *http.Client {
 	tr.ExpectContinueTimeout = time.Second
 	return &http.Client{Transport: tr}
 }
+
+// PublicOnlyClient is the default client with connections to public
+// addresses only (netguard): the uploads of a user who may not reach the
+// host's local network (in Accounts mode, everyone but the admin unless the
+// admin allows it).
+func PublicOnlyClient() *http.Client { return netguard.PublicOnly(defaultClient()) }
 
 // targetClient copies hc (or the default client) and turns off redirects: a
 // redirected upload cannot replay its body, a signed request would not match

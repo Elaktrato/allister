@@ -241,14 +241,20 @@ func headerText(s string) string {
 // redirect is reported as its status.
 func targetClient(hc *http.Client) *http.Client {
 	if hc == nil {
-		tr := http.DefaultTransport.(*http.Transport).Clone()
-		tr.DialContext = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
-		tr.TLSHandshakeTimeout = 10 * time.Second
-		hc = &http.Client{Transport: tr, Timeout: sendTimeout}
+		hc = defaultClient()
 	}
 	c := *hc
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &c
+}
+
+// defaultClient is a target's client when none is given: bounded connect and
+// TLS waits and an overall sendTimeout.
+func defaultClient() *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.DialContext = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	tr.TLSHandshakeTimeout = 10 * time.Second
+	return &http.Client{Transport: tr, Timeout: sendTimeout}
 }
 
 // StatusError is an unexpected HTTP answer from a target.
@@ -268,7 +274,3 @@ func (e *StatusError) Error() string {
 	}
 	return msg
 }
-
-// The helpers below follow internal/autobackup's targets (error scrubbing
-// for credentials); they are copied rather than shared to keep the two
-// packages independent.

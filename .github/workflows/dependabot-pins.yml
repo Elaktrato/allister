@@ -1,0 +1,87 @@
+# Dependabot pins: an image or action update from Dependabot changes only the
+# Dockerfile or the workflows, while the guard tests also want scripts/go.sh,
+# PINS.md (and for a Go image go.mod's toolchain line) to agree. This job runs
+# scripts/sync-dependabot-pins.sh from main (never the pull request's copy)
+# on the pull request's files and pushes the result to the Dependabot branch,
+# so CI can pass and dependabot-automerge.yml can merge it.
+#
+# The push uses the Dependabot secret PINS_PUSH_TOKEN (a fine-grained token
+# with Contents: read and write on this repository only): a push made with
+# the workflow token would start no CI run, and the pull request would wait
+# for its required checks forever. Without the secret the job only warns.
+name: Dependabot pins
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependabot-pins-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    name: Dependabot pins
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.repository == 'Elaktrato/allister' &&
+      (startsWith(github.head_ref, 'dependabot/docker/') || startsWith(github.head_ref, 'dependabot/github_actions/'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check the push token
+        env:
+          PINS_PUSH_TOKEN: ${{ secrets.PINS_PUSH_TOKEN }}
+        run: |
+          if [ -z "$PINS_PUSH_TOKEN" ]; then
+            echo "::warning::The Dependabot secret PINS_PUSH_TOKEN is not set; update PINS.md by hand (docs/ci.md)."
+          fi
+      - name: Check out main (the script that runs)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.ref }}
+          path: base
+          persist-credentials: false
+      - name: Check out the pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          path: pr
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Sync the pin records
+        working-directory: pr
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          git fetch --no-tags origin "$BASE_REF"
+          cp ../base/scripts/sync-dependabot-pins.sh scripts/sync-dependabot-pins.sh
+          scripts/sync-dependabot-pins.sh FETCH_HEAD
+          git checkout -- scripts/sync-dependabot-pins.sh
+          git status --short
+      - name: Push the pin records to the Dependabot branch
+        working-directory: pr
+        env:
+          PINS_PUSH_TOKEN: ${{ secrets.PINS_PUSH_TOKEN }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          REPO: ${{ github.repository }}
+        run: |
+          if git diff --quiet; then
+            echo "The pin records already agree."
+            exit 0
+          fi
+          if [ -z "$PINS_PUSH_TOKEN" ]; then
+            echo "::warning::The pin records need an update and PINS_PUSH_TOKEN is not set; nothing pushed."
+            git diff
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "build: record the Dependabot update in the pin records"
+          auth=$(printf 'x-access-token:%s' "$PINS_PUSH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git -c http.extraheader="AUTHORIZATION: basic $auth" push "https://github.com/$REPO.git" "HEAD:refs/heads/$HEAD_REF"
