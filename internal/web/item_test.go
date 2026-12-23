@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"regexp"
@@ -139,7 +140,7 @@ func TestOverviewNilProviderIs503(t *testing.T) {
 	reg := animeRegistry(t, userStores(settings.New(d)), nil)
 	h := NewServer(Deps{Settings: settings.New(d), Registry: reg, Library: library.New(d, reg)})
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("GET", "/anime/anilist/1535", nil))
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/anime/anilist/1535", nil))
 	if rec.Code != 503 {
 		t.Fatalf("got %d", rec.Code)
 	}

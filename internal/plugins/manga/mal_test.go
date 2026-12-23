@@ -52,7 +52,7 @@ func TestMALNeverInURL(t *testing.T) {
 		case "/v2/manga/404":
 			http.NotFound(w, r)
 		case "/v2/manga/500":
-			http.Error(w, "boom "+secret, 500)
+			http.Error(w, "boom "+secret, http.StatusInternalServerError)
 		default:
 			io.WriteString(w, "{not json")
 		}
@@ -112,7 +112,7 @@ func TestMALPacing(t *testing.T) {
 	defer srv.Close()
 	c := newMALClient(srv.URL+"/v2", srv.Client(), idFn("x"), 150*time.Millisecond)
 	start := time.Now()
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		if _, err := c.Serialization(context.Background(), "1"); err != nil {
 			t.Fatal(err)
 		}
@@ -142,7 +142,7 @@ func TestMagazineOnDetails(t *testing.T) {
 		case "404":
 			http.NotFound(w, r)
 		case "500":
-			http.Error(w, "x", 500)
+			http.Error(w, "x", http.StatusInternalServerError)
 		case "bad":
 			io.WriteString(w, "{nope")
 		default:

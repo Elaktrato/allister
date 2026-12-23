@@ -195,7 +195,7 @@ func (s *server) postManualNew(w http.ResponseWriter, r *http.Request, pluginID 
 	// Everything is valid: store the cover (content-checked), then the rows.
 	if fh != nil {
 		name, err := s.storeCover(fh)
-		var rej errCoverRejected
+		var rej coverRejectedError
 		if errors.As(err, &rej) {
 			fail(rej.msg)
 			return

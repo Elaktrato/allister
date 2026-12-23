@@ -45,7 +45,7 @@ func TestProfileRowIsAnAllowList(t *testing.T) {
 		"ShowLabels": true, "BarPct": true, "Score": true, "ScoreAttr": true, "Rated": true, "Started": true, "Finished": true,
 		"RepeatMarker": true, "Repeats": true, "RepeatsTitle": true}
 	rv := reflect.ValueOf(v)
-	for i := 0; i < rv.NumField(); i++ {
+	for i := range rv.NumField() {
 		name := rv.Type().Field(i).Name
 		if !allowed[name] && !rv.Field(i).IsZero() {
 			t.Errorf("rowView.%s is set on a profile row: %v", name, rv.Field(i).Interface())
@@ -110,9 +110,11 @@ func TestRowControlsFollowTheirURLs(t *testing.T) {
 	v.Href, v.SeriesHref, v.IncrementURL, v.EditURL, v.RemoveURL, v.NoteURL = "/i", "/s", "/inc", "/edit", "/rm", "/note"
 	for _, name := range []string{"list_row", "list_card"} {
 		b := renderRow(t, name, v)
-		mustContain(t, b, `href="/i"`, `href="/s"`, `action="/inc"`, `href="/edit"`, `href="/note"`)
+		mustContain(t, b, `href="/i"`, `href="/s"`, `action="/inc"`, `href="/edit"`)
 		if name == "list_row" {
-			mustContain(t, b, `action="/rm"`)
+			mustContain(t, b, `action="/rm"`, `href="/note"`)
+		} else { // a card leaves the +1 answer's note link out
+			mustNotContain(t, b, `href="/note"`)
 		}
 	}
 }

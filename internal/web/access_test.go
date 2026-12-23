@@ -43,7 +43,7 @@ func formReq(method, target string, form url.Values) *http.Request {
 }
 
 func htmlReq(target string) *http.Request {
-	r := httptest.NewRequest("GET", target, nil)
+	r := httptest.NewRequest(http.MethodGet, target, nil)
 	r.Header.Set("Accept", "text/html,application/xhtml+xml")
 	return r
 }
@@ -80,10 +80,11 @@ func TestOpenModeUnchanged(t *testing.T) {
 	e := newEnv(t)
 	e.post(okForm(), false) // one entry, so the list and home pages have data
 	// the server without the guard, acting for the owner as the guard does in
-	// open mode (without a user the handlers see nothing: TestNoUserSeesNothing)
-	raw := refuseCrossOrigin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// open mode (without a user the handlers see nothing: TestNoUserSeesNothing);
+	// the security headers wrap both alike
+	raw := securityHeaders(refuseCrossOrigin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		e.srv.mux.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), auth.OwnerID)))
-	}))
+	})))
 	reqs := []func() *http.Request{
 		func() *http.Request { return htmlReq("/") },
 		func() *http.Request { return htmlReq("/anime") },
@@ -92,8 +93,8 @@ func TestOpenModeUnchanged(t *testing.T) {
 			r.Header.Set("HX-Request", "true")
 			return r
 		},
-		func() *http.Request { return httptest.NewRequest("GET", "/calendar.ics", nil) },
-		func() *http.Request { return httptest.NewRequest("GET", "/healthz", nil) },
+		func() *http.Request { return httptest.NewRequest(http.MethodGet, "/calendar.ics", nil) },
+		func() *http.Request { return httptest.NewRequest(http.MethodGet, "/healthz", nil) },
 		func() *http.Request { return htmlReq("/settings") },
 		func() *http.Request { return htmlReq("/login") },
 		func() *http.Request {
@@ -199,7 +200,7 @@ func TestEveryRouteGuarded(t *testing.T) {
 		}
 		checked++
 		if p == "GET /calendar.ics" { // the feed's own rule: a token, else 401
-			for _, r := range []*http.Request{htmlReq(path), httptest.NewRequest("GET", path, nil)} {
+			for _, r := range []*http.Request{htmlReq(path), httptest.NewRequest(http.MethodGet, path, nil)} {
 				if rec := e.serve(r); rec.Code != http.StatusUnauthorized {
 					t.Errorf("%s: %d", p, rec.Code)
 				}
@@ -211,11 +212,11 @@ func TestEveryRouteGuarded(t *testing.T) {
 			if rec.Code != http.StatusSeeOther || !strings.HasPrefix(rec.Header().Get("Location"), "/login") {
 				t.Errorf("%s page: %d %q", p, rec.Code, rec.Header().Get("Location"))
 			}
-			rec = e.serve(httptest.NewRequest("GET", path, nil))
+			rec = e.serve(httptest.NewRequest(http.MethodGet, path, nil))
 			if rec.Code != http.StatusUnauthorized {
 				t.Errorf("%s: %d", p, rec.Code)
 			}
-			rec = e.serve(httptest.NewRequest("HEAD", path, nil))
+			rec = e.serve(httptest.NewRequest(http.MethodHead, path, nil))
 			if rec.Code != http.StatusUnauthorized {
 				t.Errorf("HEAD %s: %d", p, rec.Code)
 			}
@@ -358,7 +359,7 @@ func TestPublicPatternsPinned(t *testing.T) {
 func TestPublicPathsStayOpen(t *testing.T) {
 	e := newEnv(t)
 	e.lock(t)
-	rec := e.serve(httptest.NewRequest("GET", "/healthz", nil))
+	rec := e.serve(httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if rec.Code != 200 || rec.Body.String() != "ok" {
 		t.Errorf("healthz: %d %q", rec.Code, rec.Body.String())
 	}
@@ -400,7 +401,7 @@ func TestLoginFlow(t *testing.T) {
 	page := e.serve(htmlReq("/login?next=%2Fanime%3Fsort%3Dtitle")).Body.String()
 	mustContain(t, page, `name="next" value="/anime?sort=title"`)
 	// htmx: the page it came from, not the fragment
-	r := httptest.NewRequest("GET", "/anime/search?q=x", nil)
+	r := httptest.NewRequest(http.MethodGet, "/anime/search?q=x", nil)
 	r.Header.Set("HX-Request", "true")
 	r.Header.Set("HX-Current-URL", "http://example.org/lists/3?x=1")
 	rec = e.serve(r)
@@ -527,7 +528,7 @@ func TestAccountsModeIsLocked(t *testing.T) {
 	if rec := e.serve(htmlReq("/anime")); rec.Code != http.StatusSeeOther || !strings.HasPrefix(rec.Header().Get("Location"), "/login") {
 		t.Errorf("no session: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
-	if rec := e.serve(httptest.NewRequest("GET", "/calendar.ics", nil)); rec.Code != http.StatusUnauthorized {
+	if rec := e.serve(httptest.NewRequest(http.MethodGet, "/calendar.ics", nil)); rec.Code != http.StatusUnauthorized {
 		t.Errorf("calendar without token: %d", rec.Code)
 	}
 	tok, err := e.acc.CreateSession(ctx, auth.OwnerID, "test")
@@ -547,7 +548,7 @@ func TestLoginThrottle(t *testing.T) {
 		r.RemoteAddr = addr
 		return e.serve(r)
 	}
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		if rec := from("192.0.2.7:1", "wrong one!"); rec.Code != http.StatusUnauthorized {
 			t.Fatalf("attempt %d: %d", i, rec.Code)
 		}
@@ -565,7 +566,7 @@ func TestLoginThrottle(t *testing.T) {
 		t.Errorf("other address: %d", rec.Code)
 	}
 	// behind a trusted proxy the forwarded address counts
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		r := formReq("POST", "/login", url.Values{"password": {"wrong one!"}})
 		r.RemoteAddr = "10.0.0.2:1"
 		r.Header.Set("X-Forwarded-For", "198.51.100.9")
@@ -626,15 +627,15 @@ func TestCalendarTokenGuard(t *testing.T) {
 	}
 	// another user's token opens that user's feed (TestCalendarFeedIsTheTokensUser)
 	for _, target := range []string{"/calendar.ics", "/calendar.ics?token=", "/calendar.ics?token=wrong"} {
-		if rec := e.serve(httptest.NewRequest("GET", target, nil)); rec.Code != http.StatusUnauthorized {
+		if rec := e.serve(httptest.NewRequest(http.MethodGet, target, nil)); rec.Code != http.StatusUnauthorized {
 			t.Errorf("%s: %d", target, rec.Code)
 		}
 	}
 	c := e.login(t)
-	if rec := e.serve(withCookie(httptest.NewRequest("GET", "/calendar.ics", nil), c)); rec.Code != http.StatusUnauthorized {
+	if rec := e.serve(withCookie(httptest.NewRequest(http.MethodGet, "/calendar.ics", nil), c)); rec.Code != http.StatusUnauthorized {
 		t.Errorf("session without token: %d", rec.Code)
 	}
-	rec := e.serve(httptest.NewRequest("GET", "/calendar.ics?token="+url.QueryEscape(tok), nil))
+	rec := e.serve(httptest.NewRequest(http.MethodGet, "/calendar.ics?token="+url.QueryEscape(tok), nil))
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "BEGIN:VCALENDAR") {
 		t.Errorf("with token: %d", rec.Code)
 	}
@@ -660,14 +661,14 @@ func TestNoSecretsInLogs(t *testing.T) {
 	r := formReq("POST", "/login", url.Values{"password": {"wrong-secret-1"}})
 	r.RemoteAddr = "203.0.113.5:999"
 	e.serve(r)
-	for i := 0; i < 6; i++ {
+	for range 6 {
 		r := formReq("POST", "/login", url.Values{"password": {"wrong-secret-2"}})
 		r.RemoteAddr = "203.0.113.6:999"
 		e.serve(r)
 	}
 	c := e.login(t)
-	e.serve(httptest.NewRequest("GET", "/calendar.ics?token="+tok, nil))
-	e.serve(httptest.NewRequest("GET", "/calendar.ics?token=wrong-cal-token", nil))
+	e.serve(httptest.NewRequest(http.MethodGet, "/calendar.ics?token="+tok, nil))
+	e.serve(httptest.NewRequest(http.MethodGet, "/calendar.ics?token=wrong-cal-token", nil))
 	e.serve(withCookie(htmlReq("/anime/nope/1"), c))
 	e.serve(withCookie(formReq("POST", "/logout", nil), c))
 	out := buf.String()
@@ -726,7 +727,7 @@ func TestProtectedCachesArePrivate(t *testing.T) {
 			t.Errorf("%s: Vary %q", what, rec.Header().Values("Vary"))
 		}
 	}
-	private("cover", e.serve(withCookie(httptest.NewRequest("GET", "/covers/c.jpg", nil), c)), 200)
+	private("cover", e.serve(withCookie(httptest.NewRequest(http.MethodGet, "/covers/c.jpg", nil), c)), 200)
 	private("page", e.serve(withCookie(htmlReq("/anime"), c)), 200)
 	private("404 page", e.serve(withCookie(htmlReq("/lists/999.css"), c)), 404)
 	private("redirect", e.serve(withCookie(formReq("POST", "/settings/time-zone", url.Values{"time_zone": {"Europe/Berlin"}}), c)), http.StatusSeeOther)
@@ -738,8 +739,8 @@ func TestProtectedCachesArePrivate(t *testing.T) {
 		}
 	}
 	noStore("303", e.serve(htmlReq("/anime")))
-	noStore("401", e.serve(httptest.NewRequest("GET", "/anime", nil)))
-	hx := httptest.NewRequest("GET", "/anime", nil)
+	noStore("401", e.serve(httptest.NewRequest(http.MethodGet, "/anime", nil)))
+	hx := httptest.NewRequest(http.MethodGet, "/anime", nil)
 	hx.Header.Set("HX-Request", "true")
 	noStore("htmx", e.serve(hx))
 	noStore("login page", e.serve(htmlReq("/login")))
@@ -779,7 +780,7 @@ func TestThrottledAddressLoggedOncePerWait(t *testing.T) {
 	e := newEnv(t)
 	e.lock(t)
 	try := func(n int) {
-		for i := 0; i < n; i++ {
+		for range n {
 			r := formReq("POST", "/login", url.Values{"password": {"wrong one!"}})
 			r.RemoteAddr = "192.0.2.9:1"
 			e.serve(r)
@@ -802,7 +803,7 @@ func TestModeReadErrorIs503(t *testing.T) {
 	e := newEnv(t)
 	e.lock(t)
 	e.d.Close()
-	for _, r := range []*http.Request{htmlReq("/anime"), httptest.NewRequest("GET", "/calendar.ics", nil), formReq("POST", "/login", url.Values{"password": {testPassword}})} {
+	for _, r := range []*http.Request{htmlReq("/anime"), httptest.NewRequest(http.MethodGet, "/calendar.ics", nil), formReq("POST", "/login", url.Values{"password": {testPassword}})} {
 		rec := e.serve(r)
 		if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Cache-Control") != "no-store" ||
 			!strings.Contains(rec.Body.String(), "Allister can't read its access setting right now") {
@@ -818,12 +819,12 @@ func TestModeReadErrorKeepsPublicRoutes(t *testing.T) {
 	e := newEnv(t)
 	e.lock(t)
 	e.d.Close()
-	rec := e.serve(httptest.NewRequest("GET", "/healthz", nil))
+	rec := e.serve(httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if rec.Code != 200 || rec.Body.String() != "ok" {
 		t.Errorf("healthz: %d %q", rec.Code, rec.Body.String())
 	}
 	for _, p := range append([]string{"/static/app.js"}, publicPaths...) {
-		if rec := e.serve(httptest.NewRequest("GET", p, nil)); rec.Code != 200 {
+		if rec := e.serve(httptest.NewRequest(http.MethodGet, p, nil)); rec.Code != 200 {
 			t.Errorf("%s: %d", p, rec.Code)
 		}
 	}

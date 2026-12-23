@@ -511,3 +511,21 @@ func TestRemoveFromCustomListChecksTheItem(t *testing.T) {
 		t.Fatalf("after remove %+v, %v", got, err)
 	}
 }
+
+// A create or rename that loses the name race to another connection hits the
+// UNIQUE (user_id, name_key) index; that failure is ErrListExists, not a 500.
+func TestListNameUniqueFailureIsErrListExists(t *testing.T) {
+	e := newEnv(t)
+	mustCustomList(t, e.lib, "Shelf")
+	_, err := e.db.Exec(`INSERT INTO lists(user_id, name, name_key, manual_order, created_at, updated_at) VALUES (1, 'SHELF', 'shelf', 0, '', '')`)
+	if err == nil {
+		t.Fatal("duplicate name_key was accepted")
+	}
+	if got := mapListNameErr(fmt.Errorf("create list: %w", err)); !errors.Is(got, ErrListExists) {
+		t.Fatalf("mapped %v, want ErrListExists", got)
+	}
+	other := errors.New("disk I/O error")
+	if got := mapListNameErr(other); got != other {
+		t.Fatalf("other error mapped to %v", got)
+	}
+}

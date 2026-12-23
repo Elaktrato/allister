@@ -19,6 +19,10 @@ type Config struct {
 	// ResetAccess is ALLISTER_RESET_ACCESS: when set, every start switches
 	// the password lock off.
 	ResetAccess string
+	// PrivateTargets is ALLISTER_PRIVATE_TARGETS: who may send
+	// notifications and backup uploads to private addresses ("admin", the
+	// default, or "all").
+	PrivateTargets string
 }
 
 func Load() Config {
@@ -34,6 +38,7 @@ func Load() Config {
 		MALClientID:      env("MAL_CLIENT_ID", ""),
 		TrustedProxies:   env("TRUSTED_PROXIES", ""),
 		ResetAccess:      env("ALLISTER_RESET_ACCESS", ""),
+		PrivateTargets:   env("ALLISTER_PRIVATE_TARGETS", ""),
 	}
 }
 

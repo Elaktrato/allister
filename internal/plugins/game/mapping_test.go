@@ -103,14 +103,14 @@ func TestGameCaps(t *testing.T) {
 		Tags: []plugin.Tag{{Name: strings.Repeat("t", 80)}},
 	}
 	r.Genres = append(r.Genres, strings.Repeat("g", 80))
-	for i := 0; i < 60; i++ {
+	for i := range 60 {
 		r.Genres = append(r.Genres, fmt.Sprintf("genre-%02d", i))
 	}
-	for i := 0; i < 120; i++ {
+	for i := range 120 {
 		r.Tags = append(r.Tags, plugin.Tag{Name: fmt.Sprintf("tag-%03d", i)})
 	}
 	var rs []plugin.ItemSummary
-	for i := 0; i < 30; i++ {
+	for i := range 30 {
 		rs = append(rs, plugin.ItemSummary{
 			Source: strings.Repeat("s", 200), ID: fmt.Sprintf("rec-%02d", i),
 			Titles: []plugin.Title{{Lang: "en", Text: strings.Repeat("r", 400)}},
