@@ -27,6 +27,7 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 - At most a few password checks run at once, so login attempts from many addresses cannot take every CPU. (T6)
 - Large uploads (restore, import, cover, font) are refused with "Allister's disk is almost full" (507) while they would leave less than 512 MiB free on the data disk. (T7)
 - A request has 5 minutes to send its body (an hour for a backup restore), so a client that trickles a body no longer holds a connection open. (T15)
+- `/static/` no longer lists its directories; a directory path answers 404 (found by the ZAP scan).
 
 ## v0.8.0 - 2026-12-14
 
