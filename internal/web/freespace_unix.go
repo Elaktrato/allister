@@ -10,5 +10,5 @@ var freeSpace = func(dir string) (uint64, bool) {
 	if err := unix.Statfs(dir, &st); err != nil {
 		return 0, false
 	}
-	return st.Bavail * uint64(st.Bsize), true //nolint:gosec // G115: Bsize is a positive block size
+	return st.Bavail * uint64(st.Bsize), true
 }

@@ -21,7 +21,7 @@ func TestUploadRefusedWhenDiskNearlyFull(t *testing.T) {
 	h := s.diskGuard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = true }))
 	post := func(size int) int {
 		reached = false
-		r := httptest.NewRequest("POST", "/settings/backup/restore", bytes.NewReader(make([]byte, size)))
+		r := httptest.NewRequest(http.MethodPost, "/settings/backup/restore", bytes.NewReader(make([]byte, size)))
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, r)
 		if rec.Code == http.StatusOK && !reached {
