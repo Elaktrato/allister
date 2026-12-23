@@ -169,3 +169,28 @@ func TestDuplicatesPerformance(t *testing.T) {
 		t.Fatalf("took %v, want under 1s", d)
 	}
 }
+
+// An empty external id value (never saved today, possible in older rows)
+// pairs nothing.
+func TestDuplicatesIgnoreEmptyExternalIDs(t *testing.T) {
+	e := newEnv(t)
+	a := dupAdd(t, e.lib, "book", "book", dupBook("ol", "1", "Dune", nil), true)
+	b := dupAdd(t, e.lib, "book", "book", dupBook("gb", "2", "Children of Dune", nil), true)
+	mustExec(t, e.db, `INSERT INTO external_ids(item_id, type, value) VALUES (?, 'isbn', ''), (?, 'isbn', '')`, a, b)
+	if got, err := e.lib.Duplicates(bg, "book"); err != nil || len(got) != 0 {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+}
+
+func TestDismissDuplicateRefusesItemsOfAnotherPluginOrKind(t *testing.T) {
+	e := newEnv(t)
+	book := dupAdd(t, e.lib, "book", "book", dupBook("ol", "1", "Dune", nil), true)
+	show := dupAdd(t, e.lib, "tv", "show", dupShow("1", "Dune", nil), true)
+	before := dbDump(t, e.db)
+	if err := e.lib.DismissDuplicate(bg, book, show); !errors.Is(err, ErrInvalid) || errors.Is(err, ErrNoEntry) {
+		t.Fatalf("err = %v, want ErrInvalid (not unknown)", err)
+	}
+	if dbDump(t, e.db) != before {
+		t.Fatal("a refused dismissal changed the database")
+	}
+}
