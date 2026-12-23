@@ -152,9 +152,9 @@ func TestPresetsAreReadable(t *testing.T) {
 	}
 	for _, p := range Presets {
 		for _, pr := range Pairs {
-			min := pr.Min
+			lo := pr.Min
 			if p.ID == "contrast" && pr.Min == 4.5 {
-				min = 7
+				lo = 7
 			}
 			c := Contrast(p.Colors[pr.Fg], p.Colors[pr.Bg])
 			if want, ok := midnightShortfalls[[2]string{pr.Fg, pr.Bg}]; ok && p.ID == DefaultPreset {
@@ -163,8 +163,8 @@ func TestPresetsAreReadable(t *testing.T) {
 				}
 				continue
 			}
-			if c < min {
-				t.Errorf("%s: %s %s on %s %s = %.2f:1, want >= %.1f", p.ID, pr.Fg, p.Colors[pr.Fg], pr.Bg, p.Colors[pr.Bg], c, min)
+			if c < lo {
+				t.Errorf("%s: %s %s on %s %s = %.2f:1, want >= %.1f", p.ID, pr.Fg, p.Colors[pr.Fg], pr.Bg, p.Colors[pr.Bg], c, lo)
 			}
 		}
 		if w := Warnings(p.Colors); len(w) != 0 {

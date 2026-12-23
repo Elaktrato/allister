@@ -234,7 +234,7 @@ func isToday(d, now time.Time) bool {
 func (s *server) fillCalendarWeek(ctx context.Context, v *calendarView, week, now time.Time, rows []library.ScheduledEntry) {
 	end := week.AddDate(0, 0, 7)
 	byDay := s.collectReleases(ctx, rows, week, end, now, v.Plugin)
-	for i := 0; i < 7; i++ {
+	for i := range 7 {
 		d := week.AddDate(0, 0, i)
 		v.Week = append(v.Week, calendarDay{Day: d.Day(), Label: d.Format("Jan 2"), InMonth: true,
 			Today: isToday(d, now), Releases: byDay[d.Format("2006-01-02")]})
@@ -267,9 +267,9 @@ func (s *server) fillCalendar(ctx context.Context, v *calendarView, month, now t
 	cells := lead + days
 	weeks := (cells + 6) / 7
 	byDay := s.collectReleases(ctx, rows, month, next, now, v.Plugin)
-	for w := 0; w < weeks; w++ {
+	for w := range weeks {
 		week := make([]calendarDay, 0, 7)
-		for i := 0; i < 7; i++ {
+		for i := range 7 {
 			d := start.AddDate(0, 0, w*7+i)
 			day := calendarDay{Day: d.Day(), InMonth: d.Month() == month.Month(), Today: isToday(d, now)}
 			if day.InMonth {

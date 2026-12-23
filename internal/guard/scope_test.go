@@ -212,7 +212,7 @@ func foldString(e ast.Expr, consts map[string]string) (string, bool) {
 // (top-level), resolving constants that refer to each other.
 func collectConsts(files []*ast.File) map[string]string {
 	consts := map[string]string{}
-	for pass := 0; pass < 4; pass++ {
+	for range 4 {
 		for _, f := range files {
 			for _, d := range f.Decls {
 				gd, ok := d.(*ast.GenDecl)

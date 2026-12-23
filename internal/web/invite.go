@@ -81,6 +81,8 @@ func inviteGone(st auth.InviteStatus) (string, int) {
 		return inviteUsedMsg, http.StatusGone
 	case auth.InviteCancelled:
 		return inviteCancelledMsg, http.StatusGone
+	default:
+		// any other state gets the not-valid page below
 	}
 	return inviteUnknownMsg, http.StatusNotFound
 }

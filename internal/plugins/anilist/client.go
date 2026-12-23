@@ -363,7 +363,7 @@ type apiMedia struct {
 	} `json:"recommendations"`
 }
 
-func (m apiMedia) searchResult() SearchResult {
+func (m *apiMedia) searchResult() SearchResult {
 	r := SearchResult{
 		Source:   AniList,
 		ID:       strconv.Itoa(m.ID),
@@ -392,7 +392,7 @@ func (m apiMedia) searchResult() SearchResult {
 
 // animationStudios returns the names of the animation studios among the
 // studio edges, main studios first (only those when mainOnly).
-func (m apiMedia) animationStudios(mainOnly bool) []string {
+func (m *apiMedia) animationStudios(mainOnly bool) []string {
 	var main, other []string
 	for _, e := range m.Studios.Edges {
 		name := strings.TrimSpace(e.Node.Name)

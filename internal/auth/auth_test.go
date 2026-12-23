@@ -65,7 +65,7 @@ func TestHashAndCheck(t *testing.T) {
 
 func TestTokens(t *testing.T) {
 	seen := map[string]bool{}
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		plain, hash, err := NewToken()
 		if err != nil {
 			t.Fatal(err)
@@ -92,7 +92,7 @@ func TestThrottle(t *testing.T) {
 	if th.Wait("1.1.1.1") != 0 {
 		t.Fatal("fresh address must not wait")
 	}
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		th.Fail("1.1.1.1")
 	}
 	if th.Wait("1.1.1.1") != 0 {
@@ -109,7 +109,7 @@ func TestThrottle(t *testing.T) {
 	if th.Wait("1.1.1.1") != 0 {
 		t.Error("window passed but still waiting")
 	}
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		th.Fail("1.1.1.1")
 	}
 	if th.Wait("1.1.1.1") == 0 {
@@ -122,7 +122,7 @@ func TestThrottle(t *testing.T) {
 }
 
 func req(remote string, hdr ...string) *http.Request {
-	r := httptest.NewRequest("GET", "/", nil)
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	r.RemoteAddr = remote
 	for i := 0; i+1 < len(hdr); i += 2 {
 		r.Header.Set(hdr[i], hdr[i+1])
@@ -234,10 +234,10 @@ func TestSafeNext(t *testing.T) {
 func TestThrottleMemory(t *testing.T) {
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	th := NewThrottle(3, 15*time.Minute, func() time.Time { return now })
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		th.Fail(fmt.Sprintf("10.0.0.%d", i))
 	}
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		th.Fail("9.9.9.9")
 	}
 	if n := len(th.fails["9.9.9.9"]); n != 3 {
@@ -249,7 +249,7 @@ func TestThrottleMemory(t *testing.T) {
 		t.Errorf("expired entries kept: %d", len(th.fails))
 	}
 	// key cap, evicting the oldest last failure
-	for i := 0; i < maxKeys+5; i++ {
+	for i := range maxKeys + 5 {
 		now = now.Add(time.Millisecond)
 		th.Fail(fmt.Sprintf("k%d", i))
 	}
@@ -283,11 +283,11 @@ func TestThrottleIPv6Prefix(t *testing.T) {
 func TestThrottleConcurrent(t *testing.T) {
 	th := NewThrottle(5, time.Minute, nil)
 	var wg sync.WaitGroup
-	for g := 0; g < 8; g++ {
+	for g := range 8 {
 		wg.Add(1)
 		go func(g int) {
 			defer wg.Done()
-			for i := 0; i < 200; i++ {
+			for i := range 200 {
 				a := fmt.Sprintf("10.0.%d.%d", g, i%7)
 				th.Fail(a)
 				th.Wait(a)
@@ -318,7 +318,7 @@ func TestThrottleAttemptAtomic(t *testing.T) {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	allowed := 0
-	for i := 0; i < 200; i++ {
+	for range 200 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

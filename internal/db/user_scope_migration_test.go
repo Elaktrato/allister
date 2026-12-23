@@ -54,6 +54,9 @@ func fkViolations(t *testing.T, q interface {
 		}
 		out = append(out, tbl+"->"+parent)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	return out
 }
 
@@ -132,6 +135,9 @@ func uniqueKeys(t *testing.T, d *sql.DB, table string) []string {
 		}
 		names = append(names, n)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	rows.Close()
 	var out []string
 	for _, n := range names {
@@ -146,6 +152,9 @@ func uniqueKeys(t *testing.T, d *sql.DB, table string) []string {
 				t.Fatal(err)
 			}
 			cols = append(cols, c)
+		}
+		if err := cr.Err(); err != nil {
+			t.Fatal(err)
 		}
 		cr.Close()
 		out = append(out, strings.Join(cols, ","))
@@ -373,10 +382,13 @@ func TestUserScopeMigrationRerunIsNoop(t *testing.T) {
 			}
 			b.WriteString(s + "\n")
 		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
 		return b.String()
 	}
 	s := schema()
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		if err := upUserScope(context.Background(), d); err != nil {
 			t.Fatalf("rerun %d: %v", i, err)
 		}
@@ -409,7 +421,10 @@ func TestUserScopeMigrationRerunIsNoop(t *testing.T) {
 
 // plantDanglingCredit inserts a credit of a missing item with foreign keys
 // off on one connection.
-func plantDanglingCredit(t *testing.T, d *sql.DB) { plantDanglingCredits(t, d, 1) }
+func plantDanglingCredit(t *testing.T, d *sql.DB) {
+	t.Helper()
+	plantDanglingCredits(t, d, 1)
+}
 
 // plantDanglingCredits inserts n credits of missing items (9001, 9002, ...)
 // with foreign keys off on one connection.
@@ -448,6 +463,9 @@ func danglingRowids(t *testing.T, d *sql.DB) []string {
 			t.Fatal(err)
 		}
 		out = append(out, fmt.Sprint(id))
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 	return out
 }
@@ -593,6 +611,9 @@ func columnShape(t *testing.T, d *sql.DB, table string) string {
 				t.Fatal(err)
 			}
 			b.WriteString(s + "\n")
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
 		}
 		rows.Close()
 	}

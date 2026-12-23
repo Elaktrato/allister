@@ -169,7 +169,7 @@ func TestSnapshotMatchesTheStylesheet(t *testing.T) {
 	ctx := context.Background()
 	st := &mapStore{m: map[string]string{KeyPreset: "paper"}}
 	s := NewService(st, nil)
-	for i := 0; i < 2; i++ { // computed, then cached
+	for i := range 2 { // computed, then cached
 		res, v := s.Snapshot(ctx)
 		_, want := s.Stylesheet(ctx)
 		if res.Preset != "paper" || v != want {
