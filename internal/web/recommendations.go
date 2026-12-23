@@ -47,8 +47,8 @@ type recEntry struct {
 	at   time.Time
 }
 
-func newRecCache(now func() time.Time, max int, ttl time.Duration) *recCache {
-	return &recCache{now: now, max: max, ttl: ttl, m: map[string]recEntry{}}
+func newRecCache(now func() time.Time, limit int, ttl time.Duration) *recCache {
+	return &recCache{now: now, max: limit, ttl: ttl, m: map[string]recEntry{}}
 }
 
 func (c *recCache) get(key string) ([]plugin.ItemSummary, bool) {

@@ -9,6 +9,7 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 ### Added
 
 - **CI: OWASP ZAP baseline scan of the running app.** The image job now runs ZAP's passive baseline scan against the built image, in Open mode and in Accounts mode as a visitor without a session; rule levels are in `scripts/zap-rules.tsv`, reports are the `zap-reports` artifact, and `scripts/ci.sh zap <image>` runs it locally. Details: `docs/ci.md`.
+- **Remove an entry from the Edit dialog.** The Edit dialog now has a "Remove from library" button, so an entry can be deleted from the cards view, the home page and the item page too, not only from the table's trash icon or the bulk bar. It asks first; removing from the item page returns to the list.
 - **New seasons of finished shows.** Once a week Allister now asks for the air dates of your completed TV shows. When a show gets a season after the one you finished (your season progress, else the season count it had when you added it), its episodes appear in the calendar and the calendar feed, and you get one "New season" notification (under the existing new releases switch): "Dark: season 3 starts 2 Mar 2027". Only seasons starting in the last 30 days (and after releases were switched on) or later are announced, so upgrading sends no history; shows numbered by year are left alone. The entry stays completed until you change it. Shows from TMDB now have air dates too, taken from TVmaze. Migration 00036 remembers which seasons were announced.
 
 ### Changed

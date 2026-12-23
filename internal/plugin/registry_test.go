@@ -161,7 +161,7 @@ func TestRegistryConcurrentUse(t *testing.T) {
 	ctx := context.Background()
 	r := plugin.NewRegistry(plugin.OneStore(plugintest.NewMemEnabled()))
 	var wg sync.WaitGroup
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		id := "p" + string(rune('a'+i))
 		wg.Add(3)
 		go func() { defer wg.Done(); _ = r.Register(plugintest.BookPlugin(plugintest.WithID(id))) }()

@@ -120,7 +120,7 @@ func TestExporterRoundTripsJSON(t *testing.T) {
 
 func TestExporterIsDeterministic(t *testing.T) {
 	first := export(t, sampleEntries())
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		if got := export(t, sampleEntries()); !bytes.Equal(got, first) {
 			t.Fatalf("run %d differs:\n%s\n%s", i, first, got)
 		}
@@ -160,7 +160,7 @@ func (f *failWriter) Write(p []byte) (int, error) {
 }
 
 func TestExporterReturnsWriteErrors(t *testing.T) {
-	for n := 0; n < 4; n++ {
+	for n := range 4 {
 		err := exporter(t).Export(context.Background(), sampleEntries(), &failWriter{n: n})
 		if err == nil || !strings.Contains(err.Error(), "disk full") {
 			t.Errorf("n=%d err = %v", n, err)

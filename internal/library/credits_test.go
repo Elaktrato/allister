@@ -20,7 +20,7 @@ func TestSaveCreditsIsIdempotent(t *testing.T) {
 		{Role: "actor", Person: plugin.PersonRef{ID: "p1", Name: "A", ImageURL: "https://img/a.jpg", URL: "https://x/a"}},
 		{Role: "actor", Person: plugin.PersonRef{ID: "p2", Name: "B"}},
 	}
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		if err := e.lib.SaveCredits(ctx, id, cs); err != nil {
 			t.Fatal(err)
 		}

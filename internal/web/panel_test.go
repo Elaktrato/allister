@@ -42,6 +42,7 @@ func filterCount(t *testing.T, body string) string {
 var filterCountRe = regexp.MustCompile(`<span id="filter-count"[^>]*>((?:<span class="[^"]*">\d+<span class="sr-only"> active</span></span>)?)</span>`)
 
 func panelEnv(t *testing.T) *fixtureEnv {
+	t.Helper()
 	e := newFixtureEnv(t)
 	active := library.Entry{Status: library.Active}
 	e.addFixture(t, "tv", "show", showWith("1", "Dark", []string{"Drama"}, plugin.Tag{Name: "Loop"}), active)

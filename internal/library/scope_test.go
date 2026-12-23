@@ -514,12 +514,12 @@ func TestUserTwoSeesNoneOfUserOnesItems(t *testing.T) {
 // walks every other file and checks that each such method has a scope case.
 // A file listed here that gains one fails the test, and so does a new file
 // that is neither listed nor has one.
-// backup.go's Backup*/Restore* methods address rows by source identity, uid
+// The Backup*/Restore* methods (backup*.go, restore.go) address rows by source identity, uid
 // or name, never by id: TestBackupHoldsOnlyOwnRows and TestRestoreIsPerUser
 // cover them (TestScopeWalkCoversBackupAndRestore checks that they call each
 // one).
 var noIDMethodFiles = map[string]bool{
-	"admin.go": true, "backup.go": true, "export.go": true, "events.go": true, "fields.go": true, "releases.go": true, "returns.go": true, "sequels.go": true, "statstime.go": true,
+	"admin.go": true, "backup.go": true, "backup_lists.go": true, "backup_refs.go": true, "backup_series.go": true, "restore.go": true, "export.go": true, "events.go": true, "fields.go": true, "releases.go": true, "returns.go": true, "sequels.go": true, "statstime.go": true,
 	"textcheck.go": true, "upgrades.go": true, "wipe.go": true, "years.go": true,
 }
 

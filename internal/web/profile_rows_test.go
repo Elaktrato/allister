@@ -45,7 +45,7 @@ func TestProfileRowIsAnAllowList(t *testing.T) {
 		"ShowLabels": true, "BarPct": true, "Score": true, "ScoreAttr": true, "Rated": true, "Started": true, "Finished": true,
 		"RepeatMarker": true, "Repeats": true, "RepeatsTitle": true}
 	rv := reflect.ValueOf(v)
-	for i := 0; i < rv.NumField(); i++ {
+	for i := range rv.NumField() {
 		name := rv.Type().Field(i).Name
 		if !allowed[name] && !rv.Field(i).IsZero() {
 			t.Errorf("rowView.%s is set on a profile row: %v", name, rv.Field(i).Interface())
