@@ -394,7 +394,7 @@ func (s *server) addRef(w http.ResponseWriter, r *http.Request, pluginID string)
 
 // kindFor is the kind a request names, else the plugin's first kind.
 func kindFor(m plugin.Manifest, ref itemRef) plugin.KindDef {
-	if k, ok := kindDef(m, ref.Kind); ok {
+	if k, ok := m.Kind(ref.Kind); ok {
 		return k
 	}
 	return m.Kinds[0]

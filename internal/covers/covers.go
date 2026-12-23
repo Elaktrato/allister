@@ -44,13 +44,20 @@ var extensions = map[string]string{
 	"image/avif": ".avif",
 }
 
+// IsRemote reports whether a stored image value is a remote URL, not the
+// name of a downloaded file.
+func IsRemote(s string) bool {
+	l := strings.ToLower(s)
+	return strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://")
+}
+
 // Src returns the URL to use in templates for a stored image value: remote
 // URLs unchanged, "" for empty, otherwise /covers/<escaped name>.
 func Src(path string) string {
 	if path == "" {
 		return ""
 	}
-	if strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
+	if IsRemote(path) {
 		return path
 	}
 	return "/covers/" + url.PathEscape(path)

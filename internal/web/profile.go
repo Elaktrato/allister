@@ -22,7 +22,6 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 
 	"github.com/allister/allister/internal/auth"
 	"github.com/allister/allister/internal/covers"
@@ -135,7 +134,7 @@ func (sub *profileSubject) hiddenField(ctx context.Context, m plugin.Manifest, k
 // covers route (any logged-in user may read it), on /p/ the link's own
 // cover route; a remote URL stays as it is.
 func (sub *profileSubject) cover(path string) string {
-	if !sub.public || path == "" || strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
+	if !sub.public || path == "" || covers.IsRemote(path) {
 		return covers.Src(path)
 	}
 	return sub.base + "/covers/" + url.PathEscape(path)

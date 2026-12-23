@@ -73,7 +73,7 @@ func (s *server) titleLang(ctx context.Context, m plugin.Manifest) string {
 // titleFallback is the declared fallback order of kind key of m, else of k
 // (the kind of the page shown, for summaries naming another kind).
 func titleFallback(m plugin.Manifest, k plugin.KindDef, key string) []string {
-	if kd, ok := kindDef(m, key); ok && key != "" {
+	if kd, ok := m.Kind(key); ok && key != "" {
 		return kd.TitleFallback
 	}
 	return k.TitleFallback
@@ -197,7 +197,7 @@ func (s *server) summaryHider(ctx context.Context, m plugin.Manifest, k plugin.K
 	}
 	return func(sum plugin.ItemSummary) bool {
 		kd := k
-		if sk, ok := kindDef(m, sum.Kind); ok && sum.Kind != "" {
+		if sk, ok := m.Kind(sum.Kind); ok && sum.Kind != "" {
 			kd = sk
 		}
 		return kd.AdultField != "" && sum.Fields[kd.AdultField].Text == "yes"
@@ -286,7 +286,7 @@ func idleKind(m plugin.Manifest) (plugin.KindDef, bool) {
 		}
 		key = kinds[0]
 	}
-	return kindDef(m, key)
+	return m.Kind(key)
 }
 
 // idleFormFor is m's idle form showing value (nil without an IdlePause
@@ -740,7 +740,7 @@ func (s *server) postColumns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	kind := r.PostForm.Get("kind")
-	k, ok := kindDef(m, kind)
+	k, ok := m.Kind(kind)
 	if !ok || kind == "" {
 		http.Error(w, "unknown kind", http.StatusBadRequest)
 		return
@@ -894,14 +894,11 @@ func refreshPace(m plugin.Manifest, start time.Time) func(library.RefreshTarget)
 		if !ok {
 			at = start
 		}
-		rpm := 0
-		if i := slices.IndexFunc(m.Sources, func(si plugin.SourceInfo) bool { return si.ID == it.Source }); i >= 0 {
-			rpm = m.Sources[i].RequestsPerMinute
-		}
-		if rpm > 0 {
+		src, _ := sourceInfo(m, it.Source)
+		if rpm := src.RequestsPerMinute; rpm > 0 {
 			calls := 1
-			if i := slices.IndexFunc(m.Kinds, func(k plugin.KindDef) bool { return k.Key == it.Kind }); i >= 0 &&
-				slices.ContainsFunc(m.Kinds[i].Sections, func(sec plugin.SectionDef) bool { return sec.Type == plugin.SectionPeople }) {
+			if k, ok := m.Kind(it.Kind); ok &&
+				slices.ContainsFunc(k.Sections, func(sec plugin.SectionDef) bool { return sec.Type == plugin.SectionPeople }) {
 				calls = 2
 			}
 			next[it.Source] = at.Add(time.Duration(calls) * time.Minute / time.Duration(rpm))
@@ -993,4 +990,20 @@ func (s *server) postPluginRefresh(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	http.Redirect(w, r, pluginSettingsURL(m.ID)+"#refresh", http.StatusSeeOther)
+}
+
+// mountPluginSettings registers the routes of Settings > Plugins.
+func (s *server) mountPluginSettings(mux *routeMux) {
+	mux.HandleFunc("GET /settings/plugins", s.getPlugins)
+	mux.HandleFunc("POST /settings/plugins/{id}", s.postPlugin)
+	mux.HandleFunc("POST /settings/plugins/{source}/key", s.postSourceKey)
+	mux.HandleFunc("GET /settings/plugins/{id}", s.getPluginSettings)
+	mux.HandleFunc("POST /settings/plugins/{id}/title-language", s.postTitleLanguage)
+	mux.HandleFunc("POST /settings/plugins/{id}/home", s.postHomeSettings)
+	mux.HandleFunc("POST /settings/plugins/{id}/import/{importer}", s.postPluginImport)
+	mux.HandleFunc("POST /settings/plugins/{id}/columns", s.postColumns)
+	mux.HandleFunc("POST /settings/plugins/{id}/idle", s.postIdleDays)
+	mux.HandleFunc("POST /settings/plugins/{id}/adult", s.postHideAdult)
+	mux.HandleFunc("GET /settings/plugins/{id}/refresh", s.getPluginRefresh)
+	mux.HandleFunc("POST /settings/plugins/{id}/refresh", s.postPluginRefresh)
 }

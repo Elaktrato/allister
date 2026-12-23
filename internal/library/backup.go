@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/allister/allister/internal/covers"
 	"github.com/allister/allister/internal/plugin"
 )
 
@@ -257,7 +258,7 @@ func (l *Library) backupBatch(ctx context.Context, after int64, n int) ([]Backup
 		if bi.ProgressKeys == nil {
 			bi.ProgressKeys = []string{}
 		}
-		if isRemote(cover) {
+		if covers.IsRemote(cover) {
 			bi.CoverURL, bi.CoverSource = cover, ""
 		} else {
 			bi.Cover = cover
@@ -278,10 +279,6 @@ func (l *Library) backupBatch(ctx context.Context, after int64, n int) ([]Backup
 		return nil, nil, err
 	}
 	return items, ids, nil
-}
-
-func isRemote(s string) bool {
-	return strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://")
 }
 
 // eachRow runs query over the batch's ids (bound as IN (...) parameters) and
@@ -449,12 +446,12 @@ func (l *Library) backupParts(ctx context.Context, ids []int64, items []BackupIt
 				&wsid, &wname, &wurl, &wimg)
 		},
 		func(i int) error {
-			if isRemote(pimg) {
+			if covers.IsRemote(pimg) {
 				c.Person.ImageURL = pimg
 			}
 			if wsid.Valid {
 				c.With = &BackupPerson{SourceID: wsid.String, Name: wname.String, URL: wurl.String}
-				if isRemote(wimg.String) {
+				if covers.IsRemote(wimg.String) {
 					c.With.ImageURL = wimg.String
 				}
 			}

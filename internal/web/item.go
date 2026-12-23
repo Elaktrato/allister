@@ -88,15 +88,6 @@ func validPathID(s string) bool {
 	return strings.IndexFunc(s, unicode.IsControl) < 0
 }
 
-func kindDef(m plugin.Manifest, key string) (plugin.KindDef, bool) {
-	for _, k := range m.Kinds {
-		if k.Key == key {
-			return k, true
-		}
-	}
-	return plugin.KindDef{}, false
-}
-
 func sourceInfo(m plugin.Manifest, id string) (plugin.SourceInfo, bool) {
 	for _, si := range m.Sources {
 		if si.ID == id {
@@ -106,7 +97,7 @@ func sourceInfo(m plugin.Manifest, id string) (plugin.SourceInfo, bool) {
 	return plugin.SourceInfo{}, false
 }
 
-func hasKind(m plugin.Manifest, key string) bool { _, ok := kindDef(m, key); return ok }
+func hasKind(m plugin.Manifest, key string) bool { _, ok := m.Kind(key); return ok }
 
 func hasSource(m plugin.Manifest, id string) bool { _, ok := sourceInfo(m, id); return ok }
 
@@ -438,7 +429,7 @@ func (s *server) findSaved(ctx context.Context, m plugin.Manifest, ref itemRef) 
 	var found *library.Item
 	var fk plugin.KindDef
 	for i := range items {
-		k, ok := kindDef(m, items[i].Kind)
+		k, ok := m.Kind(items[i].Kind)
 		if !ok || (ref.Kind != "" && k.Key != ref.Kind) {
 			continue
 		}
@@ -490,7 +481,7 @@ func (s *server) loadLive(ctx context.Context, m plugin.Manifest, ref itemRef, u
 		}
 		kindKey = m.Kinds[0].Key
 	}
-	k, _ := kindDef(m, kindKey)
+	k, _ := m.Kind(kindKey)
 	key := liveKey(m.ID, ref.Source, kindKey, ref.ID)
 	c, hit := cachedDetail{}, false
 	if useCache {

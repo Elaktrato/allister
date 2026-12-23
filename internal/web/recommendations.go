@@ -211,7 +211,7 @@ func (s *server) recommendationsKind(ctx context.Context, m plugin.Manifest, ref
 	var k plugin.KindDef
 	switch {
 	case ref.Kind != "":
-		k, _ = kindDef(m, ref.Kind)
+		k, _ = m.Kind(ref.Kind)
 	case len(m.Kinds) == 1:
 		k = m.Kinds[0]
 	default:

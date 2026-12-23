@@ -5,6 +5,7 @@ package anime
 // and the import modes work exactly like the CSV import.
 
 import (
+	"cmp"
 	"context"
 	"encoding/xml"
 	"fmt"
@@ -101,17 +102,7 @@ func (ai accountImporter) ImportAccount(ctx context.Context, account string) (pl
 }
 
 func accountTitle(e anilist.AccountEntry) string {
-	return firstNonEmpty(e.Media.Title.Romaji, e.Media.Title.English, e.Media.Title.Native)
-}
-
-// firstNonEmpty returns the first non-empty string.
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
+	return cmp.Or(e.Media.Title.Romaji, e.Media.Title.English, e.Media.Title.Native)
 }
 
 // malXMLImporter parses the XML export MyAnimeList offers from a user's list

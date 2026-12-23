@@ -206,7 +206,7 @@ func (s *server) collectReleases(ctx context.Context, rows []library.ScheduledEn
 		if !ok || !sourceSchedules(m, row.Source) {
 			continue
 		}
-		k, ok := kindDef(m, row.Kind)
+		k, ok := m.Kind(row.Kind)
 		if !ok {
 			continue
 		}

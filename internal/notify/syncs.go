@@ -169,7 +169,7 @@ func (t LibraryTitles) ItemTitle(ctx context.Context, userID, id int64) (string,
 		if lang == "" {
 			lang = defaultTitleLang(m)
 		}
-		if k, ok := kindOf(m, item.Kind); ok {
+		if k, ok := m.Kind(item.Kind); ok {
 			fallback = k.TitleFallback
 		}
 	}

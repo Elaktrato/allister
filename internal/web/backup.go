@@ -178,67 +178,111 @@ func (s *server) postBackupRestore(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	refuse := func(status int, msg string) {
-		s.renderStatus(w, r, status, "backup", s.backupPage(r.Context(), backupPage{Error: msg}))
-	}
 	if !s.restoreMu.TryLock() {
-		refuse(http.StatusConflict, "A restore or an image cleanup is running. Try again when it has finished.")
+		s.refuseRestore(w, r, http.StatusConflict, restoreRunning)
 		return
 	}
 	defer s.restoreMu.Unlock()
+	upload, ok := s.receiveBackup(w, r)
+	defer upload.remove()
+	if !ok {
+		return
+	}
+	switch upload.mode {
+	case "", "merge":
+		s.mergeBackup(w, r, upload.path)
+	case "replace":
+		s.askReplace(w, r, upload.path)
+	default:
+		s.refuseRestore(w, r, http.StatusUnprocessableEntity, "Please choose how to restore: add to your library or replace it.")
+	}
+}
+
+// restoreRunning refuses a restore while restoreMu is held.
+const restoreRunning = "A restore or an image cleanup is running. Try again when it has finished."
+
+// refuseRestore renders the backup page with the reason a restore is refused.
+func (s *server) refuseRestore(w http.ResponseWriter, r *http.Request, status int, msg string) {
+	s.renderStatus(w, r, status, "backup", s.backupPage(r.Context(), backupPage{Error: msg}))
+}
+
+// backupUpload is an uploaded backup in DATA_DIR/tmp.
+type backupUpload struct {
+	path string // the plain archive
+	mode string
+	temp []string // the files to remove
+}
+
+// remove deletes the upload's temp files.
+func (u *backupUpload) remove() {
+	for _, path := range u.temp {
+		_ = os.Remove(path)
+	}
+}
+
+// receiveBackup spools the posted backup and decrypts an encrypted one; when
+// ok is false the response is written. The caller removes the upload in
+// both cases.
+func (s *server) receiveBackup(w http.ResponseWriter, r *http.Request) (upload backupUpload, ok bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, s.maxBackupBody)
 	path, fields, err := s.spoolBackup(r)
+	upload.mode = fields.mode
 	if path != "" {
-		defer os.Remove(path)
+		upload.temp = append(upload.temp, path)
 	}
-	mode := fields.mode
 	var tooBig *http.MaxBytesError
 	switch {
 	case errors.As(err, &tooBig):
-		refuse(http.StatusRequestEntityTooLarge, fmt.Sprintf("The file is larger than %d MiB.", s.maxBackupBody>>20))
-		return
+		s.refuseRestore(w, r, http.StatusRequestEntityTooLarge, fmt.Sprintf("The file is larger than %d MiB.", s.maxBackupBody>>20))
+		return upload, false
 	case errors.Is(err, errNoBackupFile):
-		refuse(http.StatusUnprocessableEntity, "Please choose the backup file (.zip or .zip.enc) to restore.")
-		return
+		s.refuseRestore(w, r, http.StatusUnprocessableEntity, "Please choose the backup file (.zip or .zip.enc) to restore.")
+		return upload, false
+	case err != nil && r.Context().Err() != nil:
+		log.Printf("backup restore: upload aborted: %v", err)
+		return upload, false
 	case err != nil:
-		if r.Context().Err() != nil {
-			log.Printf("backup restore: upload aborted: %v", err)
-			return
-		}
 		s.internalError(w, r, err)
-		return
+		return upload, false
 	}
 	if s.spoolHook != nil {
 		s.spoolHook(path)
 	}
-	plain, err := s.decryptUpload(path, strings.TrimSpace(fields.password))
-	if plain != "" && plain != path {
-		defer os.Remove(plain)
+	upload.path, err = s.decryptUpload(path, strings.TrimSpace(fields.password))
+	if upload.path != "" && upload.path != path {
+		upload.temp = append(upload.temp, upload.path)
 	}
 	switch {
 	case errors.Is(err, errNeedPassword):
-		refuse(http.StatusUnprocessableEntity, "This backup is encrypted. Please enter its password.")
-		return
+		s.refuseRestore(w, r, http.StatusUnprocessableEntity, "This backup is encrypted. Please enter its password.")
 	case errors.Is(err, autobackup.ErrWrongPassword):
-		refuse(http.StatusUnprocessableEntity, "The password does not match this backup.")
-		return
+		s.refuseRestore(w, r, http.StatusUnprocessableEntity, "The password does not match this backup.")
 	case errors.Is(err, autobackup.ErrDamaged):
-		refuse(http.StatusUnprocessableEntity, "The backup file is damaged.")
-		return
+		s.refuseRestore(w, r, http.StatusUnprocessableEntity, "The backup file is damaged.")
 	case err != nil:
 		s.internalError(w, r, err)
-		return
 	}
-	path = plain
-	switch mode {
-	case "", "merge":
-	case "replace":
-		s.askReplace(w, r, path)
-		return
-	default:
-		refuse(http.StatusUnprocessableEntity, "Please choose how to restore: add to your library or replace it.")
-		return
+	return upload, err == nil
+}
+
+// restoreOptions are the options shared by the merge and the replace restore
+// of the request user.
+func (s *server) restoreOptions(ctx context.Context) backup.Options {
+	opts := backup.Options{
+		Library: s.libFor(ctx), CoversDir: s.deps.CoversDir,
+		// disabled plugins' jobs wait at the queue's gate
+		Enqueue: func(ctx context.Context, itemID int64, pluginID string) { s.enqueueSync(ctx, pluginID, itemID) },
 	}
+	if s.deps.Settings != nil {
+		opts.TimeZone = s.setFor(ctx)
+		opts.ListPaging = s.setFor(ctx)
+	}
+	return opts
+}
+
+// mergeBackup merges the archive at path into the library and shows the
+// summary.
+func (s *server) mergeBackup(w http.ResponseWriter, r *http.Request, path string) {
 	f, err := os.Open(path) //nolint:gosec // G304: path is the spool file this handler created in DATA_DIR/tmp
 	if err != nil {
 		s.internalError(w, r, err)
@@ -250,34 +294,28 @@ func (s *server) postBackupRestore(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	opts := backup.Options{
-		Library: s.libFor(r.Context()), CoversDir: s.deps.CoversDir, Appearance: s.appearanceFor(r.Context()),
-		// disabled plugins' jobs wait at the queue's gate
-		Enqueue: func(ctx context.Context, itemID int64, pluginID string) { s.enqueueSync(ctx, pluginID, itemID) },
-	}
-	if s.deps.Settings != nil {
-		opts.TimeZone = s.setFor(r.Context())
-		opts.ListPaging = s.setFor(r.Context())
-	}
-	rep, err := backup.Restore(r.Context(), f, fi.Size(), opts)
+	ctx := r.Context()
+	opts := s.restoreOptions(ctx)
+	opts.Appearance = s.appearanceFor(ctx)
+	rep, err := backup.Restore(ctx, f, fi.Size(), opts)
 	// the restore may have added the user's fonts and settings: their
 	// stylesheet is built again on the next request
 	opts.Appearance.Invalidate()
 	// the restore may have set the time zone the user's backup schedule is
 	// in
-	s.reschedule(r.Context())
+	s.reschedule(ctx)
 	var rej *backup.RejectError
 	switch {
 	case errors.As(err, &rej):
 		log.Printf("backup restore: refused: %s", rej.Msg)
-		refuse(http.StatusUnprocessableEntity, rej.Msg)
+		s.refuseRestore(w, r, http.StatusUnprocessableEntity, rej.Msg)
 		return
 	case err != nil:
 		logRestore(rep, err)
-		if r.Context().Err() != nil {
+		if ctx.Err() != nil {
 			return // the client is gone
 		}
-		s.renderStatus(w, r, http.StatusInternalServerError, "backup", s.backupPage(r.Context(), backupPage{Report: rep,
+		s.renderStatus(w, r, http.StatusInternalServerError, "backup", s.backupPage(ctx, backupPage{Report: rep,
 			Error: "The restore stopped because of an internal error (see the log). The items counted as created were restored."}))
 		return
 	}
@@ -286,7 +324,7 @@ func (s *server) postBackupRestore(w http.ResponseWriter, r *http.Request) {
 	if rep.Aborted != "" {
 		status = http.StatusUnprocessableEntity
 	}
-	s.renderStatus(w, r, status, "backup", s.backupPage(r.Context(), backupPage{Report: rep, Error: rep.Aborted}))
+	s.renderStatus(w, r, status, "backup", s.backupPage(ctx, backupPage{Report: rep, Error: rep.Aborted}))
 }
 
 var errNoBackupFile = errors.New("no backup file in the upload")
@@ -492,20 +530,13 @@ const maxConfirmBody = 4 << 10
 // even when the client goes away. Once the backups are held, the pending
 // upload is removed on every path.
 func (s *server) postBackupReplace(w http.ResponseWriter, r *http.Request) {
-	if s.deps.DataDir == "" || s.deps.Library == nil {
-		http.NotFound(w, r)
-		return
-	}
-	refuse := func(status int, msg string) {
-		s.renderStatus(w, r, status, "backup", s.backupPage(r.Context(), backupPage{Error: msg}))
-	}
 	uid := requestUser(r.Context())
-	if uid <= 0 {
+	if s.deps.DataDir == "" || s.deps.Library == nil || uid <= 0 {
 		http.NotFound(w, r)
 		return
 	}
 	if !s.restoreMu.TryLock() {
-		refuse(http.StatusConflict, "A restore or an image cleanup is running. Try again when it has finished.")
+		s.refuseRestore(w, r, http.StatusConflict, restoreRunning)
 		return
 	}
 	defer s.restoreMu.Unlock()
@@ -514,52 +545,69 @@ func (s *server) postBackupReplace(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err == nil {
 		token = r.PostForm.Get("token")
 	}
-	gone := "This replace is no longer waiting for its confirmation (it ran already, a newer upload took its place, or Allister restarted). Nothing was changed: upload the backup again."
-	if !replaceToken.MatchString(token) {
-		refuse(http.StatusUnprocessableEntity, gone)
-		return
-	}
-	path := s.pendingReplace(uid, token)
-	f, err := os.Open(path) //nolint:gosec // G304: the name is built from a checked hex token in DATA_DIR/tmp
+	f, err := s.openPendingReplace(uid, token)
 	if err != nil {
-		refuse(http.StatusUnprocessableEntity, gone)
+		s.refuseRestore(w, r, http.StatusUnprocessableEntity, "This replace is no longer waiting for its confirmation (it ran already, a newer upload took its place, or Allister restarted). Nothing was changed: upload the backup again.")
 		return
 	}
-	// no automatic backup of the user runs during the replace (the safety
-	// backup is written below); a running one keeps the confirmation for a
-	// retry. Only the user's own runner is held.
-	if s.deps.Backups != nil {
-		b, err := s.backupRunner(r.Context())
-		if err != nil {
-			// no runner (stopped: the user is being deleted)
-			_ = f.Close()
-			log.Printf("backup replace: %v", err)
-			refuse(http.StatusUnprocessableEntity, noSafetyBackup)
-			return
-		}
-		if err := b.Hold(); errors.Is(err, autobackup.ErrStopped) {
-			// the user is being deleted: nothing will confirm this upload
-			_ = f.Close()
-			_ = os.Remove(path)
-			refuse(http.StatusUnprocessableEntity, noSafetyBackup)
-			return
-		} else if err != nil {
-			_ = f.Close()
-			s.renderStatus(w, r, http.StatusConflict, "backup", s.backupPage(r.Context(), backupPage{
-				Error: "A backup is being written. Nothing was changed: wait for it to finish, then confirm again.", Confirm: token}))
-			return
-		}
-		defer b.Release()
-	}
-	defer os.Remove(path)
 	defer f.Close()
+	release, ok := s.holdBackups(w, r, f.Name(), token)
+	if !ok {
+		return
+	}
+	defer release()
+	defer os.Remove(f.Name())
+	s.replaceLibrary(w, r, uid, f)
+}
+
+// openPendingReplace opens user uid's upload waiting under token.
+func (s *server) openPendingReplace(uid int64, token string) (*os.File, error) {
+	if !replaceToken.MatchString(token) {
+		return nil, os.ErrNotExist
+	}
+	return os.Open(s.pendingReplace(uid, token))
+}
+
+// holdBackups keeps automatic backups of the user from running during the
+// replace (its safety backup is written by the replace itself); a running
+// one keeps the confirmation of the upload at path for a retry. Only the
+// user's own runner is held. When ok is false the response is written.
+func (s *server) holdBackups(w http.ResponseWriter, r *http.Request, path, token string) (release func(), ok bool) {
+	if s.deps.Backups == nil {
+		return func() {}, true
+	}
+	b, err := s.backupRunner(r.Context())
+	if err != nil {
+		// no runner (stopped: the user is being deleted)
+		log.Printf("backup replace: %v", err)
+		s.refuseRestore(w, r, http.StatusUnprocessableEntity, noSafetyBackup)
+		return nil, false
+	}
+	err = b.Hold()
+	switch {
+	case errors.Is(err, autobackup.ErrStopped):
+		// the user is being deleted: nothing will confirm this upload
+		_ = os.Remove(path) //nolint:gosec // G703: the name is built from a checked hex token in DATA_DIR/tmp
+		s.refuseRestore(w, r, http.StatusUnprocessableEntity, noSafetyBackup)
+		return nil, false
+	case err != nil:
+		s.renderStatus(w, r, http.StatusConflict, "backup", s.backupPage(r.Context(), backupPage{
+			Error: "A backup is being written. Nothing was changed: wait for it to finish, then confirm again.", Confirm: token}))
+		return nil, false
+	}
+	return b.Release, true
+}
+
+// replaceLibrary writes the safety backup and replaces user uid's library
+// with the archive f.
+func (s *server) replaceLibrary(w http.ResponseWriter, r *http.Request, uid int64, f *os.File) {
 	fi, err := f.Stat()
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
 	if !s.canReplace(r.Context()) {
-		refuse(http.StatusUnprocessableEntity, noSafetyBackup)
+		s.refuseRestore(w, r, http.StatusUnprocessableEntity, noSafetyBackup)
 		return
 	}
 	// a closed tab must not stop the replace half way
@@ -567,29 +615,22 @@ func (s *server) postBackupReplace(w http.ResponseWriter, r *http.Request) {
 	name, err := s.deps.SafetyBackup(ctx, uid)
 	if err != nil {
 		log.Printf("backup replace: safety backup: %v", err)
-		refuse(http.StatusInternalServerError, "The safety backup could not be written (see the log), so the library was not replaced. Nothing was changed.")
+		s.refuseRestore(w, r, http.StatusInternalServerError, "The safety backup could not be written (see the log), so the library was not replaced. Nothing was changed.")
 		return
 	}
 	safety := "The safety backup of your library as it was is in the backup folder: " + name + "."
-	opts := backup.Options{
-		Library: s.libFor(ctx), CoversDir: s.deps.CoversDir, Replace: true,
-		// disabled plugins' jobs wait at the queue's gate
-		Enqueue: func(ctx context.Context, itemID int64, pluginID string) { s.enqueueSync(ctx, pluginID, itemID) },
-	}
-	if s.deps.Settings != nil {
-		opts.TimeZone = s.setFor(r.Context())
-		opts.ListPaging = s.setFor(r.Context())
-	}
+	opts := s.restoreOptions(ctx)
+	opts.Replace = true
 	rep, err := backup.Restore(ctx, f, fi.Size(), opts)
 	var rej *backup.RejectError
 	switch {
 	case errors.As(err, &rej):
 		log.Printf("backup replace: refused: %s", rej.Msg)
-		refuse(http.StatusUnprocessableEntity, rej.Msg+" "+safety)
+		s.refuseRestore(w, r, http.StatusUnprocessableEntity, rej.Msg+" "+safety)
 		return
 	case err != nil:
 		logRestore(rep, err)
-		refuse(http.StatusInternalServerError, "The replace failed and was rolled back (see the log). Nothing was changed. "+safety)
+		s.refuseRestore(w, r, http.StatusInternalServerError, "The replace failed and was rolled back (see the log). Nothing was changed. "+safety)
 		return
 	}
 	// the backup's time zone may have replaced ours: the backup schedule
@@ -620,4 +661,18 @@ func logRestore(rep *backup.Report, err error) {
 	if err != nil {
 		log.Printf("backup restore: %v", err)
 	}
+}
+
+// mountBackup registers the routes of Settings > Backup.
+func (s *server) mountBackup(mux *routeMux) {
+	mux.HandleFunc("GET /settings/backup", s.getBackup)
+	mux.HandleFunc("GET /settings/backup/download", s.getBackupDownload)
+	mux.HandleFunc("POST /settings/backup/restore", s.postBackupRestore)
+	mux.HandleFunc("POST /settings/backup/restore/replace", s.postBackupReplace)
+	mux.HandleFunc("POST /settings/backup/schedule", s.postBackupSchedule)
+	mux.HandleFunc("POST /settings/backup/target", s.postBackupTarget)
+	mux.HandleFunc("POST /settings/backup/password", s.postBackupPassword)
+	mux.HandleFunc("POST /settings/backup/now", s.postBackupNow)
+	mux.HandleFunc("POST /settings/backup/cleanup", s.adminOnly(s.postBackupCleanup))
+	mux.HandleFunc("POST /settings/backup/test", s.postBackupTest)
 }

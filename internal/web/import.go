@@ -331,3 +331,11 @@ func (s *server) postImportResume(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err, "")
 	}
 }
+
+// mountImports registers the routes of Settings > Import.
+func (s *server) mountImports(mux *routeMux) {
+	mux.HandleFunc("GET /settings/import", s.getImport)
+	mux.HandleFunc("POST /settings/import", s.postImport)
+	mux.HandleFunc("POST /settings/import/cancel", s.postImportCancel)
+	mux.HandleFunc("POST /settings/import/resume", s.postImportResume)
+}

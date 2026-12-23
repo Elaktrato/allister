@@ -3,6 +3,8 @@ package library
 import (
 	"context"
 	"fmt"
+
+	"github.com/allister/allister/internal/plugin"
 )
 
 // BackupAlias is a merged-away identity of a backup: the identity of the item
@@ -237,7 +239,7 @@ func (l *Library) RestoreAttentionDismissal(ctx context.Context, bd BackupAttent
 		return 0, err
 	}
 	if !validProblem(bd.Problem) {
-		return 0, invalid("dismissed problem has an unknown type %q", truncateRunes(bd.Problem, 40))
+		return 0, invalid("dismissed problem has an unknown type %q", plugin.TruncateRunes(bd.Problem, 40))
 	}
 	stamp, err := restoreStamp("dismissed_at", bd.DismissedAt)
 	if err != nil {
