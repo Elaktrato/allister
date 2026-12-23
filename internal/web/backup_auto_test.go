@@ -480,7 +480,7 @@ func (e *env) restoreEncrypted(t *testing.T, data []byte, name, password, mode s
 		v.Set("mode", mode)
 	}
 	body, ct := multipartBody(t, v, &upload{field: "file", filename: name, ctype: "application/octet-stream", data: data})
-	req := httptest.NewRequest("POST", "/settings/backup/restore", body)
+	req := httptest.NewRequest(http.MethodPost, "/settings/backup/restore", body)
 	req.Header.Set("Content-Type", ct)
 	rec := httptest.NewRecorder()
 	e.h.ServeHTTP(rec, req)

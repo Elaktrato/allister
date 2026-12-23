@@ -34,6 +34,8 @@ type ReleaseLibrary interface {
 	MarkNotified(ctx context.Context, keys []library.ReleaseKey, at time.Time) error
 	PruneNotified(ctx context.Context, before time.Time) (int64, error)
 	FlaggedItems(ctx context.Context, pluginID, kind, key string) (map[int64]bool, error)
+	NewGroups(ctx context.Context, since time.Time) ([]library.ScheduledEntry, error)
+	MarkGroupsNotified(ctx context.Context, keys []library.GroupKey, at time.Time) error
 }
 
 // ReleaseSettings is where the release check reads its switch, floor,
@@ -173,6 +175,9 @@ func (c *releaseRun) check(ctx context.Context) error {
 				return err
 			}
 		}
+		if err := c.sendNewGroups(ctx, now, cfg.ReleaseSince); err != nil {
+			return err
+		}
 	}
 	if _, err := c.lib.PruneNotified(ctx, now.Add(-releaseKeep)); err != nil {
 		return err
@@ -250,6 +255,102 @@ func (c *releaseRun) send(ctx context.Context, from, to time.Time) error {
 	e := releaseEvent(fresh, lines)
 	e.UserID = c.userID
 	c.d.Out.Notify(e)
+	return nil
+}
+
+// sendNewGroups notifies the new groups of finished entries (a new season of
+// a completed show: library.Library.NewGroups) that were never notified,
+// recording them first. Only a group that begins within the last
+// library.ReturningWindow, after releases were switched on (switchedOn), or
+// later is news: one that began earlier is recorded without a message, so
+// neither a first run nor switching releases back on sends history. Groups
+// of disabled plugins, of sources without the schedule capability and of
+// hidden adult items are left out and not recorded, so they are considered
+// again once that changes.
+func (c *releaseRun) sendNewGroups(ctx context.Context, now, switchedOn time.Time) error {
+	since := now.Add(-library.ReturningWindow)
+	if switchedOn.After(since) {
+		since = switchedOn
+	}
+	rows, err := c.lib.NewGroups(ctx, since)
+	if err != nil || len(rows) == 0 {
+		return err
+	}
+	var quiet []library.GroupKey
+	byID := map[string]plugin.Manifest{}
+	on := c.d.Plugins.For(c.userID)
+	for _, m := range c.d.Plugins.Manifests() {
+		if on.IsEnabled(m.ID) {
+			byID[m.ID] = m
+		}
+	}
+	hidden := map[string]map[int64]bool{}
+	var lines []string
+	var keys []library.GroupKey
+	for _, row := range rows {
+		m, ok := byID[row.PluginID]
+		if !ok || !schedules(m, row.Source) {
+			continue
+		}
+		k, ok := kindOf(m, row.Kind)
+		if !ok {
+			continue
+		}
+		hk := m.ID + "\x00" + k.Key
+		h, seen := hidden[hk]
+		if !seen {
+			if k.AdultField != "" && c.st.HideAdult(ctx, m.ID) {
+				if h, err = c.lib.FlaggedItems(ctx, m.ID, k.Key, k.AdultField); err != nil {
+					return err
+				}
+			}
+			hidden[hk] = h
+		}
+		if h[row.ItemID] {
+			continue
+		}
+		key := library.GroupKey{ItemID: row.ItemID, Season: row.Season}
+		if row.GroupStart.Before(since) {
+			quiet = append(quiet, key) // began before the window: history
+			continue
+		}
+		lang := c.st.TitleLang(ctx, m.ID)
+		if lang == "" {
+			lang = defaultTitleLang(m)
+		}
+		title := library.ResolveTitle(row.Titles, lang, k.TitleFallback)
+		if title == "" {
+			title = "(untitled)"
+		}
+		start := row.GroupStart
+		if start.IsZero() {
+			start = row.AirsAt
+		}
+		when := "is out"
+		if start.After(now) {
+			when = "starts " + start.UTC().Format("2 Jan 2006")
+		}
+		lines = append(lines, fmt.Sprintf("%s: season %d %s", title, row.Season, when))
+		keys = append(keys, key)
+	}
+	if err := c.lib.MarkGroupsNotified(ctx, quiet, now); err != nil {
+		return err
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	// recorded before it is queued: a new group is never sent twice
+	if err := c.lib.MarkGroupsNotified(ctx, keys, now); err != nil {
+		return err
+	}
+	title := "New season"
+	if len(keys) > 1 {
+		title = fmt.Sprintf("%d new seasons", len(keys))
+	}
+	if len(lines) > releaseLines {
+		lines = append(lines[:releaseLines], fmt.Sprintf("and %d more", len(lines)-releaseLines))
+	}
+	c.d.Out.Notify(Event{UserID: c.userID, Type: Release, Title: title, Message: strings.Join(lines, "\n")})
 	return nil
 }
 

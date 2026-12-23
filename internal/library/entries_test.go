@@ -417,13 +417,13 @@ func TestCreateEntryIsAtomicUnderConcurrency(t *testing.T) {
 	id := mustSave(t, e.lib, "book", "book", bookWith("ce2", fp(10)))
 	const n = 8
 	errs := make(chan error, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		go func(i int) {
 			errs <- e.lib.CreateEntry(bg, Entry{ItemID: id, Status: Active, Progress: map[string]float64{"pages": float64(i)}})
 		}(i)
 	}
 	ok := 0
-	for i := 0; i < n; i++ {
+	for range n {
 		switch err := <-errs; {
 		case err == nil:
 			ok++

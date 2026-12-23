@@ -95,6 +95,8 @@ func fieldRows(fd plugin.FieldDef, v plugin.FieldValue) ([]fieldRow, error) {
 			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
 				return nil, invalid("field %q: %q is not an http(s) URL", fd.Key, v.Text)
 			}
+		default:
+			// text, number, date and list values need no check beyond the type
 		}
 		s := v.Text
 		return []fieldRow{{key: fd.Key, vtype: fd.Type, text: &s}}, nil

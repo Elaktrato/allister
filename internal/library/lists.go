@@ -160,7 +160,7 @@ func (l *Library) CreateList(ctx context.Context, name string) (List, error) {
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO lists(user_id, name, name_key, manual_order, created_at, updated_at) VALUES (?, ?, ?, 0, `+nowSQL+`, `+nowSQL+`)`, l.userID, name, key)
 	if err != nil {
-		return List{}, fmt.Errorf("create list: %w", err)
+		return List{}, mapListNameErr(fmt.Errorf("create list: %w", err))
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
@@ -191,9 +191,19 @@ func (l *Library) RenameList(ctx context.Context, id int64, name string) error {
 		return ErrListExists
 	}
 	if err := touchList(ctx, tx, l.userID, id, `name = ?, name_key = ?, `, name, key); err != nil {
-		return err
+		return mapListNameErr(err)
 	}
 	return tx.Commit()
+}
+
+// mapListNameErr turns the UNIQUE (user_id, name_key) failure of a concurrent
+// create or rename (the name check and the write are not atomic across
+// connections) into ErrListExists; other errors pass through.
+func mapListNameErr(err error) error {
+	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed: lists.") {
+		return ErrListExists
+	}
+	return err
 }
 
 // touchList sets the list's updated_at, together with the assignments in set

@@ -512,6 +512,8 @@ func sequelFieldText(fd plugin.FieldDef, v plugin.FieldValue) string {
 		return v.Date.Format("2006-01-02")
 	case plugin.FieldList:
 		return strings.Join(v.List, ", ")
+	default:
+		// text, enum and URL values are their text, below
 	}
 	return v.Text
 }

@@ -43,7 +43,7 @@ func (e *env) uploadFont(name, filename string, content []byte, hdr ...string) *
 		fw.Write(content)
 	}
 	mw.Close()
-	req := httptest.NewRequest("POST", "/settings/appearance/fonts", &body)
+	req := httptest.NewRequest(http.MethodPost, "/settings/appearance/fonts", &body)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	for i := 0; i+1 < len(hdr); i += 2 {
 		req.Header.Set(hdr[i], hdr[i+1])
@@ -168,7 +168,7 @@ func TestFontUploadRefusesCrossOrigin(t *testing.T) {
 		t.Fatalf("same-origin upload: %d", rec.Code)
 	}
 	f := e.fonts(t)[0]
-	req := httptest.NewRequest("POST", "/settings/appearance/fonts/"+strconv.FormatInt(f.ID, 10)+"/delete", nil)
+	req := httptest.NewRequest(http.MethodPost, "/settings/appearance/fonts/"+strconv.FormatInt(f.ID, 10)+"/delete", nil)
 	req.Header.Set("Sec-Fetch-Site", "cross-site")
 	rr := httptest.NewRecorder()
 	e.h.ServeHTTP(rr, req)

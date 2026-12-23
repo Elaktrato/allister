@@ -301,6 +301,9 @@ func TestSeedV28IsRealShaped(t *testing.T) {
 		_ = rows.Scan(&tbl, &rowid, &parent, &fk)
 		t.Errorf("foreign key violation in %s (parent %s)", tbl, parent)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	rows.Close()
 	var integrity string
 	if err := d.QueryRow(`PRAGMA integrity_check`).Scan(&integrity); err != nil || integrity != "ok" {

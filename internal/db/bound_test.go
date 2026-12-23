@@ -37,6 +37,9 @@ func settingValues(t *testing.T, d *sql.DB) []string {
 		}
 		out = append(out, s)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	return out
 }
 

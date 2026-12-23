@@ -434,7 +434,7 @@ func TestZeroTotalIsUnbounded(t *testing.T) {
 func TestHugeTermListFailsFast(t *testing.T) {
 	l := newLib(t)
 	q := Query{PluginID: "tv", Kind: "show"}
-	for i := 0; i < 100000; i++ {
+	for i := range 100000 {
 		q.Genres = append(q.Genres, fmt.Sprint("genre-", i))
 	}
 	start := time.Now()

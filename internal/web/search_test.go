@@ -321,7 +321,7 @@ func TestSearchUsesFixturePluginSource(t *testing.T) {
 
 func TestSearchResultsCappedAt20(t *testing.T) {
 	e := newFixtureEnv(t)
-	for i := 0; i < 30; i++ {
+	for i := range 30 {
 		e.book.Summaries = append(e.book.Summaries, bookSummary(strconv.Itoa(i), "Book "+strconv.Itoa(i)))
 	}
 	b := e.get("/book/search?q=b").Body.String()

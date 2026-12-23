@@ -99,6 +99,9 @@ func TestJobOfDeletedUserCannotWrite(t *testing.T) {
 	if rows.Next() {
 		t.Error("foreign key violations after the job")
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // TestEndIfUserGone: a failing job of a user who no longer exists fails for

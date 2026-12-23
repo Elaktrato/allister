@@ -19,7 +19,7 @@ var moreHeaders = map[string]string{"HX-Request": "true", "HX-Target": "list-mor
 // manyShows stores n active shows "Show 001".. in the tv fixture plugin.
 func manyShows(t *testing.T, e *fixtureEnv, n int) {
 	t.Helper()
-	for i := 0; i < n; i++ {
+	for i := range n {
 		e.addFixture(t, "tv", "show", tvShow(fmt.Sprint(i+1), fmt.Sprintf("Show %03d", i+1)), library.Entry{Status: library.Active})
 	}
 }
@@ -223,7 +223,7 @@ func TestListScrollBulkSelectsAllLoaded(t *testing.T) {
 // The Series tab loads more while scrolling too.
 func TestSeriesTabScroll(t *testing.T) {
 	fe := newFixtureEnv(t)
-	for i := 0; i < listPageSize+1; i++ {
+	for i := range listPageSize + 1 {
 		n := strconv.Itoa(i)
 		id := fe.addFixture(t, "tv", "show", tvShow("p"+n, "Show "+n), library.Entry{Status: library.Planned})
 		if _, err := fe.lib.CreateSeries(bg, id, "Set "+n); err != nil {

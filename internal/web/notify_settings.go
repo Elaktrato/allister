@@ -179,13 +179,13 @@ func (s *server) refuseNotify(w http.ResponseWriter, r *http.Request, msg string
 }
 
 // parsePriority reads a posted priority: "" is 0 (the default), otherwise
-// a number from 0 to max.
-func parsePriority(v string, max int) (int, bool) {
+// a number from 0 to limit.
+func parsePriority(v string, limit int) (int, bool) {
 	if v == "" {
 		return 0, true
 	}
 	n, err := strconv.Atoi(v)
-	if err != nil || n < 0 || n > max {
+	if err != nil || n < 0 || n > limit {
 		return 0, false
 	}
 	return n, true

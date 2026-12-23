@@ -184,7 +184,7 @@ func TestInviteUnknownTokensAreThrottled(t *testing.T) {
 	const attacker = "192.0.2.66:1"
 	// the token is looked at before the form: a weak password with an
 	// unknown token reads "not valid" (nothing is hashed for it)
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		rec := e.inviteFrom(attacker, madeUpToken, inviteForm("Mallory", "short"), nil)
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("guess %d: %d", i+1, rec.Code)
@@ -220,7 +220,7 @@ func TestInviteUnknownTokensAreThrottled(t *testing.T) {
 		t.Fatal(err)
 	}
 	const friend = "198.51.100.5:1"
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		for name, c := range map[string]struct {
 			form url.Values
 			want string
@@ -253,11 +253,11 @@ func TestInviteUnknownTokensAreThrottled(t *testing.T) {
 func TestInviteGetDoesNotConsume(t *testing.T) {
 	e := newEnv(t)
 	tok := e.invite(t, e.accounts(t))
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if rec := e.serve(htmlReq("/invite/" + tok)); rec.Code != http.StatusOK {
 			t.Fatalf("GET %d: %d", i, rec.Code)
 		}
-		r := httptest.NewRequest("HEAD", "/invite/"+tok, nil)
+		r := httptest.NewRequest(http.MethodHead, "/invite/"+tok, nil)
 		if rec := e.serve(r); rec.Code != http.StatusOK {
 			t.Fatalf("HEAD %d: %d", i, rec.Code)
 		}
@@ -328,7 +328,7 @@ func TestInviteWithoutCalendarToken(t *testing.T) {
 func TestInviteThrottleExpires(t *testing.T) {
 	e := newEnv(t)
 	tok := e.invite(t, e.accounts(t))
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		e.inviteFrom("192.0.2.66:1", "x", url.Values{}, nil)
 	}
 	if rec := e.inviteFrom("192.0.2.66:1", tok, inviteForm("Anna", annaPassword), nil); rec.Code != http.StatusTooManyRequests {
