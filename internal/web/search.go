@@ -231,7 +231,7 @@ func (s *server) search(w http.ResponseWriter, r *http.Request, pluginID string)
 	if ok && kindKey == "" && len(m.Kinds) > 0 {
 		kindKey = m.Kinds[0].Key
 	}
-	k, okKind := kindDef(m, kindKey)
+	k, okKind := m.Kind(kindKey)
 	if !ok || !okKind {
 		s.errorPage(w, r, http.StatusNotFound, "Not found", "There is no such search.", "")
 		return

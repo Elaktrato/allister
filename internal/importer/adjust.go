@@ -47,7 +47,7 @@ func buildEntry(kind plugin.KindDef, item *library.Item, e plugin.ParsedEntry) (
 	sort.Strings(keys)
 	for _, k := range keys {
 		v := e.Progress[k]
-		def, eligible := progressDef(kind, k)
+		def, eligible := kind.Progress.Track(k)
 		if !eligible || !slices.Contains(item.ProgressKeys, k) {
 			notes = append(notes, fmt.Sprintf("progress %q dropped (not an active progress)", plugin.SingleLine(k, 40)))
 			continue
@@ -94,15 +94,6 @@ func validDay(t time.Time, what string, notes *[]string) *time.Time {
 	return &d
 }
 
-func progressDef(kind plugin.KindDef, key string) (plugin.ProgressDef, bool) {
-	for _, d := range kind.Progress.Eligible {
-		if d.Key == key {
-			return d, true
-		}
-	}
-	return plugin.ProgressDef{}, false
-}
-
 // progressBound mirrors the library: percent is bounded at 100; a count,
 // pages or duration track only by a positive number in its total field.
 func progressBound(def plugin.ProgressDef, item *library.Item) (float64, bool) {
@@ -116,11 +107,4 @@ func progressBound(def plugin.ProgressDef, item *library.Item) (float64, bool) {
 		return math.Floor(*v.Num), true
 	}
 	return 0, false
-}
-
-func truncate(s string, limit int) string {
-	if utf8.RuneCountInString(s) <= limit {
-		return s
-	}
-	return string([]rune(s)[:limit])
 }

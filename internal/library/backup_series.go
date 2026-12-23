@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/allister/allister/internal/covers"
 	"github.com/allister/allister/internal/plugin"
 )
 
@@ -123,7 +124,7 @@ func backupSeriesOf(s *Series, parentUID string) *BackupSeries {
 	bs := &BackupSeries{UID: s.UID, PluginID: s.PluginID, Kind: s.Kind, Title: s.Title,
 		CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt, Description: s.Description,
 		Finished: s.Finished, PartsTotal: s.PartsTotal, Parent: parentUID, Parts: []BackupPartRef{}}
-	if isRemote(s.CoverPath) {
+	if covers.IsRemote(s.CoverPath) {
 		bs.CoverURL = s.CoverPath
 	} else {
 		bs.Cover = s.CoverPath

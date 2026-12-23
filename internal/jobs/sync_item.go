@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/allister/allister/internal/covers"
 	"github.com/allister/allister/internal/library"
@@ -66,10 +65,6 @@ type SyncDeps struct {
 	HTTP *http.Client
 	// CoversDir is DATA_DIR/covers.
 	CoversDir string
-}
-
-func isRemote(p string) bool {
-	return strings.HasPrefix(p, "http://") || strings.HasPrefix(p, "https://")
 }
 
 // SyncItem returns the handler of sync_item jobs. It downloads a remote
@@ -221,7 +216,7 @@ func storeCredits(ctx context.Context, deps SyncDeps, lib *library.Library, item
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if !isRemote(person.ImagePath) {
+		if !covers.IsRemote(person.ImagePath) {
 			continue
 		}
 		name, err := covers.Download(ctx, deps.HTTP, deps.CoversDir, person.ImagePath)
@@ -310,7 +305,7 @@ func downloadItemImages(ctx context.Context, deps SyncDeps, lib *library.Library
 	}
 	var failures []string
 	for _, img := range images {
-		if !isRemote(img.url) {
+		if !covers.IsRemote(img.url) {
 			continue
 		}
 		name, err := covers.Download(ctx, deps.HTTP, deps.CoversDir, img.url)

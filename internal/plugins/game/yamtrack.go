@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 
 	"github.com/allister/allister/internal/plugin"
@@ -83,7 +82,7 @@ func yamtrackGameEntry(row yamtrack.RawRow) (plugin.ParsedEntry, string) {
 	igdbSource := strings.EqualFold(row.Source, SourceIGDB)
 	igdbID := ""
 	if igdbSource {
-		igdbID = numericID(row.MediaID)
+		igdbID = yamtrack.NumericID(row.MediaID)
 	}
 	title := plugin.SingleLine(row.Title, maxTitleRunes)
 	if title == "" {
@@ -118,12 +117,4 @@ func yamtrackGameEntry(row yamtrack.RawRow) (plugin.ParsedEntry, string) {
 		entry.Notes = append(entry.Notes, fmt.Sprintf("source %q is not IGDB; saved as a manual entry", plugin.SingleLine(row.Source, maxIDRunes)))
 	}
 	return entry, ""
-}
-
-func numericID(s string) string {
-	n, err := strconv.Atoi(strings.TrimSpace(s))
-	if err != nil || n <= 0 {
-		return ""
-	}
-	return strconv.Itoa(n)
 }

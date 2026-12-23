@@ -8,6 +8,7 @@ import (
 	"log"
 	"slices"
 
+	"github.com/allister/allister/internal/covers"
 	"github.com/allister/allister/internal/library"
 	"github.com/allister/allister/internal/plugin"
 )
@@ -150,9 +151,7 @@ func (r *itemRefresh) load(ctx context.Context) error {
 	}
 	r.it = it
 	m, _ := r.deps.Registry.Manifest(it.PluginID)
-	if i := slices.IndexFunc(m.Kinds, func(k plugin.KindDef) bool { return k.Key == it.Kind }); i >= 0 {
-		r.kind = m.Kinds[i]
-	}
+	r.kind, _ = m.Kind(it.Kind)
 	r.title = library.ResolveTitle(it.Titles, "", r.kind.TitleFallback)
 	if r.title == "" && len(it.Titles) > 0 {
 		r.title = it.Titles[0].Text
@@ -269,9 +268,9 @@ func tookRemoteImage(ctx context.Context, lib *library.Library, itemID int64, ap
 	}
 	for _, k := range applied {
 		switch {
-		case k == "cover" && isRemote(it.CoverPath),
-			k == "banner" && isRemote(it.BannerPath),
-			k == "trailer" && it.Trailer != nil && isRemote(it.Trailer.ThumbnailURL):
+		case k == "cover" && covers.IsRemote(it.CoverPath),
+			k == "banner" && covers.IsRemote(it.BannerPath),
+			k == "trailer" && it.Trailer != nil && covers.IsRemote(it.Trailer.ThumbnailURL):
 			return true
 		}
 	}

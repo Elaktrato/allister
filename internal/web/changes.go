@@ -81,7 +81,7 @@ func changeRows(k plugin.KindDef, it *library.Item, in plugin.ItemData, changes 
 			row.Cover, row.StoredCover, row.IncomingCover = true, covers.Src(it.BannerPath), covers.Src(in.BannerURL)
 		}
 		if key, ok := strings.CutPrefix(c.Key, "field."); ok {
-			if fd, ok := fieldDef(k, key); ok {
+			if fd, ok := k.Field(key); ok {
 				if sv, has := it.Fields[key]; has {
 					if t, _ := fieldText(fd, sv); t != "" {
 						row.Stored = t
@@ -247,18 +247,13 @@ func (s *server) postRefresh(w http.ResponseWriter, r *http.Request, pluginID st
 func takesRemoteImage(applied []string, d plugin.ItemData) bool {
 	for _, k := range applied {
 		switch {
-		case k == "cover" && isRemoteCover(d.CoverURL),
-			k == "banner" && isRemoteCover(d.BannerURL),
-			k == "trailer" && d.Trailer != nil && isRemoteCover(d.Trailer.ThumbnailURL):
+		case k == "cover" && covers.IsRemote(d.CoverURL),
+			k == "banner" && covers.IsRemote(d.BannerURL),
+			k == "trailer" && d.Trailer != nil && covers.IsRemote(d.Trailer.ThumbnailURL):
 			return true
 		}
 	}
 	return false
-}
-
-func isRemoteCover(s string) bool {
-	l := strings.ToLower(s)
-	return strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://")
 }
 
 // enqueueCover enqueues the plugin's cover-only job (Deps.CoverJobs) of an

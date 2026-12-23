@@ -24,7 +24,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/allister/allister/internal/library"
 	"github.com/allister/allister/internal/plugin"
@@ -156,7 +155,7 @@ func (f listFilters) apply(k plugin.KindDef, q *library.Query) {
 	q.Text = f.Q
 	q.Filters = nil
 	for _, ff := range f.Fields {
-		fd, _ := fieldDef(k, ff.Key)
+		fd, _ := k.Field(ff.Key)
 		q.Filters = append(q.Filters, library.Filter{Key: ff.Key, Op: filterOp(fd, ff.Values), Values: ff.Values})
 	}
 	q.Genres, q.Tags, q.GenresAll, q.TagsAll = f.Genres, f.Tags, f.GenresAll, f.TagsAll
@@ -211,20 +210,12 @@ func filterParams(q url.Values) map[string][]string {
 	out := map[string][]string{}
 	for key, vals := range q {
 		for _, v := range vals {
-			if v = strings.TrimSpace(cutRunes(v, maxFilterRunes)); v != "" {
+			if v = strings.TrimSpace(plugin.TruncateRunes(v, maxFilterRunes)); v != "" {
 				out[key] = append(out[key], v)
 			}
 		}
 	}
 	return out
-}
-
-// cutRunes cuts s to at most n runes (no ellipsis: the value is used).
-func cutRunes(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
-		return s
-	}
-	return string([]rune(s)[:n])
 }
 
 // parseFilters reads the filter and sort parameters of a request for the

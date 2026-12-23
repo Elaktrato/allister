@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/allister/allister/internal/covers"
 	"github.com/allister/allister/internal/plugin"
 )
 
@@ -447,15 +448,10 @@ func tagsPart(def plugin.KindDef, it *Item, in []plugin.Tag) (changePart, bool) 
 // coverText shows an image reference: a URL as it is, a local file as
 // "local cover".
 func coverText(s string) string {
-	if s == "" || isRemoteRef(s) {
+	if s == "" || covers.IsRemote(s) {
 		return s
 	}
 	return "local cover"
-}
-
-func isRemoteRef(s string) bool {
-	l := strings.ToLower(s)
-	return strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://")
 }
 
 // coverDiffers is the cover rule: a stored URL differs from another incoming
@@ -469,7 +465,7 @@ func coverDiffers(stored, origin, in string) bool {
 		return false
 	case stored == "":
 		return true
-	case isRemoteRef(stored):
+	case covers.IsRemote(stored):
 		return in != stored
 	case origin != "":
 		return in != origin
@@ -517,7 +513,7 @@ func imageDiffers(stored, in string, byValue bool) bool {
 // imageText shows an image reference like coverText, a local file as
 // "local image".
 func imageText(s string) string {
-	if s == "" || isRemoteRef(s) {
+	if s == "" || covers.IsRemote(s) {
 		return s
 	}
 	return "local image"

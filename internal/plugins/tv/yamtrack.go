@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 
 	"github.com/allister/allister/internal/plugin"
@@ -175,23 +174,15 @@ func tvEntry(g tvAggregate) (plugin.ParsedEntry, []string, string) {
 	}
 	switch show.Source {
 	case SourceTMDB:
-		if id := numericID(show.MediaID); id != "" {
+		if id := yamtrack.NumericID(show.MediaID); id != "" {
 			entry.ExternalIDs = map[string]string{"tmdb": id}
 		}
 	case "tvdb":
-		if id := numericID(show.MediaID); id != "" {
+		if id := yamtrack.NumericID(show.MediaID); id != "" {
 			entry.ExternalIDs = map[string]string{"tvdb": id}
 		}
 	}
 	return entry, notes, ""
-}
-
-func numericID(s string) string {
-	n, err := strconv.Atoi(strings.TrimSpace(s))
-	if err != nil || n <= 0 {
-		return ""
-	}
-	return strconv.Itoa(n)
 }
 
 var _ plugin.Importer = yamtrackTVImporter{}

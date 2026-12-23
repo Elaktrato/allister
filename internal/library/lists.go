@@ -586,7 +586,7 @@ func (l *Library) MergeCandidates(ctx context.Context, pluginID, kind string, ex
 // searchLibrary is SearchLibrary with the extra condition cond (constant
 // SQL starting with AND, its values in condArgs).
 func (l *Library) searchLibrary(ctx context.Context, text string, langs map[string]string, limit int, cond string, condArgs []any) ([]Row, error) {
-	text = strings.TrimSpace(truncateRunes(text, maxFilterRunes))
+	text = strings.TrimSpace(plugin.TruncateRunes(text, maxFilterRunes))
 	if text == "" || limit <= 0 || strings.ContainsRune(text, 0) {
 		return nil, nil
 	}

@@ -58,7 +58,7 @@ func (s *server) loadNote(w http.ResponseWriter, r *http.Request) (*noteTarget, 
 	if !ok {
 		return nil, false
 	}
-	def, ok := progressDef(t.kind, r.PathValue("key"))
+	def, ok := t.kind.Progress.Track(r.PathValue("key"))
 	raw := r.PathValue("unit")
 	var unit int
 	if isASCIIDigits(raw, maxIDDigits) {
@@ -151,7 +151,7 @@ func (s *server) postUnitNote(w http.ResponseWriter, r *http.Request) {
 // pages track and active; "" otherwise.
 func (t *entryTarget) noteOffer(ret string) (href, label string) {
 	pk := t.kind.Progress.PrimaryKey
-	def, ok := progressDef(t.kind, pk)
+	def, ok := t.kind.Progress.Track(pk)
 	if !ok || !takesNotes(def.Type) || !slices.Contains(t.row.Item.ProgressKeys, pk) {
 		return "", ""
 	}

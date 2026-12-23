@@ -5,6 +5,7 @@ package manga
 // any other import.
 
 import (
+	"cmp"
 	"context"
 	"encoding/xml"
 	"fmt"
@@ -95,16 +96,7 @@ func (ai accountImporter) ImportAccount(ctx context.Context, account string) (pl
 }
 
 func accountTitle(e anilist.AccountEntry) string {
-	return firstNonEmpty(e.Media.Title.Romaji, e.Media.Title.English, e.Media.Title.Native)
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
+	return cmp.Or(e.Media.Title.Romaji, e.Media.Title.English, e.Media.Title.Native)
 }
 
 // malXMLImporter parses the manga part of a MyAnimeList XML export.
