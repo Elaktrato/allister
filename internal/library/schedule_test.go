@@ -23,7 +23,7 @@ func TestSaveScheduleReplacesAndMarks(t *testing.T) {
 	if err := l.SaveSchedule(bg, id, airings, now); err != nil {
 		t.Fatal(err)
 	}
-	got, err := l.ScheduleEntries(bg)
+	got, err := l.ScheduleEntries(bg, time.Now())
 	if err != nil || len(got) != 2 {
 		t.Fatalf("%v %v", got, err)
 	}
@@ -35,14 +35,14 @@ func TestSaveScheduleReplacesAndMarks(t *testing.T) {
 	if err := l.SaveSchedule(bg, id, airings[:1], now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := l.ScheduleEntries(bg); len(got) != 1 || got[0].Number != 1 {
+	if got, _ := l.ScheduleEntries(bg, time.Now()); len(got) != 1 || got[0].Number != 1 {
 		t.Fatalf("%+v", got)
 	}
 	// an empty schedule clears the rows but still marks the item
 	if err := l.SaveSchedule(bg, id, nil, now.Add(2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := l.ScheduleEntries(bg); len(got) != 0 {
+	if got, _ := l.ScheduleEntries(bg, time.Now()); len(got) != 0 {
 		t.Fatalf("%+v", got)
 	}
 	if st, _ := l.StaleSchedules(bg, now.Add(time.Hour)); len(st) != 0 {
@@ -63,7 +63,7 @@ func TestScheduleOnlyForActiveEntries(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := l.ScheduleEntries(bg)
+	got, err := l.ScheduleEntries(bg, time.Now())
 	if err != nil || len(got) != 1 || got[0].ItemID != active {
 		t.Fatalf("%+v %v", got, err)
 	}
@@ -130,7 +130,7 @@ func TestScheduleKeepsSeasonsApart(t *testing.T) {
 	if err := l.SaveSchedule(bg, id, airings, at); err != nil {
 		t.Fatal(err)
 	}
-	got, err := l.ScheduleEntries(bg)
+	got, err := l.ScheduleEntries(bg, time.Now())
 	if err != nil || len(got) != 2 {
 		t.Fatalf("%+v %v", got, err)
 	}
@@ -276,7 +276,7 @@ func TestScheduleEntriesCarryProgress(t *testing.T) {
 	if err := l.SaveSchedule(bg, id, []Airing{{Number: 5, AirsAt: now.Add(time.Hour)}}, now); err != nil {
 		t.Fatal(err)
 	}
-	got, err := l.ScheduleEntries(bg)
+	got, err := l.ScheduleEntries(bg, time.Now())
 	if err != nil || len(got) != 1 {
 		t.Fatalf("%v %v", got, err)
 	}

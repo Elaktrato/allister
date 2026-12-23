@@ -4,10 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"encoding/xml"
 	"errors"
 	"fmt"
-	"io"
 	"mime"
 	"net"
 	"net/http"
@@ -17,6 +15,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/allister/allister/internal/httperr"
 )
 
 // endpoint is the common part of the three targets: one URL, a client that
@@ -26,13 +26,17 @@ type endpoint struct {
 	base *url.URL
 	err  error // a bad URL, reported by Send
 	hc   *http.Client
-	rd   redactor
+	rd   httperr.Redactor
 }
+
+// credentialMarkers show that a server message echoes the request's
+// credentials (see httperr.Redactor).
+var credentialMarkers = []string{"authorization", "x-gotify-key", "x-allister-secret", "bearer"}
 
 // newEndpoint parses rawURL (https or http with a host). User info is
 // removed and scrubbed from errors; the fragment is dropped.
 func newEndpoint(name, rawURL string, hc *http.Client, secrets ...string) endpoint {
-	ep := endpoint{name: name, hc: targetClient(hc), rd: redactor(secrets)}
+	ep := endpoint{name: name, hc: targetClient(hc), rd: httperr.Redactor{Secrets: secrets, Markers: credentialMarkers}}
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		// The parse error quotes the URL, which may hold user info.
@@ -40,9 +44,9 @@ func newEndpoint(name, rawURL string, hc *http.Client, secrets ...string) endpoi
 		return ep
 	}
 	if u.User != nil {
-		ep.rd = append(ep.rd, u.User.String())
+		ep.rd.Secrets = append(ep.rd.Secrets, u.User.String())
 		if p, ok := u.User.Password(); ok {
-			ep.rd = append(ep.rd, p)
+			ep.rd.Secrets = append(ep.rd.Secrets, p)
 		}
 		u.User = nil
 	}
@@ -78,13 +82,14 @@ func (ep *endpoint) post(ctx context.Context, u *url.URL, contentType string, bo
 	}
 	resp, err := ep.hc.Do(req)
 	if err != nil {
-		return ep.rd.transportError(op, err)
+		return ep.rd.TransportError(op, err)
 	}
+	defer resp.Body.Close() // Drain and ReadError close it already; a second Close is a no-op
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		drain(resp)
+		httperr.Drain(resp)
 		return nil
 	}
-	return &StatusError{Op: op, Code: resp.StatusCode, Detail: ep.rd.detail(readError(resp))}
+	return &StatusError{Op: op, Code: resp.StatusCode, Detail: ep.rd.Detail(httperr.ReadError(resp))}
 }
 
 // String and GoString keep the secrets out of formatted values.
@@ -236,14 +241,20 @@ func headerText(s string) string {
 // redirect is reported as its status.
 func targetClient(hc *http.Client) *http.Client {
 	if hc == nil {
-		tr := http.DefaultTransport.(*http.Transport).Clone()
-		tr.DialContext = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
-		tr.TLSHandshakeTimeout = 10 * time.Second
-		hc = &http.Client{Transport: tr, Timeout: sendTimeout}
+		hc = defaultClient()
 	}
 	c := *hc
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &c
+}
+
+// defaultClient is a target's client when none is given: bounded connect and
+// TLS waits and an overall sendTimeout.
+func defaultClient() *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.DialContext = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	tr.TLSHandshakeTimeout = 10 * time.Second
+	return &http.Client{Transport: tr, Timeout: sendTimeout}
 }
 
 // StatusError is an unexpected HTTP answer from a target.
@@ -262,126 +273,4 @@ func (e *StatusError) Error() string {
 		msg += ": " + e.Detail
 	}
 	return msg
-}
-
-// The helpers below follow internal/autobackup's targets (error scrubbing
-// for credentials); they are copied rather than shared to keep the two
-// packages independent.
-
-// errorBodyLimit bounds how much of an error response is read.
-const errorBodyLimit = 4096
-
-// maxDetail is the longest server message kept in an error, in characters.
-const maxDetail = 200
-
-// drain reads and discards the rest of a body so the connection is reused.
-func drain(resp *http.Response) {
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-	_ = resp.Body.Close()
-}
-
-// readError reads (a bounded part of) an error response and closes it.
-func readError(resp *http.Response) []byte {
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, errorBodyLimit))
-	drain(resp)
-	return b
-}
-
-// cleanBody makes an error response body safe to show: invalid UTF-8 and
-// control characters removed (line breaks and tabs become spaces), runs of
-// spaces collapsed, cut to maxDetail characters (an ellipsis included).
-func cleanBody(b []byte) string {
-	s := strings.ToValidUTF8(string(b), "")
-	s = strings.Map(func(r rune) rune {
-		switch {
-		case r == '\n' || r == '\r' || r == '\t':
-			return ' '
-		case unicode.IsControl(r):
-			return -1
-		}
-		return r
-	}, s)
-	s = strings.Join(strings.Fields(s), " ")
-	if utf8.RuneCountInString(s) > maxDetail {
-		s = string([]rune(s)[:maxDetail-1]) + "…"
-	}
-	return s
-}
-
-// markupText returns the text of an HTML or XML body without its tags, or
-// the body as it is when it is not markup.
-func markupText(b []byte) []byte {
-	trimmed := strings.TrimSpace(string(b))
-	if !strings.HasPrefix(trimmed, "<") {
-		return b
-	}
-	d := xml.NewDecoder(strings.NewReader(trimmed))
-	d.Strict = false
-	d.AutoClose = xml.HTMLAutoClose
-	d.Entity = xml.HTMLEntity
-	var out []string
-	skip := 0 // inside <script> or <style>
-	for {
-		tok, err := d.Token()
-		if err != nil {
-			break
-		}
-		switch t := tok.(type) {
-		case xml.StartElement:
-			if n := strings.ToLower(t.Name.Local); n == "script" || n == "style" {
-				skip++
-			}
-		case xml.EndElement:
-			if n := strings.ToLower(t.Name.Local); (n == "script" || n == "style") && skip > 0 {
-				skip--
-			}
-		case xml.CharData:
-			if f := strings.TrimSpace(string(t)); f != "" && skip == 0 {
-				out = append(out, f)
-			}
-		}
-	}
-	return []byte(strings.Join(out, " "))
-}
-
-// redactor removes secrets from text shown to the owner.
-type redactor []string
-
-// detail returns a cleaned server message, or "" when it looks like it
-// echoes the request's credentials (some servers print the request headers).
-func (rd redactor) detail(msg []byte) string {
-	s := cleanBody(markupText(msg))
-	lower := strings.ToLower(s)
-	for _, bad := range []string{"authorization", "x-gotify-key", "x-allister-secret", "bearer"} {
-		if strings.Contains(lower, bad) {
-			return ""
-		}
-	}
-	return rd.scrub(s)
-}
-
-// minScrub is the shortest secret scrubbed from messages: replacing one or
-// two characters would mangle the text and hide nothing.
-const minScrub = 4
-
-// scrub replaces every known secret in s.
-func (rd redactor) scrub(s string) string {
-	for _, secret := range rd {
-		if len(secret) >= minScrub {
-			s = strings.ReplaceAll(s, secret, "[hidden]")
-		}
-	}
-	return s
-}
-
-// transportError reports a failed request without its URL.
-func (rd redactor) transportError(op string, err error) error {
-	var ue *url.Error
-	if errors.As(err, &ue) {
-		err = ue.Err
-	}
-	if rd.scrub(err.Error()) != err.Error() {
-		return fmt.Errorf("%s: %s", op, rd.scrub(err.Error()))
-	}
-	return fmt.Errorf("%s: %w", op, err)
 }

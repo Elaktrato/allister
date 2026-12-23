@@ -35,10 +35,11 @@ func New(opts Options) plugin.Plugin {
 	if key == nil {
 		key = func(context.Context) (string, error) { return "", nil }
 	}
+	maze := newTVmazeClient(opts.TVmazeURL, hc)
 	return &tvPlugin{
 		sources: map[string]plugin.Source{
-			SourceTVmaze: &tvmazeSource{c: newTVmazeClient(opts.TVmazeURL, hc)},
-			SourceTMDB:   &tmdbSource{c: tmdb.New(opts.TMDBURL, key, hc)},
+			SourceTVmaze: &tvmazeSource{c: maze},
+			SourceTMDB:   &tmdbSource{c: tmdb.New(opts.TMDBURL, key, hc), maze: maze},
 		},
 		importers: map[string]plugin.Importer{
 			ImporterYamtrack: yamtrackTVImporter{},
