@@ -420,3 +420,38 @@ func TestCalendarTokenResolvesItsUser(t *testing.T) {
 		t.Error("a token still works after Reset")
 	}
 }
+
+// TestSessionMaxAge: however busy, a session ends SessionMaxAge after it
+// was created (threat model T4): renewals never move its expiry past that,
+// and a session older than that is refused and deleted.
+func TestSessionMaxAge(t *testing.T) {
+	s, c, d := newStore(t)
+	created := c.t
+	plain, err := s.CreateSession(bg, 1, "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	limit := created.Add(SessionMaxAge)
+	// used every 30 days: still valid, expiry capped at the limit near the end
+	for c.t.Add(30 * 24 * time.Hour).Before(limit) {
+		c.add(30 * 24 * time.Hour)
+		if _, ok, err := s.Session(bg, plain); !ok || err != nil {
+			t.Fatalf("lost at %s: %v", c.t, err)
+		}
+	}
+	var e string
+	if err := d.QueryRow(`SELECT expires_at FROM sessions`).Scan(&e); err != nil {
+		t.Fatal(err)
+	}
+	if exp, _ := time.Parse(time.RFC3339, e); exp.After(limit) {
+		t.Errorf("expiry %s after the limit %s", e, limit)
+	}
+	c.t = limit
+	if _, ok, err := s.Session(bg, plain); ok || err != nil {
+		t.Errorf("session past its maximum age = %v %v", ok, err)
+	}
+	var n int
+	if err := d.QueryRow(`SELECT COUNT(*) FROM sessions`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("rows = %d, %v", n, err)
+	}
+}

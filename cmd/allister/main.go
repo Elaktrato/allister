@@ -173,6 +173,10 @@ func (a *app) openAccess(ctx context.Context) error {
 	if a.accessReset, err = applyAccessReset(ctx, a.cfg.ResetAccess, a.access, log.Printf); err != nil {
 		return err
 	}
+	// An open instance is everyone's: say so at each start (threat model T3).
+	if mode, err := a.access.Mode(ctx); err == nil && mode == auth.ModeOpen {
+		log.Printf("NOTE: Allister is open (no password): anyone who can reach port %s can use it and turn on Accounts as its admin. Set a password in Settings > Security, or publish the port only to localhost.", a.cfg.Port)
+	}
 	// Who may aim notifications and backup uploads at the local network:
 	// by default the admin only (ALLISTER_PRIVATE_TARGETS).
 	if a.publicOnly, err = privateTargets(a.cfg.PrivateTargets); err != nil {

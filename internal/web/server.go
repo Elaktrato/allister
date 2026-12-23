@@ -344,7 +344,7 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 	s.mountUsers(mux)
 	s.mountProfileSettings(mux)
 	s.mountProfiles(mux)
-	return s, securityHeaders(refuseCrossOrigin(s.guard(mux)))
+	return s, bodyDeadline(securityHeaders(refuseCrossOrigin(s.guard(s.diskGuard(mux)))))
 }
 
 // requestUser is the user the request acts for (auth.UserID, which the
@@ -587,7 +587,8 @@ func (s *server) fillMarkers(r *http.Request, out []byte) ([]byte, error) {
 // files (app.css, htmx.min.js) keep their names across versions and are
 // served without a cache header.
 func staticHandler() http.Handler {
-	fs := http.FileServerFS(staticFS)
+	// files only: a directory answers 404, never a listing or a redirect
+	fs := http.FileServer(noDirFS{http.FS(staticFS)})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, ".woff2") {
 			w = &fontWriter{ResponseWriter: w}

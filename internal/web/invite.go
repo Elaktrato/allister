@@ -210,7 +210,7 @@ func (s *server) postInvite(w http.ResponseWriter, r *http.Request) {
 		inviteFailed(w, err)
 		return
 	}
-	if c, err := r.Cookie(sessionCookieName); err == nil && c.Value != "" && len(c.Value) <= maxCookieLen {
+	if c, err := s.sessionCookieOf(r); err == nil && c.Value != "" && len(c.Value) <= maxCookieLen {
 		if err := s.deps.Access.DeleteSession(r.Context(), c.Value); err != nil {
 			inviteFailed(w, err)
 			return

@@ -25,6 +25,12 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 
 - Every response now forbids framing (`X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'`) and MIME sniffing (`X-Content-Type-Options: nosniff`) and sends `Referrer-Policy: same-origin`, so another site can no longer show Allister in a frame and trick clicks. Pages that set a stricter policy of their own (profile links, invites, share cards) keep it. See `docs/threat-model.md` (T11).
 - In Accounts mode, only the admin can send notifications (Gotify, ntfy, webhook) and backup uploads (WebDAV, S3) to an address on the local network (private, loopback, link-local or other special-purpose addresses, checked after DNS on every connection). Other users' targets on such an address fail with a message that names no address, so they can no longer use Allister to reach or probe the host's network. Set `ALLISTER_PRIVATE_TARGETS=all` to let every user reach the local network again. Cover downloads also refuse NAT64, 6to4, Teredo, benchmarking and reserved ranges now. See `docs/threat-model.md` (T9, T10).
+- **Open instances say so.** In Open mode, a page opened from a public address or through a reverse proxy shows a sidebar note that anyone who can open it can use Allister, linking to Settings > Security; each start in Open mode logs a note. See `docs/threat-model.md` (T3).
+- **Sessions end a year after login**, however often they are used (they still end after 90 days without use). Over https the session cookie is now `__Host-allister_session`, which another site on the same parent domain cannot plant or overwrite: **https devices log in once after upgrading**. (T4, T5)
+- At most a few password checks run at once, so login attempts from many addresses cannot take every CPU. (T6)
+- Large uploads (restore, import, cover, font) are refused with "Allister's disk is almost full" (507) while they would leave less than 512 MiB free on the data disk. (T7)
+- A request has 5 minutes to send its body (an hour for a backup restore), so a client that trickles a body no longer holds a connection open. (T15)
+- `/static/` no longer lists its directories; a directory path answers 404 (found by the ZAP scan).
 
 ## v0.8.0 - 2026-12-14
 
