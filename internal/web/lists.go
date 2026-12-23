@@ -247,7 +247,7 @@ func (s *server) buildListPage(r *http.Request, ls library.List) (listPageView, 
 		if !ok {
 			continue
 		}
-		k, ok := kindDef(m, row.Item.Kind)
+		k, ok := m.Kind(row.Item.Kind)
 		if !ok {
 			continue
 		}
@@ -477,7 +477,7 @@ func (s *server) getListSearch(w http.ResponseWriter, r *http.Request, ls librar
 	v.Query, v.Searched = q, q != ""
 	for _, row := range found {
 		m, _ := s.deps.Registry.Manifest(row.Item.PluginID)
-		k, ok := kindDef(m, row.Item.Kind)
+		k, ok := m.Kind(row.Item.Kind)
 		if !ok {
 			continue
 		}

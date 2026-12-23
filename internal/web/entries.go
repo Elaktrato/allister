@@ -96,7 +96,7 @@ func (s *server) loadEntry(w http.ResponseWriter, r *http.Request) (*entryTarget
 		s.entryNotFound(w, r)
 		return nil, false
 	}
-	k, ok := kindDef(m, row.Item.Kind)
+	k, ok := m.Kind(row.Item.Kind)
 	if !ok {
 		s.entryNotFound(w, r)
 		return nil, false

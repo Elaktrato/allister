@@ -287,7 +287,7 @@ func (s *server) homeComingUp(ctx context.Context, ms []plugin.Manifest, now tim
 		if !ok {
 			continue
 		}
-		k, ok := kindDef(m, row.Kind)
+		k, ok := m.Kind(row.Kind)
 		if !ok {
 			continue
 		}
@@ -335,7 +335,7 @@ func (s *server) homeSeries(ctx context.Context, ms []plugin.Manifest) ([]homeSe
 		if !ok {
 			continue
 		}
-		k, ok := kindDef(m, row.Series.Kind)
+		k, ok := m.Kind(row.Series.Kind)
 		if !ok {
 			k = m.Kinds[0]
 		}

@@ -250,7 +250,7 @@ func GroupBounded(def plugin.KindDef) bool {
 	if g == "" {
 		return false
 	}
-	d, ok := progressDef(def, g)
+	d, ok := def.Progress.Track(g)
 	return ok && d.TotalField != ""
 }
 
@@ -335,7 +335,7 @@ func Beyond(def plugin.KindDef, progress map[string]float64, season, number int)
 // A kind without a primary track has nothing to set.
 func MarkableTracks(def plugin.KindDef, active []string, totals map[string]float64, season int) bool {
 	ps := def.Progress
-	pd, ok := progressDef(def, ps.PrimaryKey)
+	pd, ok := def.Progress.Track(ps.PrimaryKey)
 	if ps.PrimaryKey == "" || !ok || !slices.Contains(active, ps.PrimaryKey) || (pd.Type != plugin.Count && pd.Type != plugin.Pages) {
 		return false
 	}

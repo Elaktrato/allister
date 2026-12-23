@@ -86,7 +86,7 @@ func (s *server) mergeSideOf(r *http.Request, m plugin.Manifest, raw string) (*m
 	if err != nil || it == nil || it.PluginID != m.ID {
 		return nil, plugin.KindDef{}, err
 	}
-	k, ok := kindDef(m, it.Kind)
+	k, ok := m.Kind(it.Kind)
 	if !ok {
 		return nil, plugin.KindDef{}, nil
 	}
@@ -260,9 +260,9 @@ func (s *server) afterMerge(ctx context.Context, t *mergeTarget) {
 		}
 		return it.Trailer.ThumbnailURL
 	}
-	if (isRemoteCover(it.CoverPath) && it.CoverPath != keep.CoverPath) ||
-		(isRemoteCover(it.BannerPath) && it.BannerPath != keep.BannerPath) ||
-		(isRemoteCover(thumb(it)) && thumb(it) != thumb(keep)) {
+	if (covers.IsRemote(it.CoverPath) && it.CoverPath != keep.CoverPath) ||
+		(covers.IsRemote(it.BannerPath) && it.BannerPath != keep.BannerPath) ||
+		(covers.IsRemote(thumb(it)) && thumb(it) != thumb(keep)) {
 		s.enqueueCover(ctx, t.man.ID, keep.ID)
 	}
 }

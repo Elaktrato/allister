@@ -309,12 +309,12 @@ func (s *server) parseStatsQuery(r *http.Request, now time.Time, scope []statsKi
 			q.From, q.To = nil, nil
 		}
 	case "year":
-		q.From = timePtr(time.Date(today.Year(), time.January, 1, 0, 0, 0, 0, time.UTC))
-		q.To = timePtr(time.Date(today.Year(), time.December, 31, 0, 0, 0, 0, time.UTC))
+		q.From = new(time.Date(today.Year(), time.January, 1, 0, 0, 0, 0, time.UTC))
+		q.To = new(time.Date(today.Year(), time.December, 31, 0, 0, 0, 0, time.UTC))
 	case "12m":
 		firstOfMonth := time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, time.UTC)
-		q.From = timePtr(firstOfMonth.AddDate(0, -11, 0))
-		q.To = timePtr(firstOfMonth.AddDate(0, 1, 0).AddDate(0, 0, -1))
+		q.From = new(firstOfMonth.AddDate(0, -11, 0))
+		q.To = new(firstOfMonth.AddDate(0, 1, 0).AddDate(0, 0, -1))
 	}
 
 	if raw, ok := first("status"); ok {
@@ -371,9 +371,6 @@ func (s *server) parseStatsQuery(r *http.Request, now time.Time, scope []statsKi
 	q.Notices = append(q.Notices, keys...)
 	return q
 }
-
-// timePtr returns a pointer to t.
-func timePtr(t time.Time) *time.Time { return &t }
 
 // parseStatsTerms reads one repeatable term filter with its mode. It refuses
 // the filter when no selected kind enables that term type as filterable.
@@ -758,7 +755,7 @@ func statsBucket(period string) stats.BucketMode {
 func statsQueryFor(sk statsKind, q statsQuery) library.Query {
 	query := library.Query{PluginID: sk.PluginID, Kind: sk.Kind.Key, Status: q.Status}
 	for _, ff := range q.Fields {
-		fd, _ := fieldDef(sk.Kind, ff.Key)
+		fd, _ := sk.Kind.Field(ff.Key)
 		query.Filters = append(query.Filters, library.Filter{Key: ff.Key, Op: filterOp(fd, ff.Values), Values: ff.Values})
 	}
 	return query

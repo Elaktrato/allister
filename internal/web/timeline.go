@@ -96,7 +96,7 @@ func timelineText(k plugin.KindDef, e library.TimelineEntry) string {
 		if e.Note == nil {
 			break
 		}
-		def, ok := progressDef(k, e.Key)
+		def, ok := k.Progress.Track(e.Key)
 		if !ok {
 			def = plugin.ProgressDef{Key: e.Key, Label: e.Key}
 		}
@@ -111,7 +111,7 @@ func steppedUnit(k plugin.KindDef, e library.TimelineEntry) (int, plugin.Progres
 	if e.Type != "progress" || e.To == nil {
 		return 0, plugin.ProgressDef{}, false
 	}
-	def, ok := progressDef(k, e.Key)
+	def, ok := k.Progress.Track(e.Key)
 	from := 0.0
 	if e.From != nil {
 		from = *e.From
@@ -138,7 +138,7 @@ func ratingText(v *float64) string {
 
 // timelineProgress words a progress change of track e.Key.
 func timelineProgress(k plugin.KindDef, e library.TimelineEntry) string {
-	def, ok := progressDef(k, e.Key)
+	def, ok := k.Progress.Track(e.Key)
 	if !ok { // a track the kind no longer declares
 		def = plugin.ProgressDef{Key: e.Key, Type: plugin.Count, Label: e.Key}
 	}
@@ -160,15 +160,6 @@ func timelineProgress(k plugin.KindDef, e library.TimelineEntry) string {
 	}
 	def.TotalField = ""
 	return def.Label + ": " + fmtProgress(def, from, nil) + " → " + fmtProgress(def, to, nil)
-}
-
-func progressDef(k plugin.KindDef, key string) (plugin.ProgressDef, bool) {
-	for _, d := range k.Progress.Eligible {
-		if d.Key == key {
-			return d, true
-		}
-	}
-	return plugin.ProgressDef{}, false
 }
 
 func isWhole(v float64) bool {

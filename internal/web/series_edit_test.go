@@ -56,7 +56,7 @@ func (fe *fixtureEnv) comic(t *testing.T, id, title string) int64 {
 func bookKind(t *testing.T, fe *fixtureEnv) plugin.KindDef {
 	t.Helper()
 	m, _ := fe.reg.Manifest("book")
-	k, _ := kindDef(m, "book")
+	k, _ := m.Kind("book")
 	return k
 }
 

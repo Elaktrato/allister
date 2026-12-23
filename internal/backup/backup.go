@@ -353,10 +353,10 @@ func (s *imageSet) addItem(bi *library.BackupItem) {
 	if bi.Cover != "" && !s.add(bi.Cover) {
 		bi.Cover, bi.CoverSource, bi.CoverMissing = "", "", true
 	}
-	if bi.Banner != "" && !isRemote(bi.Banner) && !s.add(bi.Banner) {
+	if bi.Banner != "" && !covers.IsRemote(bi.Banner) && !s.add(bi.Banner) {
 		bi.Banner, bi.BannerMissing = "", true
 	}
-	if t := bi.Trailer; t != nil && t.Thumbnail != "" && !isRemote(t.Thumbnail) && !s.add(t.Thumbnail) {
+	if t := bi.Trailer; t != nil && t.Thumbnail != "" && !covers.IsRemote(t.Thumbnail) && !s.add(t.Thumbnail) {
 		t.Thumbnail, t.ThumbnailMissing = "", true
 	}
 }
@@ -366,10 +366,6 @@ func (s *imageSet) addSeries(bs *library.BackupSeries) {
 	if bs.Cover != "" && !s.add(bs.Cover) {
 		bs.Cover, bs.CoverMissing = "", true
 	}
-}
-
-func isRemote(s string) bool {
-	return strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://")
 }
 
 // coverFile reports whether name is an acceptable cover name with a regular

@@ -62,7 +62,7 @@ func StatsTrackValue(kind plugin.KindDef, row Row, key string) (float64, bool) {
 	}
 	v := row.Entry.Progress[key]
 	if row.Entry.Status == Completed && v == 0 {
-		if def, ok := progressDef(kind, key); ok {
+		if def, ok := kind.Progress.Track(key); ok {
 			if total, ok := fieldNum(row, def.TotalField); ok && total > 0 {
 				v = total
 			}

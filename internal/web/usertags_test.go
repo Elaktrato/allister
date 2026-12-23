@@ -148,7 +148,7 @@ func TestOwnTagsOnItemPageAndColumn(t *testing.T) {
 	id := e.addFixture(t, "tv", "show", tvShow("1", "Dark"), library.Entry{Status: library.Active})
 	e.setTags(t, id, "Comfort", "Äpfel")
 	m, _ := e.reg.Manifest("tv")
-	k, _ := kindDef(m, "show")
+	k, _ := m.Kind("show")
 	b := e.get(itemURL(m, "tvdata", "1", "show")).Body.String()
 	mustContain(t, b, `<a href="/tv?status=all&amp;ut=Comfort" class=`, `>Comfort</a>`, `<a href="/tv?status=all&amp;ut=%C3%84pfel" class=`)
 	// a column option of every kind, not shown by default

@@ -463,10 +463,7 @@ func (c *sequelRun) titleLang(ctx context.Context, m plugin.Manifest) string {
 // line is "<from>: sequel <title>" plus, when the relation carries any, the
 // target kind's fields as "label: value" in the kind's order.
 func (c *sequelRun) line(ctx context.Context, m plugin.Manifest, r library.MissingSequel) string {
-	var k plugin.KindDef
-	if i := slices.IndexFunc(m.Kinds, func(k plugin.KindDef) bool { return k.Key == r.Kind }); i >= 0 {
-		k = m.Kinds[i]
-	}
+	k, _ := m.Kind(r.Kind)
 	title := library.ResolveTitle(r.Titles, c.titleLang(ctx, m), k.TitleFallback)
 	if title == "" {
 		title = "(untitled)"

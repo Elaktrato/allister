@@ -66,7 +66,7 @@ func (l *Library) SetUnitNote(ctx context.Context, runID int64, key string, unit
 	if err != nil {
 		return err
 	}
-	def, ok := progressDef(kind, key)
+	def, ok := kind.Progress.Track(key)
 	if !ok {
 		return invalid("progress %q is not a progress of kind %q", key, kind.Key)
 	}

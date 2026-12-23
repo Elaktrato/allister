@@ -1113,7 +1113,7 @@ func (l *Library) seriesRows(ctx context.Context, q SeriesQuery) ([]SeriesRow, e
 		}
 		r.Parts, r.Completed, r.PartsTotal, r.Status, r.Cover = parts, res.Completed, res.PartsTotal, res.Status, res.Cover
 	}
-	if text := strings.TrimSpace(truncateRunes(q.Text, maxFilterRunes)); text != "" {
+	if text := strings.TrimSpace(plugin.TruncateRunes(q.Text, maxFilterRunes)); text != "" {
 		keep, err := l.seriesMatching(ctx, q.PluginID, text)
 		if err != nil {
 			return nil, err
