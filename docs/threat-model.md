@@ -1,6 +1,6 @@
 # Threat model
 
-Written 2026-12-14 against `main` at v0.8.0 (commit `662a472`), after Accounts mode shipped. It covers the running app (`cmd/allister`, `internal/*`), not the CI pipeline (see `docs/ci.md` and `SECURITY.md`). Re-read it when a change adds a route that fetches a URL, accepts an upload, adds a table with user data or adds a public route.
+Written 2026-12-14 against `main` at v0.8.0 (commit `662a472`), after Accounts mode shipped; statuses updated 2026-12-23. It covers the running app (`cmd/allister`, `internal/*`), not the CI pipeline (see `docs/ci.md` and `SECURITY.md`). Re-read it when a change adds a route that fetches a URL, accepts an upload, adds a table with user data or adds a public route.
 
 Findings are numbered **T1** and up, with a rough severity: **High** (another user's data or the host is at risk without unusual setup), **Medium** (needs a specific deployment or a logged-in user), **Low** (defence in depth, hardening). The prioritised fix list is at the end.
 
@@ -66,8 +66,8 @@ Request pipeline (`internal/web/server.go`, `access.go`, `csrf.go`): `refuseCros
 
 **Gaps:**
 
-- **T1 (Low). The scope test covers top-level tables only.** A new statement on a child table keyed by its own id (for example `DELETE FROM unit_notes WHERE id = ?`) passes the guard even if the caller forgot the parent check. Today the pattern is followed; nothing enforces it. Fix: a table-driven integration test that, for each mutating `Library` method taking an id, creates the object as user A and calls it as user B, expecting "not found" and no change. Cheaper than extending the regex guard to parent joins.
-- **T2 (Low). `/covers/<hash>` is open to every logged-in user.** Any user can fetch any stored cover if they know its hash. Uploaded covers have unguessable hashes, so this only confirms "someone here has this exact public image". Accept, but note it in `docs/usage.md` under Accounts mode.
+- **T1 (Low). The scope test covers top-level tables only.** A new statement on a child table keyed by its own id (for example `DELETE FROM unit_notes WHERE id = ?`) passes the guard even if the caller forgot the parent check. Today the pattern is followed; nothing enforces it. Fix: a table-driven integration test that, for each mutating `Library` method taking an id, creates the object as user A and calls it as user B, expecting "not found" and no change. Cheaper than extending the regex guard to parent joins. **Status:** already covered: `TestScopeTableCoversEveryIDMethod` in `internal/library/scope_test.go` parses every `(*Library)` method that takes a row id and fails unless it has a cross-user case in `allScopeCases`, which runs it as user 2 on user 1's rows and checks the database is unchanged. The first read of the code missed it.
+- **T2 (Low). `/covers/<hash>` is open to every logged-in user.** Any user can fetch any stored cover if they know its hash. Uploaded covers have unguessable hashes, so this only confirms "someone here has this exact public image". Accept, but note it in `docs/usage.md` under Accounts mode. **Status:** accepted, documented under Known limitations in `docs/usage.md`.
 
 ## Area 2: Sessions, login, setup and mode switches
 
@@ -83,10 +83,10 @@ Request pipeline (`internal/web/server.go`, `access.go`, `csrf.go`): `refuseCros
 
 **Gaps:**
 
-- **T3 (Medium, deployment). Open mode is the default and is admin to anyone who reaches it.** Compose publishes `${PORT}` on all interfaces. A fresh instance on a LAN, or one exposed by a port forward, lets the first visitor turn on Accounts and become the admin, or read and wipe the library. This is documented, but nothing at runtime warns. Fixes: (a) log a startup warning in Open mode when the listener is not loopback-only; (b) show a banner in Open mode when the request did not come from a private/loopback address (or came through a proxy), "Anyone who can reach this page can use Allister; set a password in Settings > Security"; (c) document `127.0.0.1:${PORT}:${PORT}` in Compose for proxy setups.
-- **T4 (Low). No absolute session lifetime.** Sessions slide for 90 days on every use, so a stolen cookie that keeps being used never expires. Add an absolute cap (for example 1 year from creation, or re-login after 30 days for admin sessions) and show "created" in the device list (already shown).
-- **T5 (Low). Cookie without the `__Host-` prefix.** With `Secure` set over TLS, renaming the cookie to `__Host-allister_session` stops a sibling subdomain from planting or overwriting it. Only possible when served over https, so it needs a fallback name for plain-http LAN use.
-- **T6 (Low). PBKDF2 cost across many addresses.** The throttle is per address, so a botnet can still make the server hash passwords at about 5 attempts per address per 15 minutes. Acceptable for a home server; a global concurrency limit on password checks (a semaphore of, say, 4) would cap CPU use cheaply.
+- **T3 (Medium, deployment). Open mode is the default and is admin to anyone who reaches it.** Compose publishes `${PORT}` on all interfaces. A fresh instance on a LAN, or one exposed by a port forward, lets the first visitor turn on Accounts and become the admin, or read and wipe the library. This is documented, but nothing at runtime warns. Fixes: (a) log a startup warning in Open mode when the listener is not loopback-only; (b) show a banner in Open mode when the request did not come from a private/loopback address (or came through a proxy), "Anyone who can reach this page can use Allister; set a password in Settings > Security"; (c) document `127.0.0.1:${PORT}:${PORT}` in Compose for proxy setups. **Status:** fixed: a sidebar note on pages of an open instance opened from a public address (`netguard.Public`) or through a proxy, and a log note at each start in Open mode.
+- **T4 (Low). No absolute session lifetime.** Sessions slide for 90 days on every use, so a stolen cookie that keeps being used never expires. Add an absolute cap (for example 1 year from creation, or re-login after 30 days for admin sessions) and show "created" in the device list (already shown). **Status:** fixed: `auth.SessionMaxAge` (365 days from creation) caps renewals and refuses older sessions.
+- **T5 (Low). Cookie without the `__Host-` prefix.** With `Secure` set over TLS, renaming the cookie to `__Host-allister_session` stops a sibling subdomain from planting or overwriting it. Only possible when served over https, so it needs a fallback name for plain-http LAN use. **Status:** fixed: over https the cookie is `__Host-allister_session` and only that name is read there; plain http keeps `allister_session`.
+- **T6 (Low). PBKDF2 cost across many addresses.** The throttle is per address, so a botnet can still make the server hash passwords at about 5 attempts per address per 15 minutes. Acceptable for a home server; a global concurrency limit on password checks (a semaphore of, say, 4) would cap CPU use cheaply. **Status:** fixed: `hashSlots` in `internal/auth/password.go` (half the CPUs, 1 to 4) bounds concurrent PBKDF2 runs.
 
 ## Area 3: Uploaded files (imports, backup restore, covers, fonts)
 
@@ -100,8 +100,8 @@ Request pipeline (`internal/web/server.go`, `access.go`, `csrf.go`): `refuseCros
 
 **Gaps:**
 
-- **T7 (Medium, Accounts mode). No per-user disk quota.** Any user can restore 512 MiB archives, upload covers and fonts, and schedule automatic backups into `BACKUP_DIR`, all on the shared disk. Repeated restores with unique cover files grow `covers/` until the daily sweep (which only removes unreferenced files). Fix: a per-user cap on restore size and on stored cover/font bytes (admin-configurable), and a smaller default restore cap for non-admin users.
-- **T8 (Low). Downloaded covers trust the remote `Content-Type`.** `covers.Download` picks the extension from the response header and doesn't sniff. A hostile CDN could store HTML as `x.png`; it is served as `image/png` with `nosniff`, so browsers won't render it, but sniffing the first 512 bytes (as `Save` does) would make it fail closed.
+- **T7 (Medium, Accounts mode). No per-user disk quota.** Any user can restore 512 MiB archives, upload covers and fonts, and schedule automatic backups into `BACKUP_DIR`, all on the shared disk. Repeated restores with unique cover files grow `covers/` until the daily sweep (which only removes unreferenced files). Fix: a per-user cap on restore size and on stored cover/font bytes (admin-configurable), and a smaller default restore cap for non-admin users. **Status:** partly fixed: `diskGuard` refuses (507) a POST body over 1 MiB that would leave less than 512 MiB free on the data disk, so no user can fill it. Per-user quotas are not added; one user can still use more than their share of the free space.
+- **T8 (Low). Downloaded covers trust the remote `Content-Type`.** `covers.Download` picks the extension from the response header and doesn't sniff. A hostile CDN could store HTML as `x.png`; it is served as `image/png` with `nosniff`, so browsers won't render it, but sniffing the first 512 bytes (as `Save` does) would make it fail closed. **Status:** fixed separately in PR #77 (downloads are sniffed like uploads).
 
 ## Area 4: Outbound requests and SSRF
 
@@ -129,17 +129,17 @@ Two kinds of outbound traffic: **fixed hosts** (plugin sources) and **user-chose
 
 **Gaps:**
 
-- **T11 (Medium in Open mode, Low otherwise). No framing protection or CSP on normal pages.** Pages send no `X-Frame-Options` or `frame-ancestors`. In Open mode any site can frame Allister and trick the user into clicks on one-button actions (such as "Clear", "Log out everywhere" or a bulk action); POSTs from inside the frame are same-origin, so the CSRF check passes. In locked modes the `Lax` cookie isn't sent to cross-site frames, but a same-site sibling app can still frame it. Fix: send `Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY` on every response, plus `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`. A full `default-src 'self'` CSP is the next step once the htmx and appearance CSS paths are checked with it.
-- **T12 (Low). Tokens in URLs.** The calendar token is a query parameter and the profile/invite tokens are path segments, so they land in reverse-proxy access logs and browser history. Calendar apps need this form; document "treat proxy logs as secret" and make "New link" prominent. Pages that link out already use `no-referrer`.
+- **T11 (Medium in Open mode, Low otherwise). No framing protection or CSP on normal pages.** Pages send no `X-Frame-Options` or `frame-ancestors`. In Open mode any site can frame Allister and trick the user into clicks on one-button actions (such as "Clear", "Log out everywhere" or a bulk action); POSTs from inside the frame are same-origin, so the CSRF check passes. In locked modes the `Lax` cookie isn't sent to cross-site frames, but a same-site sibling app can still frame it. Fix: send `Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY` on every response, plus `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`. A full `default-src 'self'` CSP is the next step once the htmx and appearance CSS paths are checked with it. **Status:** fixed: `securityHeaders` in `internal/web/headers.go`.
+- **T12 (Low). Tokens in URLs.** The calendar token is a query parameter and the profile/invite tokens are path segments, so they land in reverse-proxy access logs and browser history. Calendar apps need this form; document "treat proxy logs as secret" and make "New link" prominent. Pages that link out already use `no-referrer`. **Status:** accepted, documented under Known limitations in `docs/usage.md`.
 
 ## Area 6: Secrets at rest and backups
 
-- **T13 (Low). Third-party secrets and calendar tokens are stored in plain text** in the settings table (they must be usable without the user present). Anyone with the volume has them. They are excluded from backups and never rendered. Accept; document in `SECURITY.md` that the data volume holds secrets. Optionally hash calendar tokens (the Security page would then show the link only once, like invites).
-- **T14 (Low). Local automatic backups are unencrypted.** Only remote uploads use the backup password. `BACKUP_DIR` is often a synced or NAS folder. Offer "encrypt local copies too" with the same password.
+- **T13 (Low). Third-party secrets and calendar tokens are stored in plain text** in the settings table (they must be usable without the user present). Anyone with the volume has them. They are excluded from backups and never rendered. Accept; document in `SECURITY.md` that the data volume holds secrets. Optionally hash calendar tokens (the Security page would then show the link only once, like invites). **Status:** accepted, documented under Known limitations in `docs/usage.md`.
+- **T14 (Low). Local automatic backups are unencrypted.** Only remote uploads use the backup password. `BACKUP_DIR` is often a synced or NAS folder. Offer "encrypt local copies too" with the same password. **Status:** accepted for now, documented: encrypting local copies would touch retention, the safety backup before a replace and the local listing; use disk encryption or an encrypted upload target meanwhile.
 
 ## Area 7: Availability
 
-- **T15 (Low). No `ReadTimeout`/per-request body deadline.** `ReadHeaderTimeout` (10 s) and `IdleTimeout` are set, but a slow client can hold a connection open for a long upload body. Large restores need a generous limit, so set a deadline per route (for example with `http.ResponseController.SetReadDeadline` in the upload handlers) rather than globally.
+- **T15 (Low). No `ReadTimeout`/per-request body deadline.** `ReadHeaderTimeout` (10 s) and `IdleTimeout` are set, but a slow client can hold a connection open for a long upload body. Large restores need a generous limit, so set a deadline per route (for example with `http.ResponseController.SetReadDeadline` in the upload handlers) rather than globally. **Status:** fixed: `bodyDeadline` sets a read deadline on requests with a body (5 minutes, an hour under `/settings/backup/restore`).
 - Jobs, imports and notifications are queued per user with caps (notification queue of 100, paced imports), so one user's work doesn't starve others' delivery. No change needed.
 
 ## What's out of scope
@@ -148,19 +148,19 @@ The admin as an attacker; a compromised host or container runtime; supply chain 
 
 ## Prioritised fixes
 
-| # | Fix | Findings | Size |
+| # | Fix | Findings | Status |
 |---|---|---|---|
-| 1 | Restrict user-chosen outbound targets (notify, WebDAV, S3) for non-admin users to public addresses with the dial-time check, with `ALLISTER_PRIVATE_TARGETS=all` as the admin's switch | T9, T10 | Done in this PR (`internal/netguard`) |
-| 2 | Send `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `nosniff` and `Referrer-Policy` on every response | T11 | Small (done in the PR that adds this document) |
-| 3 | Warn about Open mode when reachable beyond localhost (startup log and an in-page banner); document a loopback-only Compose binding for proxy setups | T3 | Small |
-| 4 | Cross-user IDOR integration test over every id-taking `Library` method | T1 | Medium |
-| 5 | Per-user storage caps (restore size, covers and fonts bytes), admin-configurable | T7 | Medium |
-| 6 | Extend `publicIP` with NAT64, 6to4, benchmarking and reserved ranges | T10 | Done in this PR (`netguard.Public`) |
-| 7 | Absolute session lifetime; `__Host-` cookie name over https | T4, T5 | Small |
-| 8 | Sniff downloaded covers instead of trusting `Content-Type` | T8 | Small |
-| 9 | Concurrency cap on password hashing | T6 | Small |
-| 10 | Per-route read deadlines on upload handlers | T15 | Small |
-| 11 | Optional local backup encryption; hashed calendar tokens; document that the volume holds secrets and that proxy logs hold link tokens | T12, T13, T14 | Small each |
+| 1 | Restrict user-chosen outbound targets (notify, WebDAV, S3) for non-admin users to public addresses with the dial-time check, with `ALLISTER_PRIVATE_TARGETS=all` as the admin's switch | T9, T10 | Done (PR #72, `internal/netguard`) |
+| 2 | Send `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `nosniff` and `Referrer-Policy` on every response | T11 | Done |
+| 3 | Warn about Open mode when reachable beyond localhost (startup log and an in-page banner); document a loopback-only Compose binding for proxy setups | T3 | Done |
+| 4 | Cross-user IDOR integration test over every id-taking `Library` method | T1 | Already covered (`TestScopeTableCoversEveryIDMethod`) |
+| 5 | Per-user storage caps (restore size, covers and fonts bytes), admin-configurable | T7 | Partly done (free-space guard; no per-user quotas) |
+| 6 | Extend `publicIP` with NAT64, 6to4, benchmarking and reserved ranges | T10 | Done (PR #72, `netguard.Public`) |
+| 7 | Absolute session lifetime; `__Host-` cookie name over https | T4, T5 | Done |
+| 8 | Sniff downloaded covers instead of trusting `Content-Type` | T8 | Done in PR #77 |
+| 9 | Concurrency cap on password hashing | T6 | Done |
+| 10 | Per-route read deadlines on upload handlers | T15 | Done |
+| 11 | Optional local backup encryption; hashed calendar tokens; document that the volume holds secrets and that proxy logs hold link tokens | T12, T13, T14 | Docs done; local backup encryption and hashed calendar tokens not done |
 
 ## Targets for the dynamic scan (OWASP ZAP)
 
