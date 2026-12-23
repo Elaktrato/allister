@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -106,7 +107,7 @@ var (
 	// pending rows, or was made by an older version.
 	ErrNothingToResume = errors.New("there is nothing to resume")
 
-	// errStopped: the import was cancelled while a row was being retried.
+	// errStopped: the import was cancelled while it ran.
 	errStopped = errors.New("import stopped")
 )
 
@@ -616,86 +617,122 @@ func (r *Runner) Handler() jobs.Handler {
 		if p.UserID <= 0 {
 			return fmt.Errorf("import %d: job without user: %w", p.ImportID, jobs.ErrPermanent)
 		}
-		owner, err := r.importOwner(ctx, p.ImportID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil // deleted
+		ref, job, err := r.begin(ctx, p)
+		if err != nil || ref == nil {
+			return err
 		}
-		if err != nil {
-			return fmt.Errorf("import %d: %w", p.ImportID, err)
+		r.loadIdle(ctx, job.userID, ref)
+		if err := r.processRows(ctx, ref, job); errors.Is(err, errStopped) {
+			return nil // cancelled
+		} else if err != nil {
+			return err
 		}
-		if owner != p.UserID {
-			return fmt.Errorf("import %d: job of user %d for an import of user %d: %w", p.ImportID, p.UserID, owner, jobs.ErrPermanent)
-		}
-		uid := owner
-		var state, pluginID, importerID, mode string
-		err = r.d.DB.QueryRowContext(ctx, `SELECT state, plugin_id, importer_id, mode FROM imports WHERE id=? AND user_id=?`, p.ImportID, uid).
-			Scan(&state, &pluginID, &importerID, &mode)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil // deleted
-		}
-		if err != nil {
-			return fmt.Errorf("import %d: %w", p.ImportID, err)
-		}
-		if state == stateDone || state == stateFailed || state == stateCancelled {
-			return nil // already finished
-		}
-		if importerID == "" {
-			return r.fail(ctx, uid, p.ImportID, pluginID, legacyNote)
-		}
-		ref, ok := r.resolve(pluginID, importerID)
-		if !ok {
-			return r.fail(ctx, uid, p.ImportID, pluginID, "Stopped: the importer is no longer installed")
-		}
-		switch err := ref.usable(); {
-		case errors.Is(err, ErrSourceMissing):
-			return r.fail(ctx, uid, p.ImportID, pluginID, "Stopped: the importer's source is no longer provided by its plugin")
-		case err != nil:
-			return r.fail(ctx, uid, p.ImportID, pluginID, "Stopped: the importer's source cannot look up external ids")
-		}
-		if _, err := r.d.DB.ExecContext(ctx, `UPDATE imports SET state=?, note='' WHERE id=? AND user_id=? AND state=?`, stateRunning, p.ImportID, uid, statePending); err != nil {
-			return fmt.Errorf("import %d: %w", p.ImportID, err)
-		}
-		r.loadIdle(ctx, uid, ref)
-		job := importJob{userID: uid, importID: p.ImportID, lib: r.d.Library.For(uid), mode: mode}
-		for {
-			if err := ctx.Err(); err != nil {
-				return fmt.Errorf("import %d: %w", p.ImportID, err)
-			}
-			if state, err := r.state(ctx, uid, p.ImportID); err != nil {
-				return err
-			} else if state != stateRunning {
-				return nil // cancelled
-			}
-			row, ok, err := r.nextPending(ctx, p.ImportID)
-			if err != nil {
-				return err
-			}
-			if !ok {
-				break // no rows left: finish even when the plugin is off
-			}
-			// Switched off mid-run with rows left: stop before the next row.
-			// The queue keeps the job pending (its plugin gate holds it while
-			// the plugin is off) and the import stays running, so enabling
-			// the plugin resumes it with the unfinished rows.
-			if !r.d.Registry.For(uid).IsEnabled(pluginID) {
-				return fmt.Errorf("import %d: plugin %q is disabled, paused: %w", p.ImportID, pluginID, jobs.ErrPaused)
-			}
-			if err := r.process(ctx, ref, job, row); errors.Is(err, errStopped) {
-				return nil // cancelled while retrying
-			} else if err != nil {
-				return err
-			}
-		}
-		res, err := r.d.DB.ExecContext(context.WithoutCancel(ctx),
-			`UPDATE imports SET state=?, finished_at=`+nowSQL+`, note='' WHERE id=? AND user_id=? AND state IN ('pending','running')`, stateDone, p.ImportID, uid)
-		if err != nil {
-			return fmt.Errorf("import %d: %w", p.ImportID, err)
-		}
-		if n, err := res.RowsAffected(); err == nil && n > 0 {
-			r.notifyDone(ctx, uid, p.ImportID)
-		}
-		return nil
+		return r.complete(ctx, job)
 	}
+}
+
+// begin checks the payload's import and marks it running. ref is nil when
+// there is nothing to run: the import is gone or finished already, or it was
+// failed here because its importer can no longer run.
+func (r *Runner) begin(ctx context.Context, p Payload) (*importerRef, importJob, error) {
+	job := importJob{userID: p.UserID, importID: p.ImportID}
+	owner, err := r.importOwner(ctx, p.ImportID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, job, nil // deleted
+	}
+	if err != nil {
+		return nil, job, fmt.Errorf("import %d: %w", p.ImportID, err)
+	}
+	if owner != p.UserID {
+		return nil, job, fmt.Errorf("import %d: job of user %d for an import of user %d: %w", p.ImportID, p.UserID, owner, jobs.ErrPermanent)
+	}
+	var state, pluginID, importerID string
+	err = r.d.DB.QueryRowContext(ctx, `SELECT state, plugin_id, importer_id, mode FROM imports WHERE id=? AND user_id=?`, p.ImportID, job.userID).
+		Scan(&state, &pluginID, &importerID, &job.mode)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, job, nil // deleted
+	}
+	if err != nil {
+		return nil, job, fmt.Errorf("import %d: %w", p.ImportID, err)
+	}
+	if state == stateDone || state == stateFailed || state == stateCancelled {
+		return nil, job, nil // already finished
+	}
+	ref, problem := r.runnable(pluginID, importerID)
+	if problem != "" {
+		return nil, job, r.fail(ctx, job.userID, p.ImportID, pluginID, problem)
+	}
+	if _, err := r.d.DB.ExecContext(ctx, `UPDATE imports SET state=?, note='' WHERE id=? AND user_id=? AND state=?`, stateRunning, p.ImportID, job.userID, statePending); err != nil {
+		return nil, job, fmt.Errorf("import %d: %w", p.ImportID, err)
+	}
+	job.lib = r.d.Library.For(job.userID)
+	return ref, job, nil
+}
+
+// runnable returns the importer of a stored import, or the note of an import
+// that cannot run any more.
+func (r *Runner) runnable(pluginID, importerID string) (ref *importerRef, problem string) {
+	if importerID == "" {
+		return nil, legacyNote
+	}
+	ref, ok := r.resolve(pluginID, importerID)
+	if !ok {
+		return nil, "Stopped: the importer is no longer installed"
+	}
+	switch err := ref.usable(); {
+	case errors.Is(err, ErrSourceMissing):
+		return nil, "Stopped: the importer's source is no longer provided by its plugin"
+	case err != nil:
+		return nil, "Stopped: the importer's source cannot look up external ids"
+	}
+	return ref, ""
+}
+
+// processRows processes the import's pending rows in order until none is
+// left. It returns errStopped when the import was cancelled meanwhile.
+func (r *Runner) processRows(ctx context.Context, ref *importerRef, job importJob) error {
+	pluginID := ref.manifest.ID
+	for {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("import %d: %w", job.importID, err)
+		}
+		if state, err := r.state(ctx, job.userID, job.importID); err != nil {
+			return err
+		} else if state != stateRunning {
+			return errStopped
+		}
+		row, ok, err := r.nextPending(ctx, job.importID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil // no rows left: finish even when the plugin is off
+		}
+		// Switched off mid-run with rows left: stop before the next row.
+		// The queue keeps the job pending (its plugin gate holds it while
+		// the plugin is off) and the import stays running, so enabling
+		// the plugin resumes it with the unfinished rows.
+		if !r.d.Registry.For(job.userID).IsEnabled(pluginID) {
+			return fmt.Errorf("import %d: plugin %q is disabled, paused: %w", job.importID, pluginID, jobs.ErrPaused)
+		}
+		if err := r.process(ctx, ref, job, row); err != nil {
+			return err
+		}
+	}
+}
+
+// complete marks the import done and notifies its owner, unless it was
+// cancelled meanwhile. It is written even when shutdown has begun.
+func (r *Runner) complete(ctx context.Context, job importJob) error {
+	res, err := r.d.DB.ExecContext(context.WithoutCancel(ctx),
+		`UPDATE imports SET state=?, finished_at=`+nowSQL+`, note='' WHERE id=? AND user_id=? AND state IN ('pending','running')`, stateDone, job.importID, job.userID)
+	if err != nil {
+		return fmt.Errorf("import %d: %w", job.importID, err)
+	}
+	if n, err := res.RowsAffected(); err == nil && n > 0 {
+		r.notifyDone(ctx, job.userID, job.importID)
+	}
+	return nil
 }
 
 // state is the state of a user's import ("" when it is gone).
@@ -802,21 +839,10 @@ func (r *Runner) process(ctx context.Context, ref *importerRef, job importJob, p
 	if rc.idType != "" {
 		rc.value = plugin.SingleLine(rc.entry.ExternalIDs[rc.idType], maxTitleRunes)
 	}
-	ids := make([]string, 0, len(rc.entry.ExternalIDs))
-	for typ := range rc.entry.ExternalIDs {
-		ids = append(ids, typ)
-	}
-	sort.Strings(ids)
-	for _, typ := range ids {
-		value := plugin.SingleLine(rc.entry.ExternalIDs[typ], maxTitleRunes)
-		if value == "" {
-			continue
-		}
-		if saved, err := rc.lib.ItemByExternalID(ctx, rc.pluginID(), kind.Key, typ, value); err != nil {
-			return fmt.Errorf("import %d: %w", importID, err)
-		} else if saved != nil {
-			return r.handleSaved(ctx, rc, saved)
-		}
+	if saved, err := rc.savedItem(ctx); err != nil {
+		return err
+	} else if saved != nil {
+		return r.handleSaved(ctx, rc, saved)
 	}
 	if ref.info.ResolveByTitle && !rc.lookupable() {
 		if ref.source == nil {
@@ -834,42 +860,62 @@ func (r *Runner) process(ctx context.Context, ref *importerRef, job importJob, p
 		return r.saveUnmatched(context.WithoutCancel(ctx), rc, "saved as a manual entry")
 	}
 
-	var data plugin.ItemData
-	found := false
-	// lastMiss is the answer that ended the lookup of the last source: a miss
-	// (ErrNotFound) or a source that needs its credential configured.
-	var lastMiss error
-	for _, sr := range ref.sourceRefs() {
-		if ref.info.ResolveByTitle && !listsIDType(sr.info, rc.idType) {
-			continue // a title importer's fallback that is only searched
-		}
-		answer, stop := r.ask(ctx, rc, sr, rc.idType+" "+rc.value, func() error {
-			d, err := sr.source.Lookup(ctx, kind.Key, rc.idType, rc.value)
-			if err == nil {
-				data = d
-			}
-			return err
-		})
-		if stop != nil {
-			return stop
-		}
-		if answer == nil {
-			found = true
-			break
-		}
-		if !isMiss(answer) {
-			return r.record(ctx, importID, pr.seq, outcomeFailed, 0, answer.Error())
-		}
-		lastMiss = answer // try the next source
+	data, answer, stop := r.lookup(ctx, rc)
+	if stop != nil {
+		return stop
 	}
-
+	if answer != nil && !isMiss(answer) {
+		return r.record(ctx, importID, pr.seq, outcomeFailed, 0, answer.Error())
+	}
 	// The lookup is paid for: save and record even when shutdown has begun.
 	dctx := context.WithoutCancel(ctx)
 	r.setNote(dctx, rc.userID, importID, "")
-	if !found {
-		return r.saveUnmatched(dctx, rc, missReason(lastMiss, ref.sourceNames()))
+	if data == nil {
+		return r.saveUnmatched(dctx, rc, missReason(answer, ref.sourceNames()))
 	}
-	return r.saveFound(dctx, rc, data)
+	return r.saveFound(dctx, rc, *data)
+}
+
+// savedItem returns the owner's stored item with any of the row's external
+// ids (tried in the order of their types), or nil.
+func (rc *rowCtx) savedItem(ctx context.Context) (*library.Item, error) {
+	for _, typ := range slices.Sorted(maps.Keys(rc.entry.ExternalIDs)) {
+		value := plugin.SingleLine(rc.entry.ExternalIDs[typ], maxTitleRunes)
+		if value == "" {
+			continue
+		}
+		saved, err := rc.lib.ItemByExternalID(ctx, rc.pluginID(), rc.kind.Key, typ, value)
+		if err != nil {
+			return nil, fmt.Errorf("import %d: %w", rc.importID, err)
+		}
+		if saved != nil {
+			return saved, nil
+		}
+	}
+	return nil, nil
+}
+
+// lookup asks the importer's sources in turn for the row's external id until
+// one knows it. data is nil when none does; answer is then the error that
+// ended the lookup: the last source's miss (see isMiss), or an error that
+// fails the row. stop is set when the job must stop (see ask).
+func (r *Runner) lookup(ctx context.Context, rc *rowCtx) (data *plugin.ItemData, answer, stop error) {
+	for _, sr := range rc.ref.sourceRefs() {
+		if rc.ref.info.ResolveByTitle && !listsIDType(sr.info, rc.idType) {
+			continue // a title importer's fallback that is only searched
+		}
+		answer, stop = r.ask(ctx, rc, sr, rc.idType+" "+rc.value, func() error {
+			d, err := sr.source.Lookup(ctx, rc.kind.Key, rc.idType, rc.value)
+			if err == nil {
+				data = &d
+			}
+			return err
+		})
+		if stop != nil || answer == nil || !isMiss(answer) {
+			return data, answer, stop
+		}
+	}
+	return nil, answer, nil
 }
 
 // lookupable reports whether the row has an id the primary source can look
@@ -1100,42 +1146,7 @@ func (r *Runner) handleSaved(ctx context.Context, rc *rowCtx, saved *library.Ite
 		syncNote = r.syncJob(dctx, rc, saved.ID)
 	}
 	if le != nil {
-		status := rc.idleStatus(le.Status)
-		// a "newer" row without a source timestamp cannot prove it is newer
-		if rc.mode == ModeAlways || (rc.mode == ModeNewer && rc.entry.UpdatedAt != nil) {
-			newerThan := rc.entry.UpdatedAt
-			if rc.mode == ModeAlways {
-				newerThan = nil
-			}
-			upd := library.Entry{Status: status, Rating: rc.entry.Rating, Progress: rc.entry.Progress}
-			updated, uerr := rc.lib.ApplyImport(dctx, saved.ID, upd, newerThan)
-			if uerr != nil {
-				return r.record(dctx, rc.importID, rc.seq, outcomeFailed, saved.ID, uerr.Error())
-			}
-			if updated {
-				note := "updated from the source"
-				if inactive := inactiveProgress(saved.ProgressKeys, rc.entry.Progress); len(inactive) > 0 {
-					note += "; progress not active: " + strings.Join(inactive, ", ")
-				}
-				if status == library.Paused && le.Status != library.Paused {
-					note = joinNotes(note, rc.idleNote())
-				}
-				return r.record(dctx, rc.importID, rc.seq, outcomeUpdated, saved.ID, joinNotes(note, syncNote))
-			}
-		}
-		// the idle pause of an Active entry needs no newer row: only the
-		// status changes, and only when the entry's own last change is past
-		// the cutoff too (a status set by hand since then stays)
-		if rc.mode != ModeSkip && rc.idle.paused && le.Status == library.Active && rc.ref.idle.idleSince(le.UpdatedAt, r.now()) {
-			updated, uerr := rc.lib.ApplyImport(dctx, saved.ID, library.Entry{Status: library.Paused}, nil)
-			if uerr != nil {
-				return r.record(dctx, rc.importID, rc.seq, outcomeFailed, saved.ID, uerr.Error())
-			}
-			if updated {
-				return r.record(dctx, rc.importID, rc.seq, outcomeUpdated, saved.ID, joinNotes(rc.idleNote(), syncNote))
-			}
-		}
-		return r.record(dctx, rc.importID, rc.seq, outcomeSkipped, saved.ID, joinNotes("already in your list", syncNote))
+		return r.updateSaved(dctx, rc, saved, le, syncNote)
 	}
 	entry, notes := rc.build(saved)
 	entry.ItemID = saved.ID
@@ -1149,6 +1160,48 @@ func (r *Runner) handleSaved(ctx context.Context, rc *rowCtx, saved *library.Ite
 	label := strings.ToLower(rc.kind.Label)
 	return r.record(dctx, rc.importID, rc.seq, outcomeImported, saved.ID,
 		joinNotes(append([]string{"added to your list (" + label + " was already saved)"}, append(notes, syncNote)...)...))
+}
+
+// updateSaved updates the item's existing entry le from the row as the import
+// mode allows; an entry left as it is records the row skipped.
+func (r *Runner) updateSaved(ctx context.Context, rc *rowCtx, saved *library.Item, le *library.Entry, syncNote string) error {
+	apply := func(e library.Entry, newerThan *time.Time, note string) (done bool, err error) {
+		updated, uerr := rc.lib.ApplyImport(ctx, saved.ID, e, newerThan)
+		switch {
+		case uerr != nil:
+			return true, r.record(ctx, rc.importID, rc.seq, outcomeFailed, saved.ID, uerr.Error())
+		case updated:
+			return true, r.record(ctx, rc.importID, rc.seq, outcomeUpdated, saved.ID, joinNotes(note, syncNote))
+		}
+		return false, nil
+	}
+	// a "newer" row without a source timestamp cannot prove it is newer
+	if rc.mode == ModeAlways || (rc.mode == ModeNewer && rc.entry.UpdatedAt != nil) {
+		newerThan := rc.entry.UpdatedAt
+		if rc.mode == ModeAlways {
+			newerThan = nil
+		}
+		status := rc.idleStatus(le.Status)
+		note := "updated from the source"
+		if inactive := inactiveProgress(saved.ProgressKeys, rc.entry.Progress); len(inactive) > 0 {
+			note += "; progress not active: " + strings.Join(inactive, ", ")
+		}
+		if status == library.Paused && le.Status != library.Paused {
+			note = joinNotes(note, rc.idleNote())
+		}
+		if done, err := apply(library.Entry{Status: status, Rating: rc.entry.Rating, Progress: rc.entry.Progress}, newerThan, note); done {
+			return err
+		}
+	}
+	// the idle pause of an Active entry needs no newer row: only the
+	// status changes, and only when the entry's own last change is past
+	// the cutoff too (a status set by hand since then stays)
+	if rc.mode != ModeSkip && rc.idle.paused && le.Status == library.Active && rc.ref.idle.idleSince(le.UpdatedAt, r.now()) {
+		if done, err := apply(library.Entry{Status: library.Paused}, nil, rc.idleNote()); done {
+			return err
+		}
+	}
+	return r.record(ctx, rc.importID, rc.seq, outcomeSkipped, saved.ID, joinNotes("already in your list", syncNote))
 }
 
 // build is buildEntry for the row, with the note of an idle pause.

@@ -156,12 +156,14 @@ func authorOf(staff []anilist.StaffMember) string {
 }
 
 // Credits maps the staff to credits: the role is story, art or story-art,
-// the source's own role text stays in Detail.
+// the source's own role text stays in Detail. A staff member without an id or
+// name is dropped: the library cannot store a credit person without an id.
 func Credits(staff []anilist.StaffMember) []plugin.Credit {
 	out := make([]plugin.Credit, 0, len(staff))
 	for _, s := range staff {
+		id := plugin.SingleLine(s.ID, maxIDRunes)
 		name := plugin.SingleLine(s.Name, maxNameRunes)
-		if name == "" || len(out) >= maxCredits {
+		if id == "" || name == "" || len(out) >= maxCredits {
 			continue
 		}
 		role := "story"
@@ -173,7 +175,7 @@ func Credits(staff []anilist.StaffMember) []plugin.Credit {
 			role = "art"
 		}
 		out = append(out, plugin.Credit{Role: role, Detail: plugin.SingleLine(s.Role, 100),
-			Person: plugin.PersonRef{Name: name, ImageURL: plugin.HTTPSURL(s.ImageURL), URL: plugin.HTTPSURL(s.URL)}})
+			Person: plugin.PersonRef{ID: id, Name: name, ImageURL: plugin.HTTPSURL(s.ImageURL), URL: plugin.HTTPSURL(s.URL)}})
 	}
 	return out
 }

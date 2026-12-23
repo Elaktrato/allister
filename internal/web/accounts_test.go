@@ -366,7 +366,7 @@ func TestAccountsLoginDoesNotResetTheLimit(t *testing.T) {
 	e.accounts(t)
 	e.anna(t)
 	const addr = "192.0.2.50:1"
-	for i := 0; i < loginMaxFailures-1; i++ {
+	for i := range loginMaxFailures - 1 {
 		if rec := e.loginFrom(addr, url.Values{"username": {"admin"}, "password": {"guess guess"}}); rec.Code != http.StatusUnauthorized {
 			t.Fatalf("guess %d: %d", i, rec.Code)
 		}
@@ -389,7 +389,7 @@ func TestAccountsLoginsDoNotUseUpTheLimit(t *testing.T) {
 	e := newEnv(t)
 	e.accounts(t)
 	e.anna(t)
-	for i := 0; i < 2*loginMaxFailures; i++ {
+	for i := range 2 * loginMaxFailures {
 		form := url.Values{"username": {"Anna"}, "password": {annaPassword}}
 		if i%2 == 1 {
 			form = url.Values{"username": {"admin"}, "password": {testPassword}}
@@ -414,7 +414,7 @@ func TestSettingsLimitIsPerUser(t *testing.T) {
 		return e.serve(withCookie(r, c))
 	}
 	wrong := url.Values{"current": {"wrong wrong"}, "new": {"a brand new password"}, "confirm": {"a brand new password"}}
-	for i := 0; i < loginMaxFailures; i++ {
+	for i := range loginMaxFailures {
 		if rec := post(c2, wrong); rec.Code != http.StatusUnprocessableEntity {
 			t.Fatalf("Anna's attempt %d: %d", i, rec.Code)
 		}

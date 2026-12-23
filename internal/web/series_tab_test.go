@@ -112,7 +112,7 @@ func TestSeriesTabSortByTitle(t *testing.T) {
 func TestSeriesTabPaginationKeepsTab(t *testing.T) {
 	fe := newFixtureEnv(t)
 	pagesMode(t, fe.env)
-	for i := 0; i < listPageSize+1; i++ {
+	for i := range listPageSize + 1 {
 		n := strconv.Itoa(i)
 		id := fe.addFixture(t, "tv", "show", tvShow("p"+n, "Show "+n), library.Entry{Status: library.Planned})
 		if _, err := fe.lib.CreateSeries(bg, id, "Set "+n); err != nil {

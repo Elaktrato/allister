@@ -97,7 +97,7 @@ func TestGateManyDisabledPluginsAndJobs(t *testing.T) {
 	clk := newClock()
 	g := &gate{}
 	var ids []string
-	for i := 0; i < 600; i++ { // beyond SQLite's old 999-variable limit once doubled
+	for i := range 600 { // beyond SQLite's old 999-variable limit once doubled
 		id := fmt.Sprintf("p%d", i)
 		ids = append(ids, id)
 		g.set(id, true)
@@ -106,7 +106,7 @@ func TestGateManyDisabledPluginsAndJobs(t *testing.T) {
 	q := testQueue(t, d, clk, WithPluginGate(g.allow))
 	var n atomic.Int64
 	q.Register("k", func(context.Context, json.RawMessage) error { n.Add(1); return nil })
-	for i := 0; i < 600; i++ {
+	for i := range 600 {
 		enqueue(t, q, "k", pl{UserID: 1, PluginID: ids[i%len(ids)], N: i})
 	}
 	enqueue(t, q, "k", pl{UserID: 1, PluginID: "p7"})
@@ -138,7 +138,7 @@ func TestGatedClaimIsAtomicAcrossWorkers(t *testing.T) {
 	q1.Register("k", h)
 	q2.Register("k", h)
 	const total = 40
-	for i := 0; i < total; i++ {
+	for range total {
 		enqueue(t, q1, "k", pl{UserID: 1, PluginID: "on"})
 		enqueue(t, q1, "k", pl{UserID: 1, PluginID: "off"})
 	}

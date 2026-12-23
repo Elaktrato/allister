@@ -292,11 +292,12 @@ func validateKind(p *problems, path string, k KindDef) {
 	}
 	seenLang := map[string]bool{}
 	for i, l := range k.TitleLanguages {
-		if l == AltTitleLang {
+		switch {
+		case l == AltTitleLang:
 			p.add(fmt.Sprintf("%s.title_languages[%d]", path, i), "%q is reserved for alternative titles", l)
-		} else if l == "" {
+		case l == "":
 			p.add(fmt.Sprintf("%s.title_languages[%d]", path, i), "empty language")
-		} else if seenLang[l] {
+		case seenLang[l]:
 			p.add(fmt.Sprintf("%s.title_languages[%d]", path, i), "duplicate %q", l)
 		}
 		seenLang[l] = true

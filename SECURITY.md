@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Only the latest release (the newest `vX.Y.Z` tag and its image `ghcr.io/<owner>/<repo>:latest`) receives security fixes. Allister is single-user software without accounts: run it on a private network or behind a reverse proxy that authenticates (see the README).
+Only the latest release (the newest `vX.Y.Z` tag and its image `ghcr.io/<owner>/<repo>:latest`) receives security fixes. Allister can run open (no login), behind a single password, or with accounts for several users (Settings > Security; see `docs/usage.md`). Even locked, run it on a private network or behind a reverse proxy (which also terminates TLS), and never expose it to the internet unlocked (see the README).
 
 ## Reporting a vulnerability
 
@@ -12,4 +12,4 @@ Include what you found, how to reproduce it (version from Settings > General or 
 
 ## What is checked automatically
 
-Every change runs govulncheck, CodeQL, gosec (in golangci-lint), gitleaks and a Trivy scan of the image; dependencies are reviewed on pull requests and updated by Dependabot. Release images are signed with cosign (keyless) and carry SBOM and provenance attestations. Details and verification commands: [docs/ci.md](docs/ci.md).
+Every change runs govulncheck, CodeQL, gosec (in golangci-lint), gitleaks, a Trivy scan of the image and an OWASP ZAP baseline scan of the running app (in Open and in Accounts mode); dependencies are reviewed on pull requests and updated by Dependabot. Release images are signed with cosign (keyless) and carry SBOM and provenance attestations. Details and verification commands: [docs/ci.md](docs/ci.md).

@@ -94,6 +94,7 @@ The checks in `scripts/ci.sh` (run by the GitHub workflows and locally, see `doc
 | actionlint (with shellcheck) | `rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667` |
 | gitleaks | `ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f` |
 | Trivy (image scan and SBOM) | `aquasec/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c` |
+| OWASP ZAP (baseline scan) | `zaproxy/zap-stable:2.17.1@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c` (pinned 2026-12-14; released 2026-11-29; the same index digest as `ghcr.io/zaproxy/zaproxy:2.17.1`) |
 
 Go itself is the build image above (`scripts/ci.sh` reads it from `scripts/go.sh`).
 

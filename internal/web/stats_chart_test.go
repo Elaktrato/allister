@@ -129,7 +129,7 @@ func TestRatingRows(t *testing.T) {
 	if len(rows) != 12 {
 		t.Fatalf("rows = %d, want 12 (0-10 plus unrated)", len(rows))
 	}
-	for i := 0; i < 11; i++ {
+	for i := range 11 {
 		if rows[i].Score != i || rows[i].Unrated {
 			t.Errorf("row %d = %+v, want score %d and rated", i, rows[i], i)
 		}

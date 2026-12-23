@@ -219,7 +219,7 @@ func validCredential(value string) bool {
 	if value == "" || len(value) > maxSourceKey {
 		return false
 	}
-	for i := 0; i < len(value); i++ {
+	for i := range len(value) {
 		if c := value[i]; c < 0x21 || c > 0x7e {
 			return false
 		}
