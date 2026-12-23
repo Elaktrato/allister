@@ -460,14 +460,14 @@ func TestFillRelationsCap(t *testing.T) {
 	mk := func(id string) plugin.Relation {
 		return plugin.Relation{Kind: "sequel", Item: plugin.ItemSummary{Source: "books", ID: id, Kind: "book"}}
 	}
-	for i := 0; i < maxRelations-2; i++ {
+	for i := range maxRelations - 2 {
 		d.Relations = append(d.Relations, mk(fmt.Sprintf("old%03d", i)))
 	}
 	id := fillItem(t, e, d)
 	setItemStamp(t, e, id, "2000-01-01T00:00:00Z")
 	// the source lists none of the stored ones and five new ones
 	in := plugin.ItemData{}
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		in.Relations = append(in.Relations, mk(fmt.Sprintf("new%d", i)))
 	}
 	applied, err := e.lib.FillFromSource(ctx, id, in, nil, false)

@@ -177,6 +177,8 @@ func fieldValueSet(t plugin.FieldType, v plugin.FieldValue) bool {
 		return v.Date != nil
 	case plugin.FieldList:
 		return len(v.List) > 0
+	default:
+		// text, enum and URL values are checked below
 	}
 	return strings.TrimSpace(v.Text) != ""
 }

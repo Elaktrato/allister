@@ -61,7 +61,10 @@ func newEnvWith(t *testing.T, extra ...plugin.Plugin) *env {
 	return &env{lib: New(d, reg).For(1), db: d, reg: reg}
 }
 
-func newLib(t *testing.T) *Library { return newEnv(t).lib }
+func newLib(t *testing.T) *Library {
+	t.Helper()
+	return newEnv(t).lib
+}
 
 func bookData(id string) plugin.ItemData {
 	return plugin.ItemData{

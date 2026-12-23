@@ -26,7 +26,7 @@ func normalizeID(s string) (string, bool) {
 		return "", false
 	}
 	digits := true
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		c := s[i]
 		switch {
 		case c >= '0' && c <= '9':
@@ -76,7 +76,7 @@ func MatchURL(patterns []string, raw string) (id string, ok bool) {
 	if s == "" {
 		return "", false
 	}
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		if c := s[i]; c <= ' ' || c == 0x7f || c == '\\' {
 			return "", false
 		}

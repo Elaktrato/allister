@@ -195,6 +195,8 @@ func (l *Library) BulkSetStatus(ctx context.Context, ids []int64, st Status, tod
 			if e.StartedOn == nil {
 				e.StartedOn = &today
 			}
+		default:
+			// other statuses set no dates or progress
 		}
 		// the fills only replace a nil date, so the pointers tell a change
 		if old.Status == st && e.StartedOn == old.StartedOn && e.FinishedOn == old.FinishedOn && maps.Equal(e.Progress, old.Progress) {

@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -95,7 +96,7 @@ func TestRecommendationsEndpointRendersCards(t *testing.T) {
 	}
 	mustContain(t, full.Body.String(), "<html", ">Recommendations<", `href="/tv/tvdata/r%201"`, `href="/tv/tvdata/1"`)
 	// a history restore needs the full page too
-	req := httptest.NewRequest("GET", recsURL, nil)
+	req := httptest.NewRequest(http.MethodGet, recsURL, nil)
 	req.Header.Set("HX-Request", "true")
 	req.Header.Set("HX-History-Restore-Request", "true")
 	hr := httptest.NewRecorder()
