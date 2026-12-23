@@ -80,10 +80,11 @@ func TestOpenModeUnchanged(t *testing.T) {
 	e := newEnv(t)
 	e.post(okForm(), false) // one entry, so the list and home pages have data
 	// the server without the guard, acting for the owner as the guard does in
-	// open mode (without a user the handlers see nothing: TestNoUserSeesNothing)
-	raw := refuseCrossOrigin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// open mode (without a user the handlers see nothing: TestNoUserSeesNothing);
+	// the security headers wrap both alike
+	raw := securityHeaders(refuseCrossOrigin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		e.srv.mux.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), auth.OwnerID)))
-	}))
+	})))
 	reqs := []func() *http.Request{
 		func() *http.Request { return htmlReq("/") },
 		func() *http.Request { return htmlReq("/anime") },

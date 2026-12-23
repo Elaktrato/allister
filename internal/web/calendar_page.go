@@ -142,7 +142,7 @@ func (s *server) calendarPlugins(ctx context.Context, selected string) ([]calend
 // buildCalendar assembles the month or week view the query asks for.
 func (s *server) buildCalendar(ctx context.Context, q url.Values) (calendarView, error) {
 	now := s.now().In(s.location(ctx))
-	rows, err := s.libFor(ctx).ScheduleEntries(ctx)
+	rows, err := s.libFor(ctx).ScheduleEntries(ctx, now)
 	if err == nil {
 		rows, err = s.visibleSchedule(ctx, rows)
 	}
