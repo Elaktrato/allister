@@ -13,6 +13,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/allister/allister/internal/netguard"
 )
 
 // BodyLimit bounds how much of an error response is read.
@@ -157,6 +159,11 @@ func (rd Redactor) scrub(s string) (string, bool) {
 // (which can hold user info) and with the secrets scrubbed. The cause stays
 // wrapped when nothing needed scrubbing.
 func (rd Redactor) TransportError(op string, err error) error {
+	if errors.Is(err, netguard.ErrNotPublic) {
+		// the resolved address is not shown: it would tell a user who may
+		// not reach the local network what a name there resolves to
+		return fmt.Errorf("%s: %w: the server is on a private network, which only the admin may use", op, netguard.ErrNotPublic)
+	}
 	var ue *url.Error
 	if errors.As(err, &ue) {
 		err = ue.Err

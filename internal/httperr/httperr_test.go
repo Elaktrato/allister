@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/allister/allister/internal/netguard"
 )
 
 func TestCleanBody(t *testing.T) {
@@ -62,6 +64,16 @@ func TestTransportErrorDropsTheURLAndKeepsTheCause(t *testing.T) {
 	}
 	err = rd.TransportError("op", fmt.Errorf("proxy said hunter22"))
 	if err.Error() != "op: proxy said [hidden]" {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// TestTransportErrorHidesARefusedAddress: a refused private address is named
+// as such, but what the name resolved to is not shown.
+func TestTransportErrorHidesARefusedAddress(t *testing.T) {
+	cause := fmt.Errorf("%w: 192.168.178.20", netguard.ErrNotPublic)
+	err := Redactor{}.TransportError("op", &url.Error{Op: "Get", URL: "https://nas.local/", Err: cause})
+	if !errors.Is(err, netguard.ErrNotPublic) || strings.Contains(err.Error(), "192.168") {
 		t.Fatalf("got %v", err)
 	}
 }
