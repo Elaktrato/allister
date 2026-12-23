@@ -1,6 +1,7 @@
 package web
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -49,7 +50,7 @@ func TestSecurityHeadersOnEveryResponse(t *testing.T) {
 func TestHealthzBodyUnchangedByHeaders(t *testing.T) {
 	h, _, _ := newTestServer(t)
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("GET", "http://allister.test/healthz", nil))
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://allister.test/healthz", nil))
 	if rec.Body.String() != "ok" {
 		t.Fatalf("body %q", rec.Body.String())
 	}

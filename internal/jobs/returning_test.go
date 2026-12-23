@@ -116,6 +116,9 @@ func TestEnqueueFinishedSchedules(t *testing.T) {
 			t.Errorf("job for item %d", item)
 		}
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	want := []string{"tvr:" + q.stamp(start), "tvr:" + q.stamp(start.Add(10*time.Second))}
 	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
 		t.Fatalf("jobs = %v, want %v (spaced 10s apart)", got, want)
