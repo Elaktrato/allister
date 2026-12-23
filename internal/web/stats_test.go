@@ -336,12 +336,12 @@ func TestStatsPageGenreAndTagFilters(t *testing.T) {
 	add("2", "Two", []string{"Drama"}, "T2")
 	add("3", "Three", []string{"Action"}, "")
 
-	any := e.get("/stats?media=anime/anime&genre=Action")
-	if got := statValue(t, any.Body.String(), "entries"); got != "2" {
+	found := e.get("/stats?media=anime/anime&genre=Action")
+	if got := statValue(t, found.Body.String(), "entries"); got != "2" {
 		t.Errorf("genre any entries = %q", got)
 	}
 	// the counts ignore the genre filter itself
-	mustContain(t, any.Body.String(), `<option value="Action" selected>Action (2)</option>`, `<option value="Drama">Drama (2)</option>`)
+	mustContain(t, found.Body.String(), `<option value="Action" selected>Action (2)</option>`, `<option value="Drama">Drama (2)</option>`)
 	all := e.get("/stats?media=anime/anime&genre=Action&genre=Drama&genre_mode=all")
 	if got := statValue(t, all.Body.String(), "entries"); got != "1" {
 		t.Errorf("genre all entries = %q", got)
@@ -678,17 +678,17 @@ func ratingCount(t *testing.T, row string) string {
 		t.Fatalf("rating row has no count cell: %s", row)
 	}
 	open := strings.Index(row[i:], ">")
-	close := strings.Index(row[i:], "</td>")
-	if open < 0 || close < 0 {
+	end := strings.Index(row[i:], "</td>")
+	if open < 0 || end < 0 {
 		t.Fatalf("rating count cell is malformed: %s", row)
 	}
-	return strings.TrimSpace(row[i+open+1 : i+close])
+	return strings.TrimSpace(row[i+open+1 : i+end])
 }
 
 // addActivity records n manual progress increases of an item on a day.
 func (e *env) addActivity(t *testing.T, itemID int64, at time.Time, n int) {
 	t.Helper()
-	for i := 0; i < n; i++ {
+	for i := range n {
 		if _, err := e.d.Exec(`INSERT INTO entry_events(item_id, occurred_at, event_type, progress_key, old_num, new_num, origin)
 			VALUES (?,?,?,?,?,?,'manual')`,
 			itemID, at.UTC().Format("2006-01-02T15:04:05Z"), "progress", "progress", float64(i), float64(i+1)); err != nil {
@@ -748,7 +748,7 @@ func TestStatsPageShowsRatingDistribution(t *testing.T) {
 		t.Errorf("unrated count = %q, want 1", got)
 	}
 	// rows 0-10 exist even without a rating
-	for i := 0; i <= 10; i++ {
+	for i := range 11 {
 		distRow(t, dist, strconv.Itoa(i))
 	}
 	mustContain(t, distRow(t, dist, "8"), `width="100"`)

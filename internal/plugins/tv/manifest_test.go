@@ -39,7 +39,7 @@ func TestManifestAlwaysDeclaresTMDB(t *testing.T) {
 	if err := plugin.Validate(m); err != nil {
 		t.Fatal(err)
 	}
-	if len(m.Sources) != 2 || m.Sources[1].ID != SourceTMDB || m.Sources[1].KeyLabel != "API key" || m.Sources[1].SupportsSchedule {
+	if len(m.Sources) != 2 || m.Sources[1].ID != SourceTMDB || m.Sources[1].KeyLabel != "API key" || !m.Sources[1].SupportsSchedule {
 		t.Fatalf("sources = %+v", m.Sources)
 	}
 	if m.Importers[0].ResolveVia != SourceTMDB || m.Importers[0].ExternalIDType != "tmdb" || m.Importers[0].UnmatchedNote == "" {

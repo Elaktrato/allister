@@ -165,7 +165,7 @@ func (e *impEnv) upload(t testing.TB, field, name string, data []byte) *httptest
 func (e *impEnv) uploadTo(t testing.TB, v url.Values, field, name string, data []byte) *httptest.ResponseRecorder {
 	t.Helper()
 	body, ct := multipartBody(t, v, &upload{field: field, filename: name, ctype: "text/csv", data: data})
-	req := httptest.NewRequest("POST", "/settings/import", body)
+	req := httptest.NewRequest(http.MethodPost, "/settings/import", body)
 	req.Header.Set("Content-Type", ct)
 	rec := httptest.NewRecorder()
 	e.h.ServeHTTP(rec, req)
@@ -173,7 +173,7 @@ func (e *impEnv) uploadTo(t testing.TB, v url.Values, field, name string, data [
 }
 
 func (e *impEnv) get(path string, htmx bool) *httptest.ResponseRecorder {
-	req := httptest.NewRequest("GET", path, nil)
+	req := httptest.NewRequest(http.MethodGet, path, nil)
 	if htmx {
 		req.Header.Set("HX-Request", "true")
 	}
@@ -183,7 +183,7 @@ func (e *impEnv) get(path string, htmx bool) *httptest.ResponseRecorder {
 }
 
 func (e *impEnv) postPath(path string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest("POST", path, strings.NewReader(""))
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(""))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec := httptest.NewRecorder()
 	e.h.ServeHTTP(rec, req)
@@ -450,7 +450,7 @@ func TestImportRoutesNeedAnImporter(t *testing.T) {
 		}
 	}
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("GET", "/settings", nil))
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/settings", nil))
 	mustNotContain(t, rec.Body.String(), `href="/settings/import"`)
 }
 

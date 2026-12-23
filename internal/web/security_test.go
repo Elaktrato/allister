@@ -327,7 +327,7 @@ func TestSecurityWrongPasswordIsThrottled(t *testing.T) {
 	e := newEnv(t)
 	e.lock(t)
 	a := e.login(t)
-	for i := 0; i < loginMaxFailures; i++ {
+	for range loginMaxFailures {
 		e.secDo("POST", "/settings/security/disable", url.Values{"current": {"wrong wrong"}}, a)
 	}
 	got := e.secDo("POST", "/settings/security/disable", url.Values{"current": {testPassword}}, a)
@@ -380,7 +380,7 @@ func TestSecurityThrottleGroupsIPv6(t *testing.T) {
 		r.RemoteAddr = fmt.Sprintf("[2001:db8:1:2::%x]:1", i+1)
 		return e.serve(withCookie(r, a))
 	}
-	for i := 0; i < loginMaxFailures; i++ {
+	for i := range loginMaxFailures {
 		if rec := from(i, "wrong wrong"); rec.Code != http.StatusUnprocessableEntity {
 			t.Fatalf("attempt %d: %d", i, rec.Code)
 		}
@@ -417,7 +417,7 @@ func TestLoginThrottleGroupsIPv6(t *testing.T) {
 		r.RemoteAddr = fmt.Sprintf("[2001:db8:1:2::%x]:1", i+1)
 		return e.serve(r)
 	}
-	for i := 0; i < loginMaxFailures; i++ {
+	for i := range loginMaxFailures {
 		if rec := from(i, "wrong one!"); rec.Code != http.StatusUnauthorized {
 			t.Fatalf("attempt %d: %d", i, rec.Code)
 		}
@@ -435,7 +435,7 @@ func TestSecurityNewPasswordCheckedFirst(t *testing.T) {
 	e.lock(t)
 	a := e.login(t)
 	long := strings.Repeat("x", auth.MaxPasswordLen+1)
-	for i := 0; i < loginMaxFailures+2; i++ {
+	for i := range loginMaxFailures + 2 {
 		for name, form := range map[string]url.Values{
 			"mismatch": {"current": {"wrong wrong"}, "new": {"a brand new one"}, "confirm": {"a brand new two"}},
 			"short":    {"current": {"wrong wrong"}, "new": {"short"}, "confirm": {"short"}},

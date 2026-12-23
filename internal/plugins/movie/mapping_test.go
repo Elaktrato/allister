@@ -94,19 +94,19 @@ func TestMovieCaps(t *testing.T) {
 		Tags: []plugin.Tag{{Name: strings.Repeat("t", 80)}},
 	}
 	r.Genres = append(r.Genres, strings.Repeat("g", 80))
-	for i := 0; i < 60; i++ {
+	for i := range 60 {
 		r.Genres = append(r.Genres, fmt.Sprintf("genre-%02d", i))
 	}
-	for i := 0; i < 120; i++ {
+	for i := range 120 {
 		r.Tags = append(r.Tags, plugin.Tag{Name: fmt.Sprintf("tag-%03d", i)})
 	}
-	for i := 0; i < 600; i++ {
+	for range 600 {
 		r.Credits = append(r.Credits, plugin.Credit{
 			Role: "actor", Person: plugin.PersonRef{ID: strings.Repeat("p", 200), Name: strings.Repeat("n", 400)},
 		})
 	}
 	var rs []plugin.ItemSummary
-	for i := 0; i < 30; i++ {
+	for i := range 30 {
 		rs = append(rs, plugin.ItemSummary{
 			Source: strings.Repeat("s", 200), ID: fmt.Sprintf("rec-%02d", i),
 			Titles: []plugin.Title{{Lang: "en", Text: strings.Repeat("r", 400)}},

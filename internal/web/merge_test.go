@@ -277,3 +277,29 @@ func TestMergePageShowsBanners(t *testing.T) {
 	setBanner(a, "keep-banner.jpg", "")
 	mustContain(t, fe.get("/book/merge?keep="+idStr(a)+"&other="+idStr(b)).Body.String(), `value="banner" checked`)
 }
+
+func TestMergedAliasRedirectKeepsTheQuery(t *testing.T) {
+	fe := newFixtureEnv(t)
+	a, b := fe.mergePair(t)
+	if rec := fe.do("POST", "/book/merge", url.Values{"keep": {idStr(a)}, "other": {idStr(b)}}, false); rec.Code != http.StatusSeeOther {
+		t.Fatalf("merge: %d", rec.Code)
+	}
+	rec := fe.get("/book/books/d2?notice=list")
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/book/books/d1?notice=list" {
+		t.Fatalf("other URL: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+func TestKeepQuery(t *testing.T) {
+	for _, c := range []struct{ target, q, want string }{
+		{"/a/b/c", "", "/a/b/c"},
+		{"/a/b/c", "x=1", "/a/b/c?x=1"},
+		{"/a/b/c?kind=series", "kind=book&x=1", "/a/b/c?kind=series&x=1"},
+		{"/a/b/c?kind=series", "kind=book", "/a/b/c?kind=series"},
+	} {
+		q, _ := url.ParseQuery(c.q)
+		if got := keepQuery(c.target, q); got != c.want {
+			t.Errorf("keepQuery(%q, %q) = %q, want %q", c.target, c.q, got, c.want)
+		}
+	}
+}

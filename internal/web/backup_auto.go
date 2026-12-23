@@ -442,7 +442,7 @@ func sameServer(a, b string) bool {
 }
 
 // textProblem says why a setting is refused, "" when it is acceptable.
-func textProblem(label, v string, max int) string {
+func textProblem(label, v string, limit int) string {
 	if !utf8.ValidString(v) {
 		return label + " is not valid text."
 	}
@@ -451,8 +451,8 @@ func textProblem(label, v string, max int) string {
 			return label + " contains a control character."
 		}
 	}
-	if len(v) > max {
-		return fmt.Sprintf("%s is longer than %d characters.", label, max)
+	if len(v) > limit {
+		return fmt.Sprintf("%s is longer than %d characters.", label, limit)
 	}
 	return ""
 }

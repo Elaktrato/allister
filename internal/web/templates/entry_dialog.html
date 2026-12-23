@@ -63,11 +63,16 @@
       {{if not .StillAiring}}<button type="submit" name="run_choice" value="new" class="rounded bg-indigo-600 px-4 py-2 font-medium hover:bg-indigo-500">{{.Action}} instead</button>{{end}}
     </div>
     {{else}}
-    <div class="flex justify-end gap-3">
+    <div class="flex flex-wrap items-center justify-end gap-3">
+      {{with .RemoveURL}}<button type="submit" form="entry-remove" class="mr-auto rounded px-4 py-2 text-red-300 hover:bg-slate-800">Remove from library</button>{{end}}
       <a href="{{.CancelURL}}" data-dialog-close class="rounded px-4 py-2 hover:bg-slate-800">Cancel</a>
       <button type="submit" class="rounded bg-indigo-600 px-4 py-2 font-medium hover:bg-indigo-500">{{.Submit}}</button>
     </div>
     {{end}}
   </form>
+  {{/* outside the edit form (forms cannot nest); its button above names it */}}
+  {{with .RemoveURL}}<form id="entry-remove" method="post" action="{{.}}" hx-post="{{.}}" hx-confirm="{{$.RemoveConfirm}}" class="hidden">
+    <input type="hidden" name="return" value="{{$.RemoveReturn}}">
+  </form>{{end}}
 </div>
 {{end}}

@@ -83,7 +83,7 @@ func TestBackupZipDirectoryIsWalkedBeforeLoading(t *testing.T) {
 	t.Run("zip64 directory", func(t *testing.T) {
 		var b bytes.Buffer
 		zw := zip.NewWriter(&b)
-		for i := 0; i < 70000; i++ { // over 65535 entries: zip64 end records
+		for i := range 70000 { // over 65535 entries: zip64 end records
 			if _, err := zw.CreateHeader(&zip.FileHeader{Name: fmt.Sprint("e", i), Method: zip.Store}); err != nil {
 				t.Fatal(err)
 			}
@@ -177,7 +177,7 @@ func TestBackupItemSizeCap(t *testing.T) {
 	}
 	// many items just under the cap pass (the decoder's read-ahead does not count)
 	var items []any
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		it := bookItem(fmt.Sprint("n", i))
 		it.Titles = []plugin.Title{{Lang: "en", Text: strings.Repeat("y", 100)}}
 		if j, _ := itemJSON(t, it); len(j) < 200 || len(j) > 248 {
@@ -304,7 +304,7 @@ func TestBackupRefusesDataBeforeTheZipDirectory(t *testing.T) {
 
 func TestBackupOwnArchivesPassTheDirectoryScan(t *testing.T) {
 	a := newEnv(t)
-	for i := 0; i < 840; i++ {
+	for i := range 840 {
 		img := append(pngBytes(uint8(i)), byte(i>>8), byte(i)) // distinct content, still a PNG
 		name, err := covers.Save(a.covers, bytes.NewReader(img))
 		if err != nil {
@@ -327,7 +327,7 @@ func TestBackupOwnArchivesPassTheDirectoryScan(t *testing.T) {
 	zw := zip.NewWriter(&buf)
 	w, _ := zw.Create("backup.json")
 	w.Write(jsonOf(t, bookItem("1")))
-	for i := 0; i < 65600; i++ {
+	for i := range 65600 {
 		zw.CreateHeader(&zip.FileHeader{Name: fmt.Sprint("covers/c", i), Method: zip.Store})
 	}
 	zw.Close()

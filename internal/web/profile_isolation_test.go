@@ -71,6 +71,9 @@ func userRows(t *testing.T, d *sql.DB, uid int64) string {
 		}
 		tables = append(tables, n)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	if err := rows.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -102,6 +105,9 @@ func userRows(t *testing.T, d *sql.DB, uid int64) string {
 				parts[i] = fmt.Sprintf("%s=%v", cols[i], v)
 			}
 			out = append(out, n+": "+strings.Join(parts, " "))
+		}
+		if err := rs.Err(); err != nil {
+			t.Fatalf("%s: %v", n, err)
 		}
 		if err := rs.Close(); err != nil {
 			t.Fatal(err)

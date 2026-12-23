@@ -2,6 +2,7 @@ package tv
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -52,8 +53,13 @@ type tmdbCast struct {
 }
 
 // tmdbSource is the TV plugin's TMDB source. The HTTP plumbing lives in the
-// shared tmdb package; the structs and mapping stay here.
-type tmdbSource struct{ c *tmdb.Client }
+// shared tmdb package; the structs and mapping stay here. TMDB has air dates
+// only as calendar days, so the schedule comes from TVmaze (maze), found by
+// the show's TVDB or IMDb id.
+type tmdbSource struct {
+	c    *tmdb.Client
+	maze *tvmazeClient
+}
 
 func (s *tmdbSource) search(ctx context.Context, q string) ([]plugin.ItemSummary, error) {
 	q = strings.TrimSpace(q)
@@ -294,3 +300,40 @@ func (s *tmdbSource) Lookup(ctx context.Context, kind, idType, value string) (pl
 	}
 	return s.lookup(ctx, idType, value)
 }
+
+// Schedule returns the show's air dates from TVmaze: TMDB names the show's
+// TVDB and IMDb ids, and TVmaze, looked up by the first id it knows, gives
+// the timed airings. A show TVmaze does not know (or without either id) is
+// plugin.ErrNotFound, so it is recorded as asked.
+func (s *tmdbSource) Schedule(ctx context.Context, kind, id string) ([]plugin.Airing, error) {
+	if kind != KindShow {
+		return nil, plugin.ErrNotFound
+	}
+	if s.maze == nil {
+		return nil, plugin.ErrNotFound
+	}
+	var show tmdbShow
+	if err := s.c.Get(ctx, "/tv/"+url.PathEscape(id), url.Values{"append_to_response": {"external_ids"}}, &show); err != nil {
+		return nil, err
+	}
+	var lookups [][2]string
+	if t := show.ExternalIDs.TVDBID; t != nil && *t > 0 {
+		lookups = append(lookups, [2]string{"thetvdb", fmt.Sprint(*t)})
+	}
+	if imdb := strings.TrimSpace(show.ExternalIDs.IMDBID); imdb != "" {
+		lookups = append(lookups, [2]string{"imdb", imdb})
+	}
+	for _, l := range lookups {
+		mazeID, err := s.maze.lookupID(ctx, l[0], l[1])
+		if errors.Is(err, plugin.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		return s.maze.schedule(ctx, mazeID)
+	}
+	return nil, plugin.ErrNotFound
+}
+
+var _ plugin.ScheduleSource = (*tmdbSource)(nil)

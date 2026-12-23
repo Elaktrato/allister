@@ -435,7 +435,7 @@ func TestRestoreV2RejectsBadEntries(t *testing.T) {
 	bi := good
 	en := *good.Entry
 	en.UserTags = nil
-	for i := 0; i < 51; i++ {
+	for i := range 51 {
 		en.UserTags = append(en.UserTags, "tag"+string(rune('a'+i%26))+string(rune('a'+i/26)))
 	}
 	bi.Entry = &en

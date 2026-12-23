@@ -272,7 +272,7 @@ func describeFilters(m plugin.Manifest, k plugin.KindDef, lq listQuery) []string
 		out = append(out, "Progress: "+progressStateLabels[f.Progress])
 	}
 	if f.RatingMin != nil || f.RatingMax != nil {
-		out = append(out, "Score: "+boundsText(f.RatingMin, f.RatingMax, func(i int) string { return strconv.Itoa(i) }))
+		out = append(out, "Score: "+boundsText(f.RatingMin, f.RatingMax, strconv.Itoa))
 	}
 	for _, b := range []struct {
 		on    bool

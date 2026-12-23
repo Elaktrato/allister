@@ -314,6 +314,8 @@ func coreSort(key string) bool {
 	switch library.SortKind(key) {
 	case library.SortUpdated, library.SortTitle, library.SortRating, library.SortProgress:
 		return true
+	default:
+		// a field sort is not a core sort
 	}
 	return false
 }
@@ -378,7 +380,7 @@ func (s *server) rowView(m plugin.Manifest, row library.Row, ret string, cols []
 		PartialSync: row.Flags.PartialSync, Unmatched: row.Flags.Unmatched, UnmatchedHint: unmatchedRowHint(m),
 		Return: ret, IncrementURL: "/list/" + id + "/increment", RemoveURL: "/list/" + id + "/remove",
 		EditURL:       "/list/" + id + "/edit?" + url.Values{"return": {ret}}.Encode(),
-		RemoveConfirm: "Remove this " + lowerFirst(k.Label) + " and all its saved details from your list?",
+		RemoveConfirm: removeConfirm(k),
 	}
 	if v.Title == "" {
 		v.Title = "(untitled)"
@@ -823,7 +825,7 @@ func (s *server) buildSeriesTab(r *http.Request, m plugin.Manifest, lq listQuery
 			sk = k
 		}
 		rv := seriesRowView{Title: row.Series.Title, Href: seriesURL(m.ID, row.Series.UID), Cover: covers.Src(row.Cover),
-			PartsURL: seriesURL(m.ID, row.Series.UID) + "/parts", Progress: strconv.Itoa(row.Completed) + "/" + strconv.Itoa(row.PartsTotal),
+			PartsURL: seriesURL(m.ID, row.Series.UID) + "/parts", Progress: seriesProgress(row.Completed, row.PartsTotal),
 			Status: statusLabel(sk, row.Status), StatusKey: string(row.Status), BarPct: -1}
 		if row.PartsTotal > 0 {
 			rv.BarPct = min(row.Completed*100/row.PartsTotal, 100)
