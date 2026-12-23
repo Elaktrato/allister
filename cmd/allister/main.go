@@ -82,6 +82,12 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// Who may aim notifications and backup uploads at the local network:
+	// by default the admin only (ALLISTER_PRIVATE_TARGETS).
+	publicOnly, err := privateTargets(cfg.PrivateTargets)
+	if err != nil {
+		return err
+	}
 	// Source credentials are each user's own: the stored value of the
 	// calling user's named credential field wins; when that user saved none,
 	// the environment supplies the instance default. The user is the one in
@@ -129,7 +135,7 @@ func run() error {
 	// so a slow target never holds up imports, jobs or backups; each event
 	// goes to its user's target, with that user's switches, read from the
 	// settings at each delivery.
-	notifier := notify.New(notify.FromSettings(func(userID int64) notify.SettingsStore { return settingsRoot.For(userID) }, nil), log.Printf, time.Now)
+	notifier := notify.New(notify.FromSettings(func(userID int64) notify.SettingsStore { return settingsRoot.For(userID) }, nil, notify.PublicOnly(publicOnly)), log.Printf, time.Now)
 	notifyAs := func(typ string) func(userID int64, title, message string) {
 		return func(userID int64, title, message string) {
 			notifier.Notify(notify.Event{UserID: userID, Type: typ, Title: title, Message: message})
@@ -210,7 +216,7 @@ func run() error {
 	// Automatic backups run beside the job queue (an upload must not hold up
 	// syncs) and stop with it, after the HTTP drain: one runner per user,
 	// each in their own folder (the admin's is BACKUP_DIR itself).
-	backups := newBackupRunners(cfg.BackupDir, registry, libStore, settingsRoot, access, coversDir, appearances, notifyAs(notify.Backup))
+	backups := newBackupRunners(cfg.BackupDir, registry, libStore, settingsRoot, access, coversDir, appearances, notifyAs(notify.Backup), publicOnly)
 	// Settings > Backup: schedule, "Back up now", the target test and the
 	// replace restore's safety backup; none without a backup folder
 	var backupRunner web.BackupRunners
@@ -375,6 +381,22 @@ func applyAccessReset(ctx context.Context, v string, st *auth.Store, logf func(s
 	return true, nil
 }
 
+// privateTargets parses ALLISTER_PRIVATE_TARGETS (value v) into the users
+// whose notification and backup targets are kept to public addresses (threat
+// model T9). "admin" (the default) lets only the admin (user 1) reach
+// private, loopback and link-local addresses, such as a Gotify server or a
+// NAS on the home network; "all" lets every user. A request without a user
+// is always limited. Any other value stops the start.
+func privateTargets(v string) (publicOnly func(userID int64) bool, err error) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", "admin":
+		return func(userID int64) bool { return userID != auth.OwnerID }, nil
+	case "all":
+		return func(userID int64) bool { return userID <= 0 }, nil
+	}
+	return nil, fmt.Errorf("ALLISTER_PRIVATE_TARGETS: %q is not admin or all", v)
+}
+
 // sessionPruneEvery is how often expired sessions are deleted.
 const sessionPruneEvery = time.Hour
 
@@ -528,7 +550,7 @@ func userDeleted(appearances *appearance.Services, backups *autobackup.Runners, 
 // folder, uploads to their own target with their own secrets and notifies
 // them.
 func newBackupRunners(dir string, reg *plugin.Registry, libStore *library.Store, root *settings.Store, access *auth.Store, coversDir string,
-	appearances *appearance.Services, notify func(userID int64, title, message string)) *autobackup.Runners {
+	appearances *appearance.Services, notify func(userID int64, title, message string), publicOnly func(userID int64) bool) *autobackup.Runners {
 	return autobackup.NewRunners(autobackup.RunnersDeps{
 		Dir:   dir,
 		Users: libStore.UserIDs,
@@ -538,13 +560,19 @@ func newBackupRunners(dir string, reg *plugin.Registry, libStore *library.Store,
 		},
 		Runner: func(userID int64, userDir string) autobackup.Deps {
 			set := root.For(userID)
+			// a user limited to public targets uploads through a client
+			// that refuses private addresses
+			var hc *http.Client
+			if publicOnly(userID) {
+				hc = autobackup.PublicOnlyClient()
+			}
 			return autobackup.Deps{
 				UserID:   userID,
 				Settings: set,
 				Write:    backupWriter(reg, libStore, root, userID, coversDir, appearances.For(userID)),
 				// each new backup goes to the user's target in their
 				// settings at upload time
-				Upload: autobackup.NewUploader(set, userDir, nil),
+				Upload: autobackup.NewUploader(set, userDir, hc),
 				// every failed run or upload notifies the runner's user
 				Notify: func(title, message string) { notify(userID, title, message) },
 			}
