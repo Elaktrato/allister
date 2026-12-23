@@ -442,3 +442,13 @@ func (s *server) postNotifySequelCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	s.redirectNotify(w, r, "", note)
 }
+
+// mountNotify registers the routes of Settings > Notifications.
+func (s *server) mountNotify(mux *routeMux) {
+	mux.HandleFunc("GET /settings/notify", s.getNotify)
+	mux.HandleFunc("POST /settings/notify/target", s.postNotifyTarget)
+	mux.HandleFunc("POST /settings/notify/types", s.postNotifyTypes)
+	mux.HandleFunc("POST /settings/notify/sequels/check", s.postNotifySequelCheck)
+	mux.HandleFunc("POST /settings/notify/test", s.postNotifyTest)
+	mux.HandleFunc("POST /settings/notify/clear", s.postNotifyClear)
+}

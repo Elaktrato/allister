@@ -991,3 +991,19 @@ func (s *server) postPluginRefresh(w http.ResponseWriter, r *http.Request) {
 	}
 	http.Redirect(w, r, pluginSettingsURL(m.ID)+"#refresh", http.StatusSeeOther)
 }
+
+// mountPluginSettings registers the routes of Settings > Plugins.
+func (s *server) mountPluginSettings(mux *routeMux) {
+	mux.HandleFunc("GET /settings/plugins", s.getPlugins)
+	mux.HandleFunc("POST /settings/plugins/{id}", s.postPlugin)
+	mux.HandleFunc("POST /settings/plugins/{source}/key", s.postSourceKey)
+	mux.HandleFunc("GET /settings/plugins/{id}", s.getPluginSettings)
+	mux.HandleFunc("POST /settings/plugins/{id}/title-language", s.postTitleLanguage)
+	mux.HandleFunc("POST /settings/plugins/{id}/home", s.postHomeSettings)
+	mux.HandleFunc("POST /settings/plugins/{id}/import/{importer}", s.postPluginImport)
+	mux.HandleFunc("POST /settings/plugins/{id}/columns", s.postColumns)
+	mux.HandleFunc("POST /settings/plugins/{id}/idle", s.postIdleDays)
+	mux.HandleFunc("POST /settings/plugins/{id}/adult", s.postHideAdult)
+	mux.HandleFunc("GET /settings/plugins/{id}/refresh", s.getPluginRefresh)
+	mux.HandleFunc("POST /settings/plugins/{id}/refresh", s.postPluginRefresh)
+}

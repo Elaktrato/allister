@@ -621,3 +621,17 @@ func logRestore(rep *backup.Report, err error) {
 		log.Printf("backup restore: %v", err)
 	}
 }
+
+// mountBackup registers the routes of Settings > Backup.
+func (s *server) mountBackup(mux *routeMux) {
+	mux.HandleFunc("GET /settings/backup", s.getBackup)
+	mux.HandleFunc("GET /settings/backup/download", s.getBackupDownload)
+	mux.HandleFunc("POST /settings/backup/restore", s.postBackupRestore)
+	mux.HandleFunc("POST /settings/backup/restore/replace", s.postBackupReplace)
+	mux.HandleFunc("POST /settings/backup/schedule", s.postBackupSchedule)
+	mux.HandleFunc("POST /settings/backup/target", s.postBackupTarget)
+	mux.HandleFunc("POST /settings/backup/password", s.postBackupPassword)
+	mux.HandleFunc("POST /settings/backup/now", s.postBackupNow)
+	mux.HandleFunc("POST /settings/backup/cleanup", s.adminOnly(s.postBackupCleanup))
+	mux.HandleFunc("POST /settings/backup/test", s.postBackupTest)
+}
