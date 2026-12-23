@@ -68,7 +68,7 @@ const titleLangURL = "/settings/plugins/anime/title-language"
 
 func TestRefusedMutationHasNoEffect(t *testing.T) {
 	h, st, _ := newTestServer(t)
-	req := httptest.NewRequest("POST", "http://allister.test"+titleLangURL, strings.NewReader("title_lang=en"))
+	req := httptest.NewRequest(http.MethodPost, "http://allister.test"+titleLangURL, strings.NewReader("title_lang=en"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Origin", "http://evil.example")
 	rec := httptest.NewRecorder()
@@ -83,7 +83,7 @@ func TestRefusedMutationHasNoEffect(t *testing.T) {
 
 func TestSameOriginPostKeepsRedirectAndVary(t *testing.T) {
 	h, _, _ := newTestServer(t)
-	req := httptest.NewRequest("POST", "http://allister.test"+titleLangURL, strings.NewReader("title_lang=en"))
+	req := httptest.NewRequest(http.MethodPost, "http://allister.test"+titleLangURL, strings.NewReader("title_lang=en"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Origin", "http://allister.test")
 	rec := httptest.NewRecorder()
@@ -92,7 +92,7 @@ func TestSameOriginPostKeepsRedirectAndVary(t *testing.T) {
 		t.Fatalf("got %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("GET", "/settings", nil))
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/settings", nil))
 	if !strings.Contains(rec.Header().Get("Vary"), "HX-Request") {
 		t.Fatalf("Vary lost: %q", rec.Header().Get("Vary"))
 	}

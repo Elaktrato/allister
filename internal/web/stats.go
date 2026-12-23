@@ -915,11 +915,11 @@ func (s *server) fillStatsPage(ctx context.Context, v *statsPage, q statsQuery, 
 	case hasContent:
 		v.AnyEntries = true
 	case statsNarrows(q):
-		any, err := s.statsAnyEntries(ctx, scope)
+		anyEntries, err := s.statsAnyEntries(ctx, scope)
 		if err != nil {
 			return err
 		}
-		v.AnyEntries = any
+		v.AnyEntries = anyEntries
 	}
 	if v.Empty {
 		return nil

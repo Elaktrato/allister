@@ -26,8 +26,8 @@ func insertEventAt(t *testing.T, l *Library, itemID int64, occurredAt time.Time,
 	}
 }
 
-func at(y int, m time.Month, d, h, min, s int) time.Time {
-	return time.Date(y, m, d, h, min, s, 0, time.UTC)
+func at(y int, m time.Month, d, h, minute, s int) time.Time {
+	return time.Date(y, m, d, h, minute, s, 0, time.UTC)
 }
 
 func wantDays(t *testing.T, got map[string]int, want map[string]int) {

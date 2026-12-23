@@ -62,7 +62,7 @@ func TestHideAdultSetting(t *testing.T) {
 
 	pickTitles := func() []string {
 		var got []string
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			e.srv.rand = func(c int) int { return min(i, c-1) }
 			got = append(got, pickedTitle(e.do("GET", "/tv/pick?status=active", nil, true).Body.String()))
 		}
@@ -107,7 +107,7 @@ func TestHideAdultSetting(t *testing.T) {
 		t.Fatalf("book: %d", rec.Code)
 	}
 	// CSRF: a cross-site post changes nothing
-	req := httptest.NewRequest("POST", "/settings/plugins/tv/adult", strings.NewReader("hide_adult=1"))
+	req := httptest.NewRequest(http.MethodPost, "/settings/plugins/tv/adult", strings.NewReader("hide_adult=1"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Sec-Fetch-Site", "cross-site")
 	rec := httptest.NewRecorder()

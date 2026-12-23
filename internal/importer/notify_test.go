@@ -37,6 +37,7 @@ func (n *notes) take() []string {
 
 // notifyEnv is a genEnv whose runner notifies into the returned notes.
 func notifyEnv(t *testing.T) (*genEnv, *notes) {
+	t.Helper()
 	e := newGenEnv(t)
 	n := &notes{}
 	e.im.d.Notify = n.notify
