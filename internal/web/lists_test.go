@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"html"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/allister/allister/internal/auth"
 	"github.com/allister/allister/internal/library"
 	"github.com/allister/allister/internal/plugin"
 )
@@ -415,4 +417,30 @@ func TestItemPageListPicker(t *testing.T) {
 	// an unsaved item has no picker
 	e.tv.Data = tvShow("2", "Unsaved")
 	mustNotContain(t, e.get("/tv/tvdata/2").Body.String(), `name="list" value=`)
+}
+
+// TestCustomListDeletedMeanwhileIs404: a list that is deleted between the
+// lookup and the page (the ZAP scan's spider hits this) is not found, not an
+// internal error.
+func TestCustomListDeletedMeanwhileIs404(t *testing.T) {
+	e := newEnv(t)
+	id := e.newCustomList(t, "Gone")
+	ctx := auth.WithUser(context.Background(), 1)
+	ls, err := e.srv.libFor(ctx).CustomList(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.do("POST", listPath(id)+"/delete", nil, false); rec.Code != http.StatusSeeOther {
+		t.Fatalf("delete: %d", rec.Code)
+	}
+	for name, h := range map[string]func(http.ResponseWriter, *http.Request, library.List){
+		"page":   e.srv.getListPage,
+		"search": e.srv.getListSearch,
+	} {
+		rec := httptest.NewRecorder()
+		h(rec, httptest.NewRequest(http.MethodGet, listPath(id), nil).WithContext(ctx), ls)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s: status %d, want 404", name, rec.Code)
+		}
+	}
 }
