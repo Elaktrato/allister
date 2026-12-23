@@ -722,7 +722,7 @@ func TestUserDeletedRemovesTheirFontFiles(t *testing.T) {
 // zipHead decodes the head of the backup file at path.
 func zipHead(t *testing.T, path string) backupHeadView {
 	t.Helper()
-	b, err := os.ReadFile(path) //nolint:gosec // G304: a test's temp file
+	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}

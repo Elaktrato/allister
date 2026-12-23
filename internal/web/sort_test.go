@@ -44,6 +44,7 @@ func listHref(path string, vals url.Values) string {
 }
 
 func sortEnv(t *testing.T) *fixtureEnv {
+	t.Helper()
 	e := newFixtureEnv(t)
 	active := library.Entry{Status: library.Active}
 	for _, s := range []struct {
