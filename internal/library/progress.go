@@ -208,13 +208,14 @@ func (l *Library) Increment(ctx context.Context, itemID int64) error {
 		if err != nil {
 			return err
 		}
+		events := eventLog{tx: tx, itemID: itemID, runID: runID, origin: OriginManual}
 		if newVal > oldVal {
-			if err := insertEvent(ctx, tx, itemID, runID, eventProgress, key, &oldVal, &newVal, "", "", OriginManual); err != nil {
+			if err := events.progress(ctx, key, oldVal, newVal); err != nil {
 				return err
 			}
 		}
 		if newStatus != oldStatus {
-			if err := insertEvent(ctx, tx, itemID, runID, eventStatus, "", nil, nil, oldStatus, newStatus, OriginManual); err != nil {
+			if err := events.status(ctx, Status(oldStatus), Status(newStatus)); err != nil {
 				return err
 			}
 		}
@@ -558,8 +559,9 @@ func (l *Library) MarkReleaseWatched(ctx context.Context, itemID int64, season, 
 	if err := refreshDisplayRun(ctx, tx, itemID); err != nil {
 		return false, err
 	}
+	events := eventLog{tx: tx, itemID: itemID, runID: runID, origin: OriginManual}
 	for _, m := range moves {
-		if err := insertEvent(ctx, tx, itemID, runID, eventProgress, m.key, &m.old, &m.new, "", "", OriginManual); err != nil {
+		if err := events.progress(ctx, m.key, m.old, m.new); err != nil {
 			return false, err
 		}
 	}
