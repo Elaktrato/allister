@@ -75,6 +75,8 @@ func timelineRows(k plugin.KindDef, entries []library.TimelineEntry, loc *time.L
 			row.Origin = "Imported"
 		case library.OriginRestore:
 			row.Origin = "Restored"
+		default:
+			// manual and bulk changes carry no origin label
 		}
 		rows = append(rows, row)
 	}

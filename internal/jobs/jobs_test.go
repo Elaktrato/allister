@@ -149,7 +149,7 @@ func TestJobGivesUpAfterFiveAttempts(t *testing.T) {
 	var calls int
 	q.Register("k", func(ctx context.Context, p json.RawMessage) error { calls++; return errors.New("always") })
 	id := enqueue(t, q, "k", nil)
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		clk.Advance(time.Hour)
 		if !step(t, q) {
 			t.Fatalf("attempt %d not run", i+1)
@@ -234,7 +234,7 @@ func TestPausedJobRunsAgainWithoutCounting(t *testing.T) {
 		r.RunAfter != want || !strings.Contains(r.LastError, "plugin off") {
 		t.Fatalf("after pause: %+v want run_after %s", r, want)
 	}
-	for i := 0; i < maxPartials+1; i++ { // beyond maxPartials and maxAttempts
+	for i := range maxPartials + 1 { // beyond maxPartials and maxAttempts
 		if !step(t, q) {
 			t.Fatalf("pause %d: the job must run again without waiting", i+2)
 		}
@@ -335,7 +335,7 @@ func TestClaimIsAtomicAcrossWorkers(t *testing.T) {
 	q1.Register("k", h)
 	q2.Register("k", h)
 	const total = 40
-	for i := 0; i < total; i++ {
+	for range total {
 		enqueue(t, q1, "k", nil)
 	}
 	var wg sync.WaitGroup
@@ -392,7 +392,7 @@ func TestPendingJobsSurviveRestart(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	finished := make(chan struct{})
 	go func() { q.Run(ctx); close(finished) }()
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		select {
 		case <-ran:
 		case <-time.After(5 * time.Second):

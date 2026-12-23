@@ -25,6 +25,9 @@ func columns(t *testing.T, d *sql.DB, table string) map[string]bool {
 		}
 		out[n] = true
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	return out
 }
 

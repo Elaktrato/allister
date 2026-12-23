@@ -2,6 +2,7 @@ package library
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"math"
 	"slices"
@@ -40,7 +41,17 @@ type ScheduledEntry struct {
 	// Totals are the totals of the item's bounded tracks (a total field above
 	// 0), by track key.
 	Totals map[string]float64
+	// Returning marks the release of a finished entry in a new group
+	// (NewGroup): a new season of an entry already completed. Only
+	// ScheduleEntries and NewGroups list such releases. GroupStart is then
+	// the first stored air time of the release's group.
+	Returning  bool
+	GroupStart time.Time
 }
+
+// ReturningWindow is how far back ScheduleEntries lists the releases of a
+// finished entry's new group: older ones are history, not news.
+const ReturningWindow = 30 * 24 * time.Hour
 
 // StaleSchedule names an active entry whose schedule was never stored or is
 // older than the caller's cutoff, with the plugin and source to ask.
@@ -83,11 +94,13 @@ func (l *Library) SaveSchedule(ctx context.Context, itemID int64, airings []Airi
 	return nil
 }
 
-// ScheduleEntries returns the stored airings of every active entry, titles
-// included (rowid order), ordered by air time. The caller filters by source
-// capability: the library does not know the manifests.
-func (l *Library) ScheduleEntries(ctx context.Context) ([]ScheduledEntry, error) {
-	return l.scheduleQuery(ctx, "", nil, -1)
+// ScheduleEntries returns the stored airings of every active entry and the
+// returning releases of finished ones (NewGroup, marked Returning) that air
+// at or after now minus ReturningWindow, titles included (rowid order),
+// ordered by air time. The caller filters by source capability: the library
+// does not know the manifests.
+func (l *Library) ScheduleEntries(ctx context.Context, now time.Time) ([]ScheduledEntry, error) {
+	return l.scheduleRows(ctx, true, now.Add(-ReturningWindow), "", nil, -1)
 }
 
 // ScheduleSource names a plugin's source (the pair the airings are read by).
@@ -106,19 +119,39 @@ func (l *Library) ScheduleBetween(ctx context.Context, from, to time.Time, sourc
 		pairs = append(pairs, "(i.plugin_id = ? AND i.source = ?)")
 		args = append(args, s.PluginID, s.Source)
 	}
-	return l.scheduleQuery(ctx, " AND a.airs_at >= ? AND a.airs_at < ? AND ("+strings.Join(pairs, " OR ")+")", args, limit)
+	return l.scheduleRows(ctx, true, time.Time{}, " AND a.airs_at >= ? AND a.airs_at < ? AND ("+strings.Join(pairs, " OR ")+")", args, limit)
 }
 
-// scheduleQuery loads the airings of active entries matching the extra
-// WHERE terms (constant SQL, bound args), titles included.
-func (l *Library) scheduleQuery(ctx context.Context, extra string, args []any, limit int) ([]ScheduledEntry, error) {
+// scheduleRows loads the airings matching the extra WHERE terms (constant
+// SQL, bound args), titles included: those of active entries when active is
+// set and, when finishedSince is not zero, those of completed entries that
+// air at or after it and are returning releases (NewGroup), marked
+// Returning with their group's start. The limit counts the rows before the
+// NewGroup filter.
+func (l *Library) scheduleRows(ctx context.Context, active bool, finishedSince time.Time, extra string, args []any, limit int) ([]ScheduledEntry, error) {
+	var terms []string
+	var targs []any
+	if active {
+		terms = append(terms, "e.status = ?")
+		targs = append(targs, string(Active))
+	}
+	if !finishedSince.IsZero() {
+		// a season above 0 only: a release without a group is never new
+		terms = append(terms, "(e.status = ? AND a.season > 0 AND a.airs_at >= ?)")
+		targs = append(targs, string(Completed), finishedSince.UTC().Format(scheduleLayout))
+	}
+	if len(terms) == 0 {
+		return nil, nil
+	}
 	//nolint:gosec // G202: constant SQL fragments; values are bound
-	rows, err := l.db.QueryContext(ctx, `SELECT a.item_id, i.plugin_id, i.kind, i.source, i.source_id, a.season, a.number, a.airs_at, e.run_number, i.progress_keys
+	rows, err := l.db.QueryContext(ctx, `SELECT a.item_id, i.plugin_id, i.kind, i.source, i.source_id, a.season, a.number, a.airs_at, e.run_number, i.progress_keys, e.status,
+		CASE WHEN e.status = ? THEN (SELECT MIN(g.airs_at) FROM airings g WHERE g.item_id = a.item_id AND g.season = a.season) END
 		FROM airings a
 		JOIN items i ON i.id = a.item_id AND i.user_id = ?
 		JOIN `+viewEntryState+` e ON e.item_id = a.item_id
-		WHERE e.status = ?`+extra+`
-		ORDER BY a.airs_at, a.item_id, a.season, a.number LIMIT ?`, append(append([]any{l.userID, string(Active)}, args...), limit)...)
+		WHERE (`+strings.Join(terms, " OR ")+`)`+extra+`
+		ORDER BY a.airs_at, a.item_id, a.season, a.number LIMIT ?`,
+		append(append(append([]any{string(Completed), l.userID}, targs...), args...), limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("schedule entries: %w", err)
 	}
@@ -126,8 +159,9 @@ func (l *Library) scheduleQuery(ctx context.Context, extra string, args []any, l
 	ids := map[int64]bool{}
 	for rows.Next() {
 		var e ScheduledEntry
-		var airs, keys string
-		if err := rows.Scan(&e.ItemID, &e.PluginID, &e.Kind, &e.Source, &e.SourceID, &e.Season, &e.Number, &airs, &e.RunNumber, &keys); err != nil {
+		var airs, keys, status string
+		var start sql.NullString
+		if err := rows.Scan(&e.ItemID, &e.PluginID, &e.Kind, &e.Source, &e.SourceID, &e.Season, &e.Number, &airs, &e.RunNumber, &keys, &status, &start); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("schedule entries: %w", err)
 		}
@@ -138,6 +172,13 @@ func (l *Library) scheduleQuery(ctx context.Context, extra string, args []any, l
 		if e.AirsAt, err = time.Parse(scheduleLayout, airs); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("schedule entries: %w", err)
+		}
+		e.Returning = Status(status) == Completed
+		if start.Valid {
+			if e.GroupStart, err = time.Parse(scheduleLayout, start.String); err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("schedule entries: %w", err)
+			}
 		}
 		ids[e.ItemID] = true
 		out = append(out, e)
@@ -180,18 +221,60 @@ func (l *Library) scheduleQuery(ctx context.Context, extra string, args []any, l
 	if err != nil {
 		return nil, err
 	}
-	for i := range out {
-		out[i].Totals = totals[out[i].ItemID]
-		if def, err := l.kindDef(out[i].PluginID, out[i].Kind); err == nil {
-			out[i].Totals = scheduledTotals(def, totals[out[i].ItemID])
+	kept := out[:0]
+	for _, e := range out {
+		e.Totals = totals[e.ItemID]
+		def, err := l.kindDef(e.PluginID, e.Kind)
+		if err == nil {
+			e.Totals = scheduledTotals(def, totals[e.ItemID])
 		}
-		out[i].Titles = titles[out[i].ItemID]
-		out[i].Progress = progress[out[i].ItemID]
-		if out[i].Progress == nil {
-			out[i].Progress = map[string]float64{}
+		e.Progress = progress[e.ItemID]
+		if e.Progress == nil {
+			e.Progress = map[string]float64{}
 		}
+		if e.Returning && (err != nil || !NewGroup(def, e.Totals, e.Progress, e.Season)) {
+			continue // a finished entry's own releases are not listed
+		}
+		e.Titles = titles[e.ItemID]
+		kept = append(kept, e)
 	}
-	return out, nil
+	return kept, nil
+}
+
+// GroupBounded reports whether the kind's releases come in groups whose
+// count the item can know: a group track (plugin.ProgressSchema.GroupKey)
+// with a total field. Only such a kind gets new releases on an item already
+// finished (a new group); other kinds continue in new items (sequels).
+func GroupBounded(def plugin.KindDef) bool {
+	g := def.Progress.GroupKey
+	if g == "" {
+		return false
+	}
+	d, ok := progressDef(def, g)
+	return ok && d.TotalField != ""
+}
+
+// newGroupSpan is how far past the finished group a new one may be
+// numbered: a source that numbers its groups otherwise (by year, say)
+// would make every release look new.
+const newGroupSpan = 3
+
+// NewGroup reports whether a release of group season of a finished entry is
+// in a group after the one the entry finished: the group track's value in
+// progress (the display run's) when it is set, else the item's group total
+// among totals (by track key, as ScheduledEntry.Totals). A group more than
+// newGroupSpan past it is numbered differently, not new. A release without a
+// group, or an entry where neither is known, is never new.
+func NewGroup(def plugin.KindDef, totals, progress map[string]float64, season int) bool {
+	if !GroupBounded(def) || season <= 0 {
+		return false
+	}
+	g := def.Progress.GroupKey
+	base := progress[g]
+	if base <= 0 {
+		base = totals[g]
+	}
+	return base > 0 && float64(season) > base && float64(season) <= base+newGroupSpan
 }
 
 // displayProgress reads the stored progress values of the display run of
@@ -430,4 +513,20 @@ func scheduledTotals(def plugin.KindDef, fields map[string]float64) map[string]f
 		it.Fields[k] = plugin.FieldValue{Num: &n}
 	}
 	return trackTotals(def, it)
+}
+
+// TouchSchedule records that itemID's schedule was asked at at without
+// changing the stored airings: for an answer that cannot come yet (no
+// usable credential), so the slow refresh of finished entries does not ask
+// again before its cadence. ErrNoEntry for an item the view does not own.
+func (l *Library) TouchSchedule(ctx context.Context, itemID int64, at time.Time) error {
+	if err := ownedItem(ctx, l.db, l.userID, itemID); err != nil {
+		return err
+	}
+	if _, err := l.db.ExecContext(ctx, `INSERT INTO item_schedules(item_id, synced_at) VALUES (?, ?)
+		ON CONFLICT(item_id) DO UPDATE SET synced_at = excluded.synced_at`,
+		itemID, at.UTC().Format(scheduleLayout)); err != nil {
+		return fmt.Errorf("touch schedule: %w", err)
+	}
+	return nil
 }

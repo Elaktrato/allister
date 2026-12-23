@@ -51,7 +51,7 @@ func (f *safetyFake) install(t *testing.T, e *env) {
 func (e *env) replaceUpload(t *testing.T, data []byte) *httptest.ResponseRecorder {
 	t.Helper()
 	body, ct := multipartBody(t, url.Values{"mode": {"replace"}}, &upload{field: "file", filename: "b.zip", ctype: "application/zip", data: data})
-	req := httptest.NewRequest("POST", "/settings/backup/restore", body)
+	req := httptest.NewRequest(http.MethodPost, "/settings/backup/restore", body)
 	req.Header.Set("Content-Type", ct)
 	rec := httptest.NewRecorder()
 	e.h.ServeHTTP(rec, req)

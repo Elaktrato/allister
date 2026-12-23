@@ -70,11 +70,20 @@ func bookEntry(isbn, title string, status plugin.StatusClass, pages float64) plu
 		Status: status, Progress: map[string]float64{"pages": pages}, CoverURL: "https://covers.example/" + isbn + ".jpg"}
 }
 
-func newGenEnv(t *testing.T) *genEnv { return newGenEnvWith(t, false, false) }
+func newGenEnv(t *testing.T) *genEnv {
+	t.Helper()
+	return newGenEnvWith(t, false, false)
+}
 
-func newGenEnvWithFallback(t *testing.T) *genEnv { return newGenEnvWith(t, true, false) }
+func newGenEnvWithFallback(t *testing.T) *genEnv {
+	t.Helper()
+	return newGenEnvWith(t, true, false)
+}
 
-func newGenEnvManual(t *testing.T) *genEnv { return newGenEnvWith(t, false, true) }
+func newGenEnvManual(t *testing.T) *genEnv {
+	t.Helper()
+	return newGenEnvWith(t, false, true)
+}
 
 // newGenEnvWith builds the env; tweaks change the book fixture before it is
 // registered.
@@ -1190,6 +1199,7 @@ const titleNote = `Imported from Shelf CSV; Fake Books had no unique match for "
 // importer that resolves rows by title and year through the books source;
 // its own "shelf" id is not one the source can look up.
 func newTitleEnv(t *testing.T) (*genEnv, *titleSource, *plugintest.FakeImporter) {
+	t.Helper()
 	return newTitleEnvWith(t, false)
 }
 

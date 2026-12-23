@@ -2,9 +2,10 @@
 # request per ecosystem instead of one per dependency. Digest pins (images)
 # and commit SHA pins (actions) are updated in place, with the version
 # comment. A cooldown skips releases younger than a week (a compromised
-# release is usually caught within days). After merging an update, refresh
-# PINS.md (scripts/update-pins.sh --write for images; the actions table by
-# hand) — the guard tests fail until it is in step.
+# release is usually caught within days). The guard tests fail until PINS.md
+# (and scripts/go.sh, go.mod's toolchain) are in step; the dependabot-pins
+# workflow pushes those changes to image and action pull requests
+# (docs/ci.md).
 version: 2
 updates:
   - package-ecosystem: gomod

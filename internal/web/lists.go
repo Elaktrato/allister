@@ -75,6 +75,16 @@ func (s *server) withList(w http.ResponseWriter, r *http.Request, f func(http.Re
 	}
 }
 
+// listPageError answers an error of buildListPage: a list deleted since
+// withList found it is a 404, anything else a 500.
+func (s *server) listPageError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, library.ErrNoList) {
+		s.listNotFound(w, r)
+		return
+	}
+	s.internalError(w, r, err)
+}
+
 func (s *server) listNotFound(w http.ResponseWriter, r *http.Request) {
 	s.errorPage(w, r, http.StatusNotFound, "Not found", "There is no such list.", "")
 }
@@ -287,7 +297,7 @@ func listSearchLink(m plugin.Manifest, k plugin.KindDef, listID int64) (homeLink
 func (s *server) getListPage(w http.ResponseWriter, r *http.Request, ls library.List) {
 	v, _, err := s.buildListPage(r, ls)
 	if err != nil {
-		s.internalError(w, r, err)
+		s.listPageError(w, r, err)
 		return
 	}
 	s.render(w, r, "list_page", v)
@@ -328,7 +338,7 @@ func (s *server) postList(w http.ResponseWriter, r *http.Request, ls library.Lis
 	}
 	v, _, berr := s.buildListPage(r, ls)
 	if berr != nil {
-		s.internalError(w, r, berr)
+		s.listPageError(w, r, berr)
 		return
 	}
 	v.NameValue, v.Error = r.PostFormValue("name"), msg
@@ -457,7 +467,7 @@ func (s *server) getListSearch(w http.ResponseWriter, r *http.Request, ls librar
 	}
 	v, rows, err := s.buildListPage(r, ls)
 	if err != nil {
-		s.internalError(w, r, err)
+		s.listPageError(w, r, err)
 		return
 	}
 	members := map[int64]bool{}

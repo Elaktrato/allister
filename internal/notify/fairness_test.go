@@ -107,7 +107,7 @@ func TestFairEventsOfOneUserStayInOrder(t *testing.T) {
 func TestFairDeletedUsersEventsAreNotSent(t *testing.T) {
 	gone, kept := &fakeTarget{}, &fakeTarget{}
 	n := New(&perUserConfig{targets: map[int64]Target{2: gone, 3: kept}}, (&logs{}).logf, fixedNow)
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		n.Notify(Event{UserID: 2, Type: Sync, Title: fmt.Sprint(i)})
 	}
 	n.Notify(Event{UserID: 3, Type: Sync, Title: "kept"})
@@ -165,7 +165,7 @@ func TestFairParallelEventsAreNeverLostOrDoubled(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for i := 0; i < per; i++ {
+			for i := range per {
 				// a gap now and then lets the worker run dry and exit
 				if i%7 == 0 {
 					runtime.Gosched()
@@ -206,7 +206,7 @@ func TestFairRunWaitsForWorkersAndLeaksNone(t *testing.T) {
 	for u := int64(1); u <= 3; u++ {
 		n.Notify(Event{UserID: u, Type: Sync, Title: "x"})
 	}
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		<-started
 	}
 	cancel()

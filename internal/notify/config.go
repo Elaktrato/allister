@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/allister/allister/internal/netguard"
 	"github.com/allister/allister/internal/settings"
 )
 
@@ -19,6 +20,21 @@ type SettingsStore interface {
 type settingsConfig struct {
 	st func(userID int64) SettingsStore
 	hc *http.Client
+	// publicOnly names the users whose targets may be reached on public
+	// addresses only (nil: nobody).
+	publicOnly func(userID int64) bool
+}
+
+// Option changes a Config made by FromSettings.
+type Option func(*settingsConfig)
+
+// PublicOnly keeps the targets of the users f names off loopback, the local
+// network and other non-public addresses (netguard): in Accounts mode a
+// user who is not the admin cannot make Allister send requests into the
+// host's network. A refused connection is an error wrapping
+// netguard.ErrNotPublic that names no address.
+func PublicOnly(f func(userID int64) bool) Option {
+	return func(c *settingsConfig) { c.publicOnly = f }
 }
 
 // errNoUser answers a lookup without a user: nobody's target.
@@ -28,8 +44,24 @@ var errNoUser = errors.New("notification without a user")
 // Notifications): st gives user userID's settings (settings.Store.For),
 // read again at each delivery so a change applies without a restart. A nil
 // hc gives each target a client with a 30-second timeout.
-func FromSettings(st func(userID int64) SettingsStore, hc *http.Client) Config {
-	return &settingsConfig{st: st, hc: hc}
+func FromSettings(st func(userID int64) SettingsStore, hc *http.Client, opts ...Option) Config {
+	c := &settingsConfig{st: st, hc: hc}
+	for _, o := range opts {
+		o(c)
+	}
+	return c
+}
+
+// client is the HTTP client of user userID's target.
+func (c *settingsConfig) client(userID int64) *http.Client {
+	if c.publicOnly == nil || !c.publicOnly(userID) {
+		return c.hc
+	}
+	hc := c.hc
+	if hc == nil {
+		hc = defaultClient()
+	}
+	return netguard.PublicOnly(hc)
 }
 
 // Enabled reports whether user userID set a target and switched typ on;
@@ -67,6 +99,7 @@ func (c *settingsConfig) Target(ctx context.Context, userID int64) (Target, erro
 		return nil, errNoUser
 	}
 	st := c.st(userID)
+	hc := c.client(userID)
 	cfg, err := st.NotifyConfig(ctx)
 	if err != nil {
 		return nil, errors.New("the notification settings cannot be read")
@@ -93,7 +126,7 @@ func (c *settingsConfig) Target(ctx context.Context, userID int64) (Target, erro
 		if tok == "" {
 			return nil, configError("Gotify", "no application token is set")
 		}
-		return NewGotify(cfg.GotifyURL, tok, cfg.GotifyPriority, c.hc), nil
+		return NewGotify(cfg.GotifyURL, tok, cfg.GotifyPriority, hc), nil
 	case settings.NotifyTargetNtfy:
 		if !valid(cfg.NtfyURL) {
 			return nil, configError("ntfy", "the server URL is missing or not allowed")
@@ -105,7 +138,7 @@ func (c *settingsConfig) Target(ctx context.Context, userID int64) (Target, erro
 		if err != nil {
 			return nil, err
 		}
-		return NewNtfy(cfg.NtfyURL, cfg.NtfyTopic, tok, cfg.NtfyPriority, c.hc), nil
+		return NewNtfy(cfg.NtfyURL, cfg.NtfyTopic, tok, cfg.NtfyPriority, hc), nil
 	case settings.NotifyTargetWebhook:
 		if !valid(cfg.WebhookURL) {
 			return nil, configError("Webhook", "the URL is missing or not allowed")
@@ -114,7 +147,7 @@ func (c *settingsConfig) Target(ctx context.Context, userID int64) (Target, erro
 		if err != nil {
 			return nil, err
 		}
-		return NewWebhook(cfg.WebhookURL, sec, c.hc), nil
+		return NewWebhook(cfg.WebhookURL, sec, hc), nil
 	}
 	return nil, errors.New("unknown notification target")
 }

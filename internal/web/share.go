@@ -100,13 +100,13 @@ func shareTextWidth(s string, size int, bold bool) int {
 	return int(float64(utf8.RuneCountInString(s)*size)*em + 0.5)
 }
 
-// shareFit shortens s with an ellipsis until it fits max px.
-func shareFit(s string, size int, bold bool, max int) string {
-	if shareTextWidth(s, size, bold) <= max {
+// shareFit shortens s with an ellipsis until it fits limit px.
+func shareFit(s string, size int, bold bool, limit int) string {
+	if shareTextWidth(s, size, bold) <= limit {
 		return s
 	}
 	r := []rune(s)
-	for len(r) > 1 && shareTextWidth(string(r)+"…", size, bold) > max {
+	for len(r) > 1 && shareTextWidth(string(r)+"…", size, bold) > limit {
 		r = r[:len(r)-1]
 	}
 	return strings.TrimSpace(string(r)) + "…"
@@ -418,7 +418,7 @@ func (s *server) coverDataURI(name string) string {
 	ct := http.DetectContentType(b)
 	switch {
 	case ct == "image/jpeg" || ct == "image/png" || ct == "image/webp" || ct == "image/gif":
-	case strings.HasSuffix(name, ".avif"):
+	case covers.IsAVIF(b):
 		ct = "image/avif"
 	default:
 		return ""
