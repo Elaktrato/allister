@@ -97,7 +97,10 @@ type env struct {
 	acc *auth.Store
 }
 
-func newEnv(t *testing.T) *env { return newEnvWith(t, nil) }
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	return newEnvWith(t, nil)
+}
 
 // enabledStores gives each user's plugin switches (plugin.NewRegistry).
 type enabledStores = func(userID int64) plugin.EnabledStore

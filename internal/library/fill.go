@@ -101,7 +101,7 @@ func fillMerged(def plugin.KindDef, it *Item, in plugin.ItemData) plugin.ItemDat
 		for _, r := range rows {
 			genres = append(genres, r.term)
 		}
-		out.Genres = appendMissing(it.Genres, genres, maxGenres, func(g string) string { return termKey(g) })
+		out.Genres = appendMissing(it.Genres, genres, maxGenres, termKey)
 	}
 	if rows, err := normalizeTerms(def, nil, in.Tags); err == nil {
 		var tags []plugin.Tag

@@ -45,7 +45,7 @@ func checkID(id string) error {
 	if id == "" || len(id) > maxIDDigits {
 		return fmt.Errorf("anime: bad id %q: %w", id, plugin.ErrNotFound)
 	}
-	for i := 0; i < len(id); i++ {
+	for i := range len(id) {
 		if id[i] < '0' || id[i] > '9' {
 			return fmt.Errorf("anime: bad id %q: %w", id, plugin.ErrNotFound)
 		}

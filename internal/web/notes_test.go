@@ -135,9 +135,10 @@ func TestIncrementAnswerOffersAUnitNote(t *testing.T) {
 	}
 	link := noteURLOf(id, run, "episode", 6)
 	mustContain(t, rec.Body.String(), "Note on Episode 6", `href="`+link+`?return=`)
-	// the card answer too
+	// the card answer leaves it out: the card has no room for it
 	rec = e.do("POST", "/list/"+idStr(id)+"/increment", url.Values{"return": {"/tv"}, "view": {"cards"}}, true)
-	mustContain(t, rec.Body.String(), "data-card", "Note on Episode 7", noteURLOf(id, run, "episode", 7))
+	mustContain(t, rec.Body.String(), "data-card")
+	mustNotContain(t, rec.Body.String(), "Note on", noteURLOf(id, run, "episode", 7))
 	// the list itself does not offer it
 	mustNotContain(t, e.get("/tv?view=table").Body.String(), "Note on")
 	// a book's primary pages track reads its own label

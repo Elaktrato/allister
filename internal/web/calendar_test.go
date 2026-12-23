@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"regexp"
@@ -70,7 +71,7 @@ func TestCalendarLinksUseTheRequestScheme(t *testing.T) {
 		{"trusted proxy", "http://example.com/calendar.ics", "10.0.0.5:4000", "https", "https://example.com/tv/tvdata/1"},
 		{"untrusted proxy", "http://example.com/calendar.ics", "192.0.2.9:4000", "https", "http://example.com/tv/tvdata/1"},
 	} {
-		r := httptest.NewRequest("GET", tc.target, nil)
+		r := httptest.NewRequest(http.MethodGet, tc.target, nil)
 		if tc.remote != "" {
 			r.RemoteAddr = tc.remote
 		}
@@ -119,7 +120,7 @@ func TestCalendarEnqueuesStaleSchedules(t *testing.T) {
 	now := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
 	e.now = &now
 	var ids []int64
-	for i := 0; i < 25; i++ {
+	for i := range 25 {
 		id := e.addFixture(t, "tv", "show", tvShow(fmt.Sprint(i+1), "Show "+fmt.Sprint(i+1)), library.Entry{Status: library.Active})
 		ids = append(ids, id)
 	}
@@ -519,7 +520,7 @@ func TestPostListWatchedHTMXGrid(t *testing.T) {
 		t.Fatalf("htmx without target: %d", rec.Code)
 	}
 	form := watchForm(0, 2, "/calendar?view=week&week=2026-11-09")
-	r := httptest.NewRequest("POST", fmt.Sprintf("/list/%d/watched", id), strings.NewReader(form.Encode()))
+	r := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/list/%d/watched", id), strings.NewReader(form.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r.Header.Set("HX-Request", "true")
 	r.Header.Set("HX-Target", "calendar-grid")
@@ -652,7 +653,7 @@ func TestPostListWatchedHTMXFailureShowsNotice(t *testing.T) {
 		t.Fatal(err)
 	}
 	post := func(path string, form url.Values) *httptest.ResponseRecorder {
-		r := httptest.NewRequest("POST", path, strings.NewReader(form.Encode()))
+		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		r.Header.Set("HX-Request", "true")
 		r.Header.Set("HX-Target", "calendar-grid")
@@ -673,7 +674,7 @@ func TestPostListWatchedHTMXFailureShowsNotice(t *testing.T) {
 	}
 	// a successful mark shows no notice
 	e2, id2 := watchEnv(t, 0)
-	r := httptest.NewRequest("POST", fmt.Sprintf("/list/%d/watched", id2), strings.NewReader(watchForm(0, 2, "/calendar?month=2026-11").Encode()))
+	r := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/list/%d/watched", id2), strings.NewReader(watchForm(0, 2, "/calendar?month=2026-11").Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r.Header.Set("HX-Request", "true")
 	r.Header.Set("HX-Target", "calendar-grid")

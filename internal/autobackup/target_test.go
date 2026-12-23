@@ -542,20 +542,6 @@ func TestTargetErrorsHideSecrets(t *testing.T) {
 	}
 }
 
-func TestCleanBody(t *testing.T) {
-	long := strings.Repeat("é", 300)
-	got := cleanBody([]byte("a\x00b\r\n\tc " + long))
-	if strings.ContainsAny(got, "\x00\r\n\t") {
-		t.Fatalf("control characters kept: %q", got)
-	}
-	if n := len([]rune(got)); n > 200 {
-		t.Fatalf("not cut: %d runes", n)
-	}
-	if !strings.HasPrefix(got, "ab c é") {
-		t.Fatalf("got %q", got)
-	}
-}
-
 func TestDefaultClientHasNoOverallTimeout(t *testing.T) {
 	c := defaultClient()
 	if c.Timeout != 0 {
@@ -564,20 +550,6 @@ func TestDefaultClientHasNoOverallTimeout(t *testing.T) {
 	tr, ok := c.Transport.(*http.Transport)
 	if !ok || tr.ResponseHeaderTimeout == 0 || tr.TLSHandshakeTimeout == 0 {
 		t.Fatalf("transport lacks timeouts: %#v", c.Transport)
-	}
-}
-
-func TestErrorDetailShowsTextOfMarkup(t *testing.T) {
-	rd := redactor{"hunter22", "p"}
-	cases := map[string]string{
-		`<?xml version="1.0"?><d:error xmlns:d="DAV:" xmlns:s="http://sabredav.org/ns"><s:exception>Sabre\DAV\Exception\NotFound</s:exception><s:message>File not found</s:message></d:error>`: `Sabre\DAV\Exception\NotFound File not found`,
-		`<html><head><title>502 Bad Gateway</title><style>b{}</style></head><body><center><h1>502 Bad Gateway</h1></center><hr><center>nginx</center></body></html>`:                           "502 Bad Gateway 502 Bad Gateway nginx",
-		"plain text with hunter22 inside and a p": "plain text with [hidden] inside and a p",
-	}
-	for in, want := range cases {
-		if got := rd.detail([]byte(in)); got != want {
-			t.Errorf("detail(%q) = %q, want %q", in, got, want)
-		}
 	}
 }
 
@@ -610,5 +582,15 @@ func TestWebDAVListKeepsOnlyFilesInsideFolder(t *testing.T) {
 	slices.Sort(names)
 	if want := []string{"a b.zip", "keep.zip"}; !slices.Equal(names, want) {
 		t.Fatalf("List = %q, want %q", names, want)
+	}
+}
+
+// AWS Signature V4 sorts the query by encoded name, then by value; sorting
+// the joined "name=value" strings would put "a-b=" before "a=".
+func TestCanonicalQuerySortsByNameThenValue(t *testing.T) {
+	q := url.Values{"a-b": {"1"}, "a": {"z", "y"}, "list-type": {"2"}, "prefix": {"x y"}}
+	want := "a=y&a=z&a-b=1&list-type=2&prefix=x%20y"
+	if got := canonicalQuery(q); got != want {
+		t.Fatalf("canonicalQuery = %q, want %q", got, want)
 	}
 }

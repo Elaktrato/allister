@@ -112,11 +112,11 @@ func (l logoSpec) logoPixel(p pt, a, r color.NRGBA) color.NRGBA {
 func renderLogo(size int, l logoSpec, accent, ribbon color.NRGBA) *image.NRGBA {
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
 	k := logoBox / float64(size)
-	for y := 0; y < size; y++ {
-		for x := 0; x < size; x++ {
+	for y := range size {
+		for x := range size {
 			var r, g, b, a, n int
-			for sy := 0; sy < samples; sy++ {
-				for sx := 0; sx < samples; sx++ {
+			for sy := range samples {
+				for sx := range samples {
 					p := pt{(float64(x) + (float64(sx)+0.5)/samples) * k, (float64(y) + (float64(sy)+0.5)/samples) * k}
 					c := l.logoPixel(p, accent, ribbon)
 					// premultiplied sums so edges blend into transparency

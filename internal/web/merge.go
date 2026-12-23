@@ -285,12 +285,21 @@ func (s *server) postMerge(w http.ResponseWriter, r *http.Request, pluginID stri
 		s.afterMerge(r.Context(), t)
 		//nolint:gosec // G710: a local path built by itemURL from the stored item, the title only in its query
 		http.Redirect(w, r, mergedURL(t.overview(), t.other.title), http.StatusSeeOther)
+	case errors.Is(err, library.ErrNoEntry):
+		// one of the items went away after the target was loaded (another
+		// tab merged or removed it); the library's unknown-item error is
+		// also ErrInvalid, so this case comes first
+		s.errorPage(w, r, http.StatusNotFound, "Not found", "There is no such item.", "")
 	case errors.Is(err, library.ErrInvalid):
 		ticked := map[string]bool{}
 		for _, k := range keys {
 			ticked[k] = true
 		}
 		v, perr := s.mergePage(r, t, ticked, invalidMessage(err))
+		if errors.Is(perr, library.ErrNoEntry) {
+			s.errorPage(w, r, http.StatusNotFound, "Not found", "There is no such item.", "")
+			return
+		}
 		if perr != nil {
 			s.internalError(w, r, perr)
 			return

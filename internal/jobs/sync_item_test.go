@@ -43,7 +43,7 @@ func newSyncEnv(t *testing.T) *syncEnv {
 			return
 		}
 		w.Header().Set("Content-Type", "image/jpeg")
-		w.Write([]byte("img:" + r.URL.Path))
+		w.Write([]byte(jpegMagic + "img:" + r.URL.Path))
 	}))
 	t.Cleanup(srv.Close)
 	d := openDB(t)
@@ -436,7 +436,7 @@ func raceServer(t *testing.T, e *syncEnv, id *int64, body string) string {
 			t.Error(err)
 		}
 		w.Header().Set("Content-Type", "image/jpeg")
-		w.Write([]byte(body))
+		w.Write([]byte(jpegMagic + body))
 	}))
 	t.Cleanup(srv.Close)
 	e.deps.HTTP = srv.Client()
@@ -491,7 +491,7 @@ func TestSyncItemStaleDownloadKeepsSharedFile(t *testing.T) {
 		t.Fatalf("unreferenced stale file kept: %v", files)
 	}
 	// now let the other item reference the same content and race again
-	sum := sha256.Sum256([]byte("shared-bytes"))
+	sum := sha256.Sum256([]byte(jpegMagic + "shared-bytes"))
 	shared := hex.EncodeToString(sum[:]) + ".jpg"
 	if err := e.lib.SetCoverPath(context.Background(), other, shared); err != nil {
 		t.Fatal(err)
@@ -520,7 +520,7 @@ func TestSyncItemPersonImageCompareAndSet(t *testing.T) {
 			t.Error(err)
 		}
 		w.Header().Set("Content-Type", "image/jpeg")
-		w.Write([]byte("person-bytes"))
+		w.Write([]byte(jpegMagic + "person-bytes"))
 	}))
 	t.Cleanup(srv.Close)
 	e.deps.HTTP = srv.Client()
@@ -708,7 +708,7 @@ func TestSyncItemKeepsBannerReplacedDuringDownload(t *testing.T) {
 			t.Error(err)
 		}
 		w.Header().Set("Content-Type", "image/jpeg")
-		w.Write([]byte("img:late"))
+		w.Write([]byte(jpegMagic + "img:late"))
 	}))
 	t.Cleanup(srv.Close)
 	e.deps.HTTP = srv.Client()
@@ -723,3 +723,7 @@ func TestSyncItemKeepsBannerReplacedDuringDownload(t *testing.T) {
 		t.Fatalf("stale download kept: %v", files)
 	}
 }
+
+// jpegMagic starts the fake cover bodies: the cover store sniffs the content
+// and ignores the Content-Type header.
+const jpegMagic = "\xff\xd8\xff"

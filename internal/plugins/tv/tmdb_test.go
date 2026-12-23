@@ -83,3 +83,65 @@ func TestTMDBLookupFindsExternalID(t *testing.T) {
 		t.Fatalf("missing external id err = %v, want ErrNotFound", err)
 	}
 }
+
+func TestTMDBScheduleFromTVmaze(t *testing.T) {
+	var asked []string
+	maze := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/lookup/shows" && r.URL.Query().Get("thetvdb") == "123":
+			asked = append(asked, "tvdb")
+			http.NotFound(w, r) // TVmaze does not know the TVDB id: the IMDb id is tried next
+		case r.URL.Path == "/lookup/shows" && r.URL.Query().Get("imdb") == "tt1":
+			asked = append(asked, "imdb")
+			_, _ = w.Write([]byte(`{"id":5}`))
+		case r.URL.Path == "/shows/5/episodes":
+			_, _ = w.Write([]byte(`[{"season":3,"number":1,"airstamp":"2027-03-02T20:00:00+00:00"},{"season":3,"number":2,"airstamp":""}]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(maze.Close)
+	var appended string
+	db := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/tv/7":
+			appended = r.URL.Query().Get("append_to_response")
+			_, _ = w.Write([]byte(`{"id":7,"external_ids":{"tvdb_id":123,"imdb_id":"tt1"}}`))
+		case "/tv/8":
+			_, _ = w.Write([]byte(`{"id":8,"external_ids":{}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(db.Close)
+	s := &tmdbSource{c: tmdb.New(db.URL, keyFunc("key"), db.Client()), maze: newTVmazeClient(maze.URL, maze.Client())}
+	airings, err := s.Schedule(context.Background(), KindShow, "7")
+	if err != nil || len(airings) != 1 || airings[0].Season != 3 || airings[0].Number != 1 || airings[0].AirsAt.Hour() != 20 {
+		t.Fatalf("airings = %+v, %v", airings, err)
+	}
+	if appended != "external_ids" || strings.Join(asked, ",") != "tvdb,imdb" {
+		t.Fatalf("append_to_response = %q, lookups = %v", appended, asked)
+	}
+	if _, err := s.Schedule(context.Background(), KindShow, "8"); !errors.Is(err, plugin.ErrNotFound) {
+		t.Fatalf("show without ids: err = %v, want ErrNotFound", err)
+	}
+	if _, err := s.Schedule(context.Background(), KindShow, "9"); !errors.Is(err, plugin.ErrNotFound) {
+		t.Fatalf("unknown show: err = %v, want ErrNotFound", err)
+	}
+	if _, err := (&tmdbSource{c: tmdb.New(db.URL, keyFunc(""), db.Client()), maze: s.maze}).Schedule(context.Background(), KindShow, "7"); !errors.Is(err, plugin.ErrNotConfigured) {
+		t.Fatalf("no key: err = %v, want ErrNotConfigured", err)
+	}
+}
+
+func TestTMDBDeclaresSchedule(t *testing.T) {
+	for _, si := range manifest().Sources {
+		if !si.SupportsSchedule {
+			t.Errorf("source %s does not declare the schedule capability", si.ID)
+		}
+	}
+	if _, ok := New(Options{}).Source(SourceTMDB).(plugin.ScheduleSource); !ok {
+		t.Fatal("the TMDB source does not implement the schedule")
+	}
+}
