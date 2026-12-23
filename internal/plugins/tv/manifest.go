@@ -103,7 +103,7 @@ func manifest() plugin.Manifest {
 			Kinds: []string{KindShow}, LinkLabel: "View on TVmaze", URLPatterns: []string{"tvmaze.com/shows/{id}"},
 		}, {
 			ID: SourceTMDB, Name: "TMDB", RequestsPerMinute: 30,
-			ExternalIDTypes: []string{"tmdb", "imdb", "tvdb"}, SupportsLookup: true,
+			ExternalIDTypes: []string{"tmdb", "imdb", "tvdb"}, SupportsLookup: true, SupportsSchedule: true,
 			Kinds: []string{KindShow}, LinkLabel: "View on TMDB", URLPatterns: []string{"themoviedb.org/tv/{id}"},
 			KeyLabel: "API key",
 			KeyHelp:  "Create a free key at themoviedb.org under Settings → API (v3 key or v4 read token).",

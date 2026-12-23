@@ -46,7 +46,7 @@ func TestGiveUpHook(t *testing.T) {
 	enqueue(t, q, "unknown", nil)
 	enqueue(t, q, "attempts", map[string]int{"item_id": 7})
 	enqueue(t, q, "partials", map[string]int{"item_id": 8})
-	for i := 0; i < 3+maxAttempts+maxPartials; i++ {
+	for range 3 + maxAttempts + maxPartials {
 		clk.Advance(time.Hour)
 		step(t, q)
 	}

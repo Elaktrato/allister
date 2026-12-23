@@ -262,11 +262,13 @@ func TestSourceCredentialReadErrorAnswers500(t *testing.T) {
 	boom := errors.New("settings store unavailable")
 	cases := map[string]func(t *testing.T) *fixtureEnv{
 		"single key": func(t *testing.T) *fixtureEnv {
+			t.Helper()
 			e := newFixtureEnv(t)
 			e.withSourceKey(func(context.Context, string) (string, error) { return "", boom })
 			return e
 		},
 		"named fields": func(t *testing.T) *fixtureEnv {
+			t.Helper()
 			e := newFieldFixtureEnv(t)
 			e.withSourceKeyField(func(context.Context, string, string) (string, error) { return "", boom })
 			return e

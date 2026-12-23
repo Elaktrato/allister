@@ -98,17 +98,17 @@ func activeTracks(kind plugin.KindDef, item *Item) []activeTrack {
 // total. Unbounded tracks do not count, and an item with no bounded active
 // track is never finished by progress. Values of inactive keys are ignored.
 func Finished(kind plugin.KindDef, item *Item, e Entry) bool {
-	any := false
+	found := false
 	for _, t := range activeTracks(kind, item) {
 		if !t.bounded {
 			continue
 		}
-		any = true
+		found = true
 		if e.Progress[t.key] < t.total {
 			return false
 		}
 	}
-	return any
+	return found
 }
 
 // NotStarted reports whether every ACTIVE track is zero or absent (also true

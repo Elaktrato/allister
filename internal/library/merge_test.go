@@ -543,6 +543,7 @@ func TestMergeRefusals(t *testing.T) {
 
 func TestMergeFailureLeavesBothItemsUntouched(t *testing.T) {
 	setup := func(t *testing.T) (*env, int64, int64) {
+		t.Helper()
 		e := newEnv(t)
 		keep := mergeBook(t, e, manualSource, "m1", "Dune", map[string]string{"isbn": "1"}, true, "mine")
 		other := mergeBook(t, e, "books", "o", "Dune Messiah", map[string]string{"goodreads": "g"}, true, "theirs")
@@ -752,6 +753,9 @@ func TestMergeKeepsTheOtherItemsDismissedPairs(t *testing.T) {
 		}
 		got = append(got, pair(a, b))
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	want := []string{pair(keep, x), pair(keep, y)}
 	slices.Sort(want)
 	if !reflect.DeepEqual(got, want) {
@@ -849,6 +853,9 @@ func TestMergeKeepsTheOtherItemsDismissedAttention(t *testing.T) {
 			t.Fatal(err)
 		}
 		got = append(got, fmt.Sprintf("%d:%s", id, p))
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 	want := []string{fmt.Sprintf("%d:rating", keep), fmt.Sprintf("%d:year", keep)}
 	if !reflect.DeepEqual(got, want) {

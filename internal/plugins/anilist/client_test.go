@@ -880,3 +880,20 @@ func TestRelationNodeCarriesStatusAndStart(t *testing.T) {
 		t.Error("relation node query lacks status and startDate")
 	}
 }
+
+// TestStaffMapsPersonID: the staff query asks for each person's id and the
+// mapping keeps it, so a manga's credits can be stored (the library refuses a
+// credit person without an id).
+func TestStaffMapsPersonID(t *testing.T) {
+	var body string
+	m, err := serve(t, 200, fixture(t, "manga.json"), &body).Media(context.Background(), TypeManga, "30013")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body, "role node { id name { full }") {
+		t.Errorf("staff query must request the person id: %s", body)
+	}
+	if len(m.Staff) != 2 || m.Staff[0].ID != "1" || m.Staff[1].ID != "2" {
+		t.Fatalf("staff ids not mapped: %+v", m.Staff)
+	}
+}

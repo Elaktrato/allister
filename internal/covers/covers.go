@@ -14,16 +14,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"syscall"
 	"time"
+
+	"github.com/allister/allister/internal/netguard"
 )
 
 // MaxImageBytes is the per-file limit of Download (2 MiB): background
@@ -62,7 +61,7 @@ func Src(path string) string {
 // it) and no whitespace, then an optional path, query or fragment on one
 // line. It is the explicit request-forgery guard static analysis (CodeQL)
 // recognises; what keeps a download off loopback and the local network is
-// the default client's dialer check (refusePrivate), which it does not
+// the default client's dialer check (netguard.Control), which it does not
 // replace.
 var downloadURL = regexp.MustCompile(`(?i)^https?://[^/?#@\s]+(?:[/?#].*)?$`)
 
@@ -244,33 +243,7 @@ func writeHashed(dir string, r io.Reader, limit int64, pick func(head []byte) (s
 
 // ErrNotPublic is returned by Download's default client for an address that
 // is not a public unicast address (loopback, private, link-local, ...).
-var ErrNotPublic = errors.New("address is not public")
-
-// cgnat is the shared address space of carrier-grade NAT (RFC 6598), which
-// netip does not count as private.
-var cgnat = netip.MustParsePrefix("100.64.0.0/10")
-
-// publicIP reports whether ip is a public unicast address. An IPv4-mapped
-// IPv6 address is judged as the IPv4 address it carries.
-func publicIP(ip netip.Addr) bool {
-	ip = ip.Unmap()
-	return ip.IsGlobalUnicast() && !ip.IsPrivate() && !cgnat.Contains(ip) &&
-		ip != netip.AddrFrom4([4]byte{255, 255, 255, 255})
-}
-
-// refusePrivate is a net.Dialer Control hook: it runs for every address the
-// dialer connects to, after name resolution (so a name that resolves to a
-// private address, or rebinds to one, is refused too) and for every redirect.
-func refusePrivate(_, address string, _ syscall.RawConn) error {
-	ap, err := netip.ParseAddrPort(address)
-	if err != nil {
-		return fmt.Errorf("%w: %s", ErrNotPublic, address)
-	}
-	if !publicIP(ap.Addr()) {
-		return fmt.Errorf("%w: %s", ErrNotPublic, ap.Addr())
-	}
-	return nil
-}
+var ErrNotPublic = netguard.ErrNotPublic
 
 // maxRedirects bounds the redirects Download's default client follows.
 const maxRedirects = 5
@@ -279,13 +252,8 @@ const maxRedirects = 5
 // proxy (a proxy would hide the target address from the check), connections
 // only to public addresses and redirects only to http(s).
 func defaultClient() *http.Client {
-	dialer := &net.Dialer{Timeout: 10 * time.Second, Control: refusePrivate}
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.Proxy = nil
-	tr.DialContext = dialer.DialContext
-	return &http.Client{
-		Timeout:   20 * time.Second,
-		Transport: tr,
+	return netguard.PublicOnly(&http.Client{
+		Timeout: 20 * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= maxRedirects {
 				return fmt.Errorf("stopped after %d redirects", maxRedirects)
@@ -295,7 +263,7 @@ func defaultClient() *http.Client {
 			}
 			return nil
 		},
-	}
+	})
 }
 
 // StoredType returns the content type of name when it has the shape of the
