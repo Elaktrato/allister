@@ -128,6 +128,29 @@ func itemURL(m plugin.Manifest, source, id, kind string) string {
 	return u
 }
 
+// keepQuery adds to target the parameters of q that target does not set
+// itself (a redirect to another URL of the same item keeps ?notice=, ?dialog=
+// and the like; target's own ?kind= wins).
+func keepQuery(target string, q url.Values) string {
+	path, raw, _ := strings.Cut(target, "?")
+	own, err := url.ParseQuery(raw)
+	if err != nil {
+		return target
+	}
+	added := false
+	for k, vs := range q {
+		if _, set := own[k]; set {
+			continue
+		}
+		own[k] = vs
+		added = true
+	}
+	if !added {
+		return target
+	}
+	return path + "?" + own.Encode()
+}
+
 // updatedURL is the overview plus ?updated=N, keeping a ?kind= parameter.
 func updatedURL(overview string, n int) string {
 	sep := "?"
@@ -211,12 +234,12 @@ func (s *server) showItem(w http.ResponseWriter, r *http.Request, ref itemRef, x
 		return
 	}
 	if x.CanonicalRedirect && li.saved == nil && li.canonicalID != "" {
-		http.Redirect(w, r, itemURL(m, ref.Source, li.canonicalID, ref.Kind), http.StatusFound)
+		http.Redirect(w, r, keepQuery(itemURL(m, ref.Source, li.canonicalID, ref.Kind), r.URL.Query()), http.StatusFound)
 		return
 	}
 	if it := li.saved; x.CanonicalRedirect && it != nil && (it.Source != ref.Source || it.SourceID != ref.ID) {
 		// an alias of a merged item: the survivor's own URL
-		http.Redirect(w, r, itemURL(m, it.Source, it.SourceID, it.Kind), http.StatusFound)
+		http.Redirect(w, r, keepQuery(itemURL(m, it.Source, it.SourceID, it.Kind), r.URL.Query()), http.StatusFound)
 		return
 	}
 	v, err := s.itemView(r.Context(), li)

@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"reflect"
@@ -440,7 +441,7 @@ func TestEntryRoutesRefuseCrossOrigin(t *testing.T) {
 	id := e.addFixture(t, "tv", "show", tvShow("1", "Csrf"), library.Entry{Status: library.Active, Progress: map[string]float64{"episode": 1}})
 	before := dump(t, e.env)
 	for _, path := range []string{"/list/" + idStr(id) + "/increment", "/list/" + idStr(id) + "/edit", "/list/" + idStr(id) + "/remove"} {
-		req := httptest.NewRequest("POST", path, strings.NewReader(url.Values{"status": {"dropped"}}.Encode()))
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(url.Values{"status": {"dropped"}}.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("Sec-Fetch-Site", "cross-site")
 		rec := httptest.NewRecorder()
@@ -473,6 +474,33 @@ func TestOverviewEditLinkOpensEntryDialog(t *testing.T) {
 		t.Fatal(full.Code)
 	}
 	mustContain(t, full.Body.String(), "<html", "Linked", `name="return" value="/tv"`)
+}
+
+// TestEditDialogOffersRemove: the Edit dialog (reached from the cards, the
+// table, home and the item page) removes the entry. Its remove form sits
+// outside the edit form, asks first, and returns to the page the dialog
+// came from, except the item's own page, which falls back to the list.
+func TestEditDialogOffersRemove(t *testing.T) {
+	e := newFixtureEnv(t)
+	id := e.addFixture(t, "tv", "show", tvShow("1", "Linked"), library.Entry{Status: library.Active})
+	remove := `<form id="entry-remove" method="post" action="/list/` + idStr(id) + `/remove" hx-post="/list/` + idStr(id) + `/remove" hx-confirm="`
+	d := e.do("GET", "/list/"+idStr(id)+"/edit?return=%2Ftv%3Fstatus%3Dactive", nil, true).Body.String()
+	mustContain(t, d, remove, `form="entry-remove"`, "Remove from library")
+	if i, j := strings.Index(d, "</form>"), strings.Index(d, `<form id="entry-remove"`); i < 0 || j < i {
+		t.Fatal("the remove form is nested in the edit form")
+	}
+	rm := d[strings.Index(d, `<form id="entry-remove"`):]
+	mustContain(t, rm, `name="return" value="/tv?status=active"`)
+	item := e.do("GET", "/list/"+idStr(id)+"/edit?return=%2Ftv%2Ftvdata%2F1", nil, true).Body.String()
+	rm = item[strings.Index(item, `<form id="entry-remove"`):]
+	mustContain(t, rm, `name="return" value="/tv"`)
+	rec := e.do("POST", "/list/"+idStr(id)+"/remove", url.Values{"return": {"/tv"}}, true)
+	if rec.Code != 204 || rec.Header().Get("HX-Redirect") != "/tv" {
+		t.Fatal(rec.Code, rec.Header())
+	}
+	if sv, _ := e.lib.Item(context.Background(), id); sv != nil {
+		t.Fatal("item remains")
+	}
 }
 
 // dialogInputs counts the progress inputs of a dialog per track key.

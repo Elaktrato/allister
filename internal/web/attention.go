@@ -221,7 +221,7 @@ func (s *server) attentionRow(r *http.Request, m plugin.Manifest, k plugin.KindD
 	case library.ProblemRating:
 		rv.Detail = statusLabel(k, library.Completed) + ", but not rated."
 		rv.RateOptions = []statusOpt{}
-		for n := 0; n <= 10; n++ {
+		for n := range 11 {
 			rv.RateOptions = append(rv.RateOptions, statusOpt{Value: strconv.Itoa(n), Label: strconv.Itoa(n)})
 		}
 	case library.ProblemProgress:

@@ -113,7 +113,7 @@ func parseTitleRows(k plugin.KindDef, it *library.Item, r *http.Request) ([]titl
 	langs, texts := r.PostForm["title_lang"], r.PostForm["title"]
 	n := min(len(langs), len(texts), maxTitleRows)
 	rows := make([]titleInput, 0, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		l := strings.TrimSpace(langs[i])
 		rows = append(rows, titleInput{Lang: l, Label: langLabel(l), Text: strings.TrimSpace(texts[i])})
 	}
@@ -207,7 +207,7 @@ func (s *server) postDetails(w http.ResponseWriter, r *http.Request, pluginID st
 	stored := ""
 	if fh != nil {
 		name, err := s.storeCover(fh)
-		var rej errCoverRejected
+		var rej coverRejectedError
 		if errors.As(err, &rej) {
 			fail(rej.msg)
 			return

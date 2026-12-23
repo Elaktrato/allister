@@ -150,7 +150,7 @@ func attachSeriesFields(ctx context.Context, q queryer, list ...*Series) error {
 		byID[s.ID] = s
 		args[i] = s.ID
 	}
-	//nolint:gosec // G202: constant SQL and placeholders; values are bound
+
 	rows, err := q.QueryContext(ctx, `SELECT series_id, key, vtype, text, num, date FROM series_fields
 		WHERE series_id IN (`+placeholders(len(args))+`) ORDER BY series_id, key, seq`, args...)
 	if err != nil {
@@ -622,7 +622,7 @@ func (o orderedMembers) renumberBlocks(ctx context.Context, tx execer, ownerID i
 	if o.block != "" {
 		b, order = o.block, o.block+", position, item_id"
 	}
-	//nolint:gosec // G202: table and column names are package constants; values are bound
+
 	rows, err := tx.QueryContext(ctx, `SELECT item_id, `+b+` FROM `+o.table+` WHERE `+o.owner+` = ? ORDER BY `+order, ownerID)
 	if err != nil {
 		return nil, nil, err
@@ -645,7 +645,7 @@ func (o orderedMembers) renumberBlocks(ctx context.Context, tx execer, ownerID i
 		return nil, nil, err
 	}
 	for i, id := range items {
-		//nolint:gosec // G202: table and column names are package constants; values are bound
+
 		if _, err := tx.ExecContext(ctx, `UPDATE `+o.table+` SET position = ? WHERE `+o.owner+` = ? AND item_id = ? AND position <> ?`, positions[i], ownerID, id, positions[i]); err != nil {
 			return nil, nil, err
 		}
@@ -674,7 +674,7 @@ func (o orderedMembers) move(ctx context.Context, tx execer, ownerID, itemID int
 	// the block plus one
 	first := slices.Index(blocks, blocks[i])
 	for _, p := range [][2]int{{i, j}, {j, i}} {
-		//nolint:gosec // G202: table and column names are package constants; values are bound
+
 		if _, err := tx.ExecContext(ctx, `UPDATE `+o.table+` SET position = ? WHERE `+o.owner+` = ? AND item_id = ?`, p[1]-first+1, ownerID, items[p[0]]); err != nil {
 			return true, false, err
 		}
@@ -1511,7 +1511,7 @@ func (l *Library) ParentCandidates(ctx context.Context, pluginID, text string, l
 	}
 	q += ` ORDER BY lower(s.title), s.id LIMIT ?`
 	args = append(args, limit)
-	rows, err := l.db.QueryContext(ctx, q, args...) //nolint:gosec // G202: constant SQL; values are bound
+	rows, err := l.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("parent candidates: %w", err)
 	}

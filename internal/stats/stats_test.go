@@ -674,7 +674,7 @@ func months(start string, n int) []string {
 		panic(err)
 	}
 	out := make([]string, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		out[i] = base.AddDate(0, i, 0).Format("2006-01")
 	}
 	return out

@@ -50,7 +50,7 @@ func TestRemoveEntryDeletesEntryAndProgressOnly(t *testing.T) {
 func TestRowsLimitOffsetUnpaged(t *testing.T) {
 	e := newEnv(t)
 	var ids []int64
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		id := bookT(t, e.lib, fmt.Sprint(i), fmt.Sprint("T", i), nil, Entry{Status: Active})
 		setEntryUpdated(t, e.db, fmt.Sprintf("2024-01-0%dT00:00:00Z", i+1), id)
 		ids = append(ids, id)

@@ -43,7 +43,7 @@ func normalizeTerms(def plugin.KindDef, genres []string, tags []plugin.Tag) ([]t
 	}
 	var out []termRow
 	seen := map[string]bool{}
-	check := func(kind, name string, rank *int, spoiler bool, max int, n *int) error {
+	check := func(kind, name string, rank *int, spoiler bool, limit int, n *int) error {
 		t := strings.TrimSpace(name)
 		if t == "" {
 			return nil
@@ -62,8 +62,8 @@ func normalizeTerms(def plugin.KindDef, genres []string, tags []plugin.Tag) ([]t
 			return nil
 		}
 		seen[kind+"\x00"+key] = true
-		if *n >= max {
-			return invalid("more than %d %ss", max, kind)
+		if *n >= limit {
+			return invalid("more than %d %ss", limit, kind)
 		}
 		out = append(out, termRow{kind: kind, term: t, key: key, rank: rank, spoiler: spoiler, seq: *n})
 		*n++

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"image/color"
 	"image/png"
+	"net/http"
 	"net/http/httptest"
 	"regexp"
 	"strings"
@@ -201,7 +202,7 @@ func TestIconPNGSizes(t *testing.T) {
 }
 
 func (e *env) conditionalGet(target, etag string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest("GET", target, nil)
+	req := httptest.NewRequest(http.MethodGet, target, nil)
 	req.Header.Set("If-None-Match", etag)
 	rec := httptest.NewRecorder()
 	e.h.ServeHTTP(rec, req)
@@ -389,7 +390,7 @@ func TestManifestAndIconsUseOneAppearanceSnapshot(t *testing.T) {
 	}
 	flip := &flipStore{ids: []string{"midnight", "paper"}}
 	e.srv.appearances = appearance.NewServices(func(int64) appearance.Store { return flip }, nil)
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		e.srv.appearances.For(1).Invalidate()
 		rec := e.get("/manifest.webmanifest")
 		var doc struct {
@@ -425,14 +426,14 @@ func TestIconCacheKeepsSeveralVersions(t *testing.T) {
 	var c iconCache
 	renders := 0
 	render := func() []byte { renders++; return []byte{byte(renders)} }
-	for round := 0; round < 3; round++ {
+	for range 3 {
 		c.get("a", "/x", render)
 		c.get("b", "/x", render)
 	}
 	if renders != 2 {
 		t.Fatalf("two versions in turn rendered %d times, want 2", renders)
 	}
-	for i := 0; i < iconCacheVersions; i++ {
+	for i := range iconCacheVersions {
 		c.get(fmt.Sprint("v", i), "/x", render)
 	}
 	if len(c.files) != iconCacheVersions || len(c.order) != iconCacheVersions {

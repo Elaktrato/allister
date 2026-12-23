@@ -222,7 +222,7 @@ func TestSaveItemConcurrentDuplicates(t *testing.T) {
 	const n = 6
 	errs := make([]error, n)
 	var wg sync.WaitGroup
-	for i := 0; i < n; i++ {
+	for i := range n {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -329,7 +329,7 @@ func TestValidateItemRequiredFields(t *testing.T) {
 func TestRelationsRoundTripInOrderAndCap(t *testing.T) {
 	l := newLib(t)
 	d := bookData("1")
-	for i := 0; i < 200; i++ {
+	for i := range 200 {
 		d.Relations = append(d.Relations, plugin.Relation{Kind: "other", Item: plugin.ItemSummary{Source: "books", ID: string(rune('a'+i%26)) + string(rune('A'+i/26)), Kind: "book"}})
 	}
 	it := mustItem(t, l, mustSave(t, l, "book", "book", d))
@@ -536,6 +536,9 @@ func TestFieldIndexesExist(t *testing.T) {
 				t.Fatal(err)
 			}
 			cols = append(cols, c)
+		}
+		if err := irows.Err(); err != nil {
+			t.Fatal(err)
 		}
 		irows.Close()
 		if _, ok := want[strings.Join(cols, ",")]; ok {

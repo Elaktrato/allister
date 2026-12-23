@@ -98,6 +98,10 @@ func TestPeopleAreStaffCredits(t *testing.T) {
 		c[1].Role != "art" || c[1].Detail != "Art" {
 		t.Fatalf("%+v", c)
 	}
+	// every credit person needs an id, or the library refuses the refresh
+	if c[0].Person.ID != "1" || c[1].Person.ID != "2" {
+		t.Fatalf("person ids: %+v", c)
+	}
 }
 
 func TestRecommendationsAndLookup(t *testing.T) {
