@@ -242,7 +242,7 @@ func TestBackupRestoreRevalidatesAppearance(t *testing.T) {
 
 	// the cap of uploaded fonts holds for a restore too
 	c := newAppearanceEnv(t)
-	for i := 0; i < appearance.MaxFonts; i++ {
+	for i := range appearance.MaxFonts {
 		if _, _, err := c.app.AddFont(bg, "F", bytes.NewReader(fakeFont("wOFF", 100+i))); err != nil {
 			t.Fatal(err)
 		}

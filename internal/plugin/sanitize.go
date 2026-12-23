@@ -18,17 +18,17 @@ import (
 
 func isControl(r rune) bool { return r < 0x20 || (r >= 0x7f && r <= 0x9f) }
 
-// truncateRunes returns at most max runes of s (never splitting a rune).
-func truncateRunes(s string, max int) string {
-	if max <= 0 {
+// truncateRunes returns at most limit runes of s (never splitting a rune).
+func truncateRunes(s string, limit int) string {
+	if limit <= 0 {
 		return ""
 	}
-	if utf8.RuneCountInString(s) <= max {
+	if utf8.RuneCountInString(s) <= limit {
 		return s
 	}
 	n := 0
 	for i := range s {
-		if n == max {
+		if n == limit {
 			return s[:i]
 		}
 		n++

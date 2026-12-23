@@ -140,7 +140,7 @@ func TestBackupItemsCarriesEveryPart(t *testing.T) {
 
 func TestBackupItemsIteratesInBatchesByID(t *testing.T) {
 	e := newEnv(t)
-	for i := 0; i < 450; i++ {
+	for i := range 450 {
 		mustSave(t, e.lib, "book", "book", bookData(fmt.Sprint(i)))
 	}
 	// an item without an entry and of a plugin that is not installed any more
@@ -323,7 +323,7 @@ func TestRestoreItemReportsInvalidRowsWithoutWriting(t *testing.T) {
 		{"cover and url", "both", func(b *BackupItem) { b.CoverURL = "https://img.example/a.jpg" }},
 		{"no titles", "title", func(b *BackupItem) { b.Titles = nil }},
 		{"too many titles", "titles", func(b *BackupItem) {
-			for i := 0; i < 201; i++ {
+			for i := range 201 {
 				b.Titles = append(b.Titles, plugin.Title{Lang: "en", Text: fmt.Sprint("t", i)})
 			}
 		}},
@@ -607,7 +607,7 @@ func insertEventsBulk(t *testing.T, l *Library, itemID int64, n int) {
 	}
 	defer tx.Rollback()
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		stamp := base.Add(time.Duration(i) * time.Second).Format("2006-01-02T15:04:05Z")
 		if _, err := tx.Exec(`INSERT INTO entry_events(item_id, run_id, occurred_at, event_type, progress_key, old_num, new_num, origin)
 			VALUES (?,(SELECT display_run_id FROM entries WHERE item_id = ?),?,?,?,?,?,?)`, itemID, itemID, stamp, "progress", "pages", float64(i), float64(i+1), "manual"); err != nil {
@@ -778,7 +778,7 @@ func TestRestoreRejectsBadEvent(t *testing.T) {
 		{"NaN number", "finite", func(ev *BackupEvent, _ *BackupRun) { ev.NewNum = fp(math.NaN()) }},
 		{"infinite number", "finite", func(ev *BackupEvent, _ *BackupRun) { ev.OldNum = &inf }},
 		{"too many events", "events", func(_ *BackupEvent, en *BackupRun) {
-			for i := 0; i < 5000; i++ {
+			for range 5000 {
 				en.Events = append(en.Events, en.Events[0])
 			}
 		}},

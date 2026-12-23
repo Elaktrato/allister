@@ -168,7 +168,7 @@ func link(s string, i int) (string, int) {
 	if !strings.HasPrefix(url, "https://") || len(url) == len("https://") {
 		return "", 0
 	}
-	for k := 0; k < len(url); k++ {
+	for k := range len(url) {
 		if url[k] <= ' ' || url[k] == 0x7f {
 			return "", 0
 		}

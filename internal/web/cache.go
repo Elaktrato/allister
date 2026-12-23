@@ -47,8 +47,8 @@ func liveKey(pluginID, source, kind, id string) string {
 	return url.PathEscape(pluginID) + "/" + url.PathEscape(source) + "/" + url.PathEscape(kind) + "/" + url.PathEscape(id)
 }
 
-func newDetailCache(now func() time.Time, max int, ttl time.Duration) *detailCache {
-	return &detailCache{now: now, max: max, ttl: ttl, m: map[string]cacheItem{}}
+func newDetailCache(now func() time.Time, limit int, ttl time.Duration) *detailCache {
+	return &detailCache{now: now, max: limit, ttl: ttl, m: map[string]cacheItem{}}
 }
 
 func (c *detailCache) get(key string) (cachedDetail, bool) {

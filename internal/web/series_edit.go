@@ -343,7 +343,7 @@ func (s *server) postSeriesEdit(w http.ResponseWriter, r *http.Request, m plugin
 	stored := ""
 	if fh != nil {
 		name, err := s.storeCover(fh)
-		var rej errCoverRejected
+		var rej coverRejectedError
 		if errors.As(err, &rej) {
 			s.seriesFail(w, r, m, k, ser, d, rej.msg)
 			return

@@ -13,7 +13,7 @@ func TestThrottleForgive(t *testing.T) {
 	th := NewThrottle(3, time.Hour, func() time.Time { return now })
 	th.ForgiveAt("192.0.2.1", now) // nothing recorded: no-op
 	var ats []time.Time
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		w, at := th.AttemptAt("192.0.2.1")
 		if w != 0 {
 			t.Fatalf("attempt %d waits %v", i, w)

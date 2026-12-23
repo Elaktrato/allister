@@ -8,7 +8,8 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 
 ### Added
 
-- **New seasons of finished shows.** Once a week Allister now asks for the air dates of your completed TV shows. When a show gets a season past the number it had when you added it, its episodes appear in the calendar and the calendar feed, and you get one "New season" notification (under the existing new releases switch): "Dark: season 3 starts 2 Mar 2027". The entry stays completed until you change it. Shows from TMDB now have air dates too, taken from TVmaze. Migration 00036 remembers which seasons were announced.
+- **Remove an entry from the Edit dialog.** The Edit dialog now has a "Remove from library" button, so an entry can be deleted from the cards view, the home page and the item page too, not only from the table's trash icon or the bulk bar. It asks first; removing from the item page returns to the list.
+- **New seasons of finished shows.** Once a week Allister now asks for the air dates of your completed TV shows. When a show gets a season after the one you finished (your season progress, else the season count it had when you added it), its episodes appear in the calendar and the calendar feed, and you get one "New season" notification (under the existing new releases switch): "Dark: season 3 starts 2 Mar 2027". Only seasons starting in the last 30 days (and after releases were switched on) or later are announced, so upgrading sends no history; shows numbered by year are left alone. The entry stays completed until you change it. Shows from TMDB now have air dates too, taken from TVmaze. Migration 00036 remembers which seasons were announced.
 
 ### Changed
 
@@ -17,6 +18,11 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 ### Fixed
 
 - **Manga from AniList: "Update from source" works again, and new manga get their staff.** AniList staff came without their person id, so saving a manga's credits failed with "credit person needs a person id": "Update from source" was refused, and the background sync after adding a manga failed before storing the staff. Staff now carry their AniList id; a staff entry without one is left out. Manga added before this fix have no staff credits yet: an "Update from source" adds them.
+
+### Security
+
+- Every response now forbids framing (`X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'`) and MIME sniffing (`X-Content-Type-Options: nosniff`) and sends `Referrer-Policy: same-origin`, so another site can no longer show Allister in a frame and trick clicks. Pages that set a stricter policy of their own (profile links, invites, share cards) keep it. See `docs/threat-model.md` (T11).
+- In Accounts mode, only the admin can send notifications (Gotify, ntfy, webhook) and backup uploads (WebDAV, S3) to an address on the local network (private, loopback, link-local or other special-purpose addresses, checked after DNS on every connection). Other users' targets on such an address fail with a message that names no address, so they can no longer use Allister to reach or probe the host's network. Set `ALLISTER_PRIVATE_TARGETS=all` to let every user reach the local network again. Cover downloads also refuse NAT64, 6to4, Teredo, benchmarking and reserved ranges now. See `docs/threat-model.md` (T9, T10).
 
 ## v0.8.0 - 2026-12-14
 

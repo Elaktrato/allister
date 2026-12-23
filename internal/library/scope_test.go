@@ -375,6 +375,9 @@ var scopeCases = map[string]func(f *scopeFixture, u *Library) error{
 	"SaveSchedule": func(f *scopeFixture, u *Library) error {
 		return u.SaveSchedule(bg, f.show, []Airing{{Number: 1, AirsAt: f.now}}, f.now)
 	},
+	"TouchSchedule": func(f *scopeFixture, u *Library) error {
+		return u.TouchSchedule(bg, f.show, f.now)
+	},
 	"RecordRefresh": func(f *scopeFixture, u *Library) error {
 		return u.RecordRefresh(bg, f.refresh, RefreshFailed, "taken")
 	},
@@ -511,12 +514,12 @@ func TestUserTwoSeesNoneOfUserOnesItems(t *testing.T) {
 // walks every other file and checks that each such method has a scope case.
 // A file listed here that gains one fails the test, and so does a new file
 // that is neither listed nor has one.
-// backup.go's Backup*/Restore* methods address rows by source identity, uid
+// The Backup*/Restore* methods (backup*.go, restore.go) address rows by source identity, uid
 // or name, never by id: TestBackupHoldsOnlyOwnRows and TestRestoreIsPerUser
 // cover them (TestScopeWalkCoversBackupAndRestore checks that they call each
 // one).
 var noIDMethodFiles = map[string]bool{
-	"admin.go": true, "backup.go": true, "export.go": true, "events.go": true, "fields.go": true, "releases.go": true, "returns.go": true, "sequels.go": true, "statstime.go": true,
+	"admin.go": true, "backup.go": true, "backup_lists.go": true, "backup_refs.go": true, "backup_series.go": true, "restore.go": true, "export.go": true, "events.go": true, "fields.go": true, "releases.go": true, "returns.go": true, "sequels.go": true, "statstime.go": true,
 	"textcheck.go": true, "upgrades.go": true, "wipe.go": true, "years.go": true,
 }
 
@@ -812,7 +815,7 @@ func TestUserTwoReadsNothingOfUserOne(t *testing.T) {
 		{"Timeline", func(u *Library) (int, error) { es, err := u.Timeline(bg, f.run); return len(es), err }},
 		{"Appearances", func(u *Library) (int, error) { as, err := u.Appearances(bg, f.person); return len(as), err }},
 		{"ExportEntries", func(u *Library) (int, error) { xs, err := u.ExportEntries(bg, "book", ""); return len(xs), err }},
-		{"ScheduleEntries", func(u *Library) (int, error) { ss, err := u.ScheduleEntries(bg); return len(ss), err }},
+		{"ScheduleEntries", func(u *Library) (int, error) { ss, err := u.ScheduleEntries(bg, time.Now()); return len(ss), err }},
 		{"ScheduleBetween", func(u *Library) (int, error) {
 			ss, err := u.ScheduleBetween(bg, past, future, wide, 100)
 			return len(ss), err

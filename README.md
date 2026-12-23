@@ -28,7 +28,7 @@ docker compose up -d
 
 Open http://localhost:8080. To use another port: `PORT=9000 docker compose up -d`.
 
-All data lives in the named volume `allister-data`, mounted at `/data`. It holds the SQLite database (`allister.db`) and the `covers/` and `fonts/` (uploaded fonts) directories. Configuration: `PORT` (default `8080`, the HTTP port), `DATA_DIR` (default `/data`, the database, `covers/` and `fonts/`) and the optional `GOOGLE_BOOKS_API_KEY` for books, `TMDB_API_KEY` for TV and movies, `MAL_CLIENT_ID` for the manga magazine, and `IGDB_CLIENT_ID`, `IGDB_CLIENT_SECRET` and `STEAM_API_KEY` for games, and `TRUSTED_PROXIES` and `ALLISTER_RESET_ACCESS` for the password lock and Accounts mode. Credentials saved in Settings > Plugins win over the environment.
+All data lives in the named volume `allister-data`, mounted at `/data`. It holds the SQLite database (`allister.db`) and the `covers/` and `fonts/` (uploaded fonts) directories. Configuration: `PORT` (default `8080`, the HTTP port), `DATA_DIR` (default `/data`, the database, `covers/` and `fonts/`) and the optional `GOOGLE_BOOKS_API_KEY` for books, `TMDB_API_KEY` for TV and movies, `MAL_CLIENT_ID` for the manga magazine, and `IGDB_CLIENT_ID`, `IGDB_CLIENT_SECRET` and `STEAM_API_KEY` for games, and `TRUSTED_PROXIES`, `ALLISTER_RESET_ACCESS` and `ALLISTER_PRIVATE_TARGETS` for the password lock and Accounts mode. Credentials saved in Settings > Plugins win over the environment.
 
 ## Plugins
 

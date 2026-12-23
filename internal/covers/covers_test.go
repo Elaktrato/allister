@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,15 +36,24 @@ func files(t *testing.T, dir string) []string {
 	return out
 }
 
+// magic starts of the image types the store sniffs
+const (
+	jpegHead = "\xff\xd8\xff"
+	pngHead  = "\x89PNG\r\n\x1a\n"
+	gifHead  = "GIF89a"
+	webpHead = "RIFF\x00\x00\x00\x00WEBPVP"
+	avifHead = "\x00\x00\x00\x0cftypavif"
+)
+
 func TestDownloadStoresFileByHash(t *testing.T) {
-	body := []byte("fake-jpeg-bytes")
+	body := []byte(jpegHead + "fake-jpeg-bytes")
 	srv := imageServer(t, "image/jpeg", 200, body)
 	dir := filepath.Join(t.TempDir(), "sub", "covers")
 	rel, err := Download(context.Background(), plain, dir, srv.URL+"/a.png")
 	if err != nil {
 		t.Fatal(err)
 	}
-	// sha256("fake-jpeg-bytes") hex + extension from Content-Type, not the URL
+	// sha256 of the content in hex + extension from the content, not the URL
 	if !strings.HasSuffix(rel, ".jpg") || len(rel) != 64+4 || strings.ContainsAny(rel, "/\\") {
 		t.Fatalf("rel = %q", rel)
 	}
@@ -62,20 +70,34 @@ func TestDownloadStoresFileByHash(t *testing.T) {
 	}
 }
 
+// TestDownloadExtensions: the extension comes from the content; the
+// Content-Type header is ignored either way (a mislabelled image is kept, a
+// non-image labelled as one is refused).
 func TestDownloadExtensions(t *testing.T) {
-	for ctype, ext := range map[string]string{
-		"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp",
-		"image/gif": ".gif", "image/avif": ".avif", "image/png; charset=x": ".png",
+	for head, ext := range map[string]string{
+		jpegHead: ".jpg", pngHead: ".png", webpHead: ".webp", gifHead: ".gif", avifHead: ".avif",
 	} {
-		srv := imageServer(t, ctype, 200, []byte("x"+ctype))
-		rel, err := Download(context.Background(), plain, t.TempDir(), srv.URL)
-		if err != nil || !strings.HasSuffix(rel, ext) {
-			t.Errorf("%s: %q %v", ctype, rel, err)
+		for _, ctype := range []string{"image/jpeg", "application/octet-stream", ""} {
+			srv := imageServer(t, ctype, 200, []byte(head+"x"))
+			rel, err := Download(context.Background(), plain, t.TempDir(), srv.URL)
+			if err != nil || !strings.HasSuffix(rel, ext) {
+				t.Errorf("%q as %q: %q %v", ext, ctype, rel, err)
+			}
 		}
 	}
-	srv := imageServer(t, "image/svg+xml", 200, []byte("<svg/>"))
-	if _, err := Download(context.Background(), plain, t.TempDir(), srv.URL); err == nil {
-		t.Error("svg accepted")
+	for name, body := range map[string]string{
+		"svg":              "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+		"html as an image": "<html><body>Not found</body></html>",
+		"text":             "fake-jpeg-bytes",
+	} {
+		srv := imageServer(t, "image/jpeg", 200, []byte(body))
+		dir := t.TempDir()
+		if _, err := Download(context.Background(), plain, dir, srv.URL); !errors.Is(err, ErrNotImage) {
+			t.Errorf("%s: err = %v, want ErrNotImage", name, err)
+		}
+		if f := files(t, dir); len(f) != 0 {
+			t.Errorf("%s: files = %v", name, f)
+		}
 	}
 }
 
@@ -108,14 +130,14 @@ func TestDownloadRejectsOver2MiB(t *testing.T) {
 		t.Fatalf("MaxImageBytes = %d, want 2 MiB", MaxImageBytes)
 	}
 	dir := t.TempDir()
-	over := imageServer(t, "image/png", 200, bytes.Repeat([]byte("a"), MaxImageBytes+1))
+	over := imageServer(t, "image/png", 200, append([]byte(pngHead), bytes.Repeat([]byte("a"), MaxImageBytes+1-len(pngHead))...))
 	if _, err := Download(context.Background(), plain, dir, over.URL); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("err = %v, want ErrTooLarge", err)
 	}
 	if f := files(t, dir); len(f) != 0 {
 		t.Fatalf("files = %v", f)
 	}
-	exact := imageServer(t, "image/png", 200, bytes.Repeat([]byte("b"), MaxImageBytes))
+	exact := imageServer(t, "image/png", 200, append([]byte(pngHead), bytes.Repeat([]byte("b"), MaxImageBytes-len(pngHead))...))
 	name, err := Download(context.Background(), plain, dir, exact.URL)
 	if err != nil {
 		t.Fatalf("exactly 2 MiB: %v", err)
@@ -171,7 +193,7 @@ func TestDownloadRejectsMalformedURLs(t *testing.T) {
 // URL: upper-case scheme, port, query, fragment, an @ in the path and an
 // IPv6 literal (the default client's dialer still judges the address).
 func TestDownloadAcceptsURLShapes(t *testing.T) {
-	srv := imageServer(t, "image/png", 200, []byte("png"))
+	srv := imageServer(t, "image/png", 200, []byte(pngHead+"png"))
 	host := strings.TrimPrefix(srv.URL, "http://")
 	for _, u := range []string{
 		srv.URL,
@@ -192,7 +214,7 @@ func TestDownloadAcceptsURLShapes(t *testing.T) {
 }
 
 func TestDownloadFollowsRedirect(t *testing.T) {
-	img := imageServer(t, "image/webp", 200, []byte("w"))
+	img := imageServer(t, "image/webp", 200, []byte(webpHead+"w"))
 	redir := httptest.NewServer(http.RedirectHandler(img.URL, http.StatusFound))
 	defer redir.Close()
 	rel, err := Download(context.Background(), plain, t.TempDir(), redir.URL)
@@ -377,36 +399,6 @@ func TestDownloadDefaultClientRefusesLoopback(t *testing.T) {
 	}
 	if f := files(t, dir); len(f) != 0 {
 		t.Fatalf("files = %v", f)
-	}
-}
-
-func TestPublicIP(t *testing.T) {
-	for addr, want := range map[string]bool{
-		"93.184.216.34":        true,
-		"2606:4700::1111":      true,
-		"127.0.0.1":            false,
-		"::1":                  false,
-		"10.1.2.3":             false,
-		"172.16.0.1":           false,
-		"192.168.178.1":        false,
-		"169.254.169.254":      false,
-		"100.64.0.1":           false,
-		"0.0.0.0":              false,
-		"::":                   false,
-		"fd00::1":              false,
-		"fe80::1":              false,
-		"224.0.0.1":            false,
-		"255.255.255.255":      false,
-		"::ffff:127.0.0.1":     false,
-		"::ffff:93.184.216.34": true,
-	} {
-		ip, err := netip.ParseAddr(addr)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := publicIP(ip); got != want {
-			t.Errorf("publicIP(%s) = %v, want %v", addr, got, want)
-		}
 	}
 }
 

@@ -38,14 +38,14 @@ func key(addr string) string {
 }
 
 // NewThrottle builds a throttle; now is injectable for tests.
-func NewThrottle(max int, window time.Duration, now func() time.Time) *Throttle {
-	if max < 1 {
-		max = 1
+func NewThrottle(limit int, window time.Duration, now func() time.Time) *Throttle {
+	if limit < 1 {
+		limit = 1
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return &Throttle{max: max, window: window, now: now, fails: map[string][]time.Time{}, swept: now()}
+	return &Throttle{max: limit, window: window, now: now, fails: map[string][]time.Time{}, swept: now()}
 }
 
 // sweep removes expired entries of all addresses, at most once a minute.

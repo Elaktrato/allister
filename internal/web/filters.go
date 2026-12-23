@@ -199,6 +199,8 @@ func filterOp(fd plugin.FieldDef, vals []string) library.FilterOp {
 			return library.OpRange
 		}
 		return library.OpEq
+	default:
+		// text and URL fields match a substring, below
 	}
 	return library.OpContains
 }

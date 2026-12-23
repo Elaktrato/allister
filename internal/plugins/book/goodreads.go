@@ -177,7 +177,7 @@ func canonicalISBN(raw string) string {
 		}
 		base := "978" + s[:9]
 		sum := 0
-		for i := 0; i < 12; i++ {
+		for i := range 12 {
 			n := int(base[i] - '0')
 			if i%2 == 1 {
 				n *= 3
@@ -192,8 +192,8 @@ func canonicalISBN(raw string) string {
 
 func validISBN10(s string) bool {
 	sum := 0
-	for i := 0; i < 10; i++ {
-		n := 0
+	for i := range 10 {
+		var n int
 		switch {
 		case s[i] >= '0' && s[i] <= '9':
 			n = int(s[i] - '0')
@@ -212,7 +212,7 @@ func validISBN13(s string) bool {
 		return false
 	}
 	sum := 0
-	for i := 0; i < 12; i++ {
+	for i := range 12 {
 		if s[i] < '0' || s[i] > '9' {
 			return false
 		}
