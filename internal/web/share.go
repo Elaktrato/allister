@@ -418,7 +418,7 @@ func (s *server) coverDataURI(name string) string {
 	ct := http.DetectContentType(b)
 	switch {
 	case ct == "image/jpeg" || ct == "image/png" || ct == "image/webp" || ct == "image/gif":
-	case strings.HasSuffix(name, ".avif"):
+	case covers.IsAVIF(b):
 		ct = "image/avif"
 	default:
 		return ""

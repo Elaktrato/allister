@@ -65,3 +65,24 @@ func TestCoversRouteAbsentWithoutDir(t *testing.T) {
 		t.Fatalf("got %d", rec.Code)
 	}
 }
+
+// The share card embeds a local cover by its content: an AVIF file is
+// recognised by its file type box, not its name, and a non-image named .avif
+// is left out.
+func TestCoverDataURISniffsAVIF(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "a.avif"), []byte("\x00\x00\x00\x0cftypavif"), 0o644)
+	os.WriteFile(filepath.Join(dir, "b.avif"), []byte("<svg/>"), 0o644)
+	os.WriteFile(filepath.Join(dir, "c.jpg"), []byte("\x00\x00\x00\x0cftypavif"), 0o644)
+	s := &server{deps: Deps{CoversDir: dir}}
+	for name, want := range map[string]string{
+		"a.avif": "data:image/avif;base64,",
+		"c.jpg":  "data:image/avif;base64,",
+		"b.avif": "",
+	} {
+		got := s.coverDataURI(name)
+		if (want == "") != (got == "") || len(got) < len(want) || got[:len(want)] != want {
+			t.Errorf("%s: %.40q, want prefix %q", name, got, want)
+		}
+	}
+}
