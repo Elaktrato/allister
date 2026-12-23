@@ -246,10 +246,14 @@ func run() error {
 		},
 	})
 	var wg sync.WaitGroup
-	wg.Add(7)
+	wg.Add(8)
 	go func() {
 		defer wg.Done()
 		pruneSessionsLoop(workerCtx, access)
+	}()
+	go func() {
+		defer wg.Done()
+		finishedSchedulesLoop(workerCtx, queue, libStore, registry)
 	}()
 	go func() {
 		defer wg.Done()
@@ -409,6 +413,53 @@ func pruneSessionsLoop(ctx context.Context, st *auth.Store) {
 		}
 		if err := st.PruneExpired(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("sessions: prune: %v", err)
+		}
+	}
+}
+
+// Finished entries' schedules (a completed show that gets a new season) are
+// refreshed weekly: a look every six hours (the first shortly after start)
+// queues the ones older than a week, spaced so a large library does not
+// flood its sources.
+const (
+	finishedFirst   = 15 * time.Minute
+	finishedEvery   = 6 * time.Hour
+	finishedMaxAge  = 7 * 24 * time.Hour
+	finishedSpacing = 10 * time.Second
+)
+
+// finishedSchedulesLoop queues the stale schedules of finished entries
+// (jobs.Queue.EnqueueFinishedSchedules) until ctx ends.
+func finishedSchedulesLoop(ctx context.Context, queue *jobs.Queue, libStore *library.Store, reg *plugin.Registry) {
+	supports := func(pluginID, source string) bool {
+		m, ok := reg.Manifest(pluginID)
+		if !ok {
+			return false
+		}
+		for _, si := range m.Sources {
+			if si.ID == source {
+				return si.SupportsSchedule
+			}
+		}
+		return false
+	}
+	wait := finishedFirst
+	for {
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+		wait = finishedEvery
+		now := time.Now()
+		n, err := queue.EnqueueFinishedSchedules(ctx, libStore, supports, now.Add(-finishedMaxAge), now, finishedSpacing)
+		switch {
+		case err != nil && ctx.Err() == nil:
+			log.Printf("finished schedules: %v", err)
+		case n > 0:
+			log.Printf("finished schedules: queued %d refreshes", n)
 		}
 	}
 }

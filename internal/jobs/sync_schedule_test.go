@@ -36,7 +36,7 @@ func TestScheduleStoresAiringsForActiveEntries(t *testing.T) {
 	if err := h(context.Background(), schedulePayload(id)); err != nil {
 		t.Fatal(err)
 	}
-	got, err := e.lib.ScheduleEntries(context.Background())
+	got, err := e.lib.ScheduleEntries(context.Background(), time.Now())
 	if err != nil || len(got) != 1 || got[0].ItemID != id || got[0].Season != 2 || got[0].Number != 3 || !got[0].AirsAt.Equal(at) {
 		t.Fatalf("%+v %v", got, err)
 	}
@@ -95,7 +95,7 @@ func TestScheduleNotConfiguredKeepsStoredSchedule(t *testing.T) {
 	if err := h(context.Background(), schedulePayload(id)); err != nil {
 		t.Fatalf("not configured: %v", err)
 	}
-	got, err := e.lib.ScheduleEntries(context.Background())
+	got, err := e.lib.ScheduleEntries(context.Background(), time.Now())
 	if err != nil || len(got) != 1 || got[0].ItemID != id || !got[0].AirsAt.Equal(at) {
 		t.Fatalf("stored schedule = %+v, %v", got, err)
 	}
@@ -112,7 +112,7 @@ func TestSyncItemRefreshesTheSchedule(t *testing.T) {
 	if err := e.run(id); err != nil {
 		t.Fatal(err)
 	}
-	got, err := e.lib.ScheduleEntries(context.Background())
+	got, err := e.lib.ScheduleEntries(context.Background(), time.Now())
 	if err != nil || len(got) != 1 || got[0].ItemID != id {
 		t.Fatalf("%+v %v", got, err)
 	}
