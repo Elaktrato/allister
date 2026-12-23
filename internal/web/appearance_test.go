@@ -233,7 +233,7 @@ func TestAppearanceIsPerUser(t *testing.T) {
 		t.Fatal("test needs a preset that differs from the default")
 	}
 	css := func(c *http.Cookie, v string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest("GET", "/appearance.css?v="+v, nil)
+		r := httptest.NewRequest(http.MethodGet, "/appearance.css?v="+v, nil)
 		if c != nil {
 			r.AddCookie(c)
 		}
@@ -260,7 +260,7 @@ func TestAppearanceIsPerUser(t *testing.T) {
 		}
 	}
 	manifest := func(c *http.Cookie) (string, string) {
-		r := httptest.NewRequest("GET", "/manifest.webmanifest", nil)
+		r := httptest.NewRequest(http.MethodGet, "/manifest.webmanifest", nil)
 		if c != nil {
 			r.AddCookie(c)
 		}
@@ -283,7 +283,7 @@ func TestAppearanceIsPerUser(t *testing.T) {
 		t.Errorf("anonymous manifest: theme %s, want the admin's %s", got, admin)
 	}
 	// an icon follows its viewer too (the ETag is the viewer's version)
-	r := httptest.NewRequest("GET", "/favicon.svg", nil)
+	r := httptest.NewRequest(http.MethodGet, "/favicon.svg", nil)
 	r.AddCookie(c2)
 	sandAccent := appearance.Resolve(appearance.Config{Preset: "sand"}, nil).Colors["accent"]
 	if rec := e.serve(r); rec.Header().Get("ETag") != `"`+v2+`"` || !strings.Contains(rec.Body.String(), sandAccent) {
@@ -370,7 +370,7 @@ func TestAppearanceStylesheetFallsBackToTheAdmins(t *testing.T) {
 	adminCSS := string(appearance.CSS(appearance.Config{Preset: "sand"}, nil))
 	check := func(name string, c *http.Cookie) {
 		t.Helper()
-		r := httptest.NewRequest("GET", "/appearance.css", nil)
+		r := httptest.NewRequest(http.MethodGet, "/appearance.css", nil)
 		r.AddCookie(c)
 		rec := e.serve(r)
 		if rec.Code != 200 || rec.Body.String() != adminCSS {

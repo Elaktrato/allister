@@ -700,6 +700,8 @@ func (c *compiled) compileProgress(st ProgressState) error {
 	case ProgressInProgress:
 		n, f := notStarted(), finished()
 		cl = clause{sql: `NOT (` + n.sql + `) AND NOT (` + f.sql + `)`, args: append(n.args, f.args...)}
+	default:
+		// ProgressAny adds no condition
 	}
 	cl.name = "progress"
 	c.clauses = append(c.clauses, cl)
@@ -778,7 +780,7 @@ func (c *compiled) orderBy(s Sort, lang string) (string, []any, error) {
 		if fd == nil || !fd.Sortable {
 			return "", nil, filterErr(s.Field, "no sortable field of this name in kind %q", c.kind)
 		}
-		col := ""
+		var col string
 		switch fd.Type {
 		case plugin.FieldNumber:
 			col = `f.num`

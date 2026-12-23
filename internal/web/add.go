@@ -147,6 +147,8 @@ func parseProgress(def plugin.ProgressDef, raw string) (float64, string) {
 			return float64(n), ""
 		}
 		return 0, def.Label + " must be a whole number from 0 to 100."
+	default:
+		// counts and pages are whole numbers, parsed below
 	}
 	if n, ok := parseWhole(raw, 12); ok {
 		return float64(n), ""

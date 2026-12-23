@@ -12,16 +12,55 @@ run:
 linters:
   default: none
   enable:
+    - asasalint
+    - asciicheck
+    - bidichk
     - bodyclose
+    - copyloopvar
+    - durationcheck
     - errcheck
+    - errchkjson
+    - errname
     - errorlint
+    - exhaustive
+    - exptostd
+    - fatcontext
+    - gocheckcompilerdirectives
+    - gocritic
     - gosec
     - govet
     - ineffassign
+    - intrange
+    - makezero
+    - mirror
     - misspell
+    - nilnesserr
+    - noctx
+    - nolintlint
+    - nosprintfhostport
+    - predeclared
+    - reassign
+    - recvcheck
     - revive
+    - rowserrcheck
     - staticcheck
+    - thelper
+    - unconvert
     - unused
+    - usestdlibvars
+    - usetesting
+    - wastedassign
+  # Tried and left off on purpose (2026-12), so nobody has to measure again:
+  # sqlclosecheck (rows are closed explicitly before the next statement in a
+  # transaction, which is correct and what the defer rule forbids), nilerr
+  # (restore and import report a bad row and carry on by design), nilnil
+  # (nil, nil means "not found" throughout the library), contextcheck (the
+  # plugin switches are read without a context on purpose), canonicalheader
+  # (htmx's HX-* names are written as htmx spells them), musttag (settings
+  # JSON uses Go field names as its stored format), perfsprint, unparam,
+  # containedctx and embeddedstructfieldcheck (style only); forcetypeassert
+  # (http.DefaultTransport.(*http.Transport) and type switches); dupword (doc
+  # comments name parameters in prose: "of kind kind", "before before").
   settings:
     errcheck:
       exclude-functions:
@@ -75,21 +114,43 @@ linters:
         # "could apply De Morgan's law": a readability preference; the
         # negated forms in this code mirror the rule they implement.
         - -QF1001
+    exhaustive:
+      # An explicit `default:` says "the other values need nothing here";
+      # without one, a new enum value (field type, progress type, status)
+      # fails the lint until each switch over it has been looked at.
+      default-signifies-exhaustive: true
+    gocritic:
+      disabled-checks:
+        # flags every strings.Index used as a slice bound after a -1 check
+        - offBy1
+    thelper:
+      tb:
+        # testing.TB parameters are named t like the *testing.T they stand for
+        name: false
+    nolintlint:
+      # every //nolint names its linter and says why
+      require-explanation: true
+      require-specific: true
   exclusions:
     presets:
       # unchecked Close, Remove/RemoveAll, Flush and fmt.Print*: cleanup in
       # defers and best-effort removal of temporary files
       - std-error-handling
     rules:
-      # Tests: an unchecked setup error surfaces as a failed assertion;
-      # fixtures read and write temporary files and build SQL from constant
-      # table names; sentinel comparisons with == assert that an API returns
-      # the sentinel itself, unwrapped.
+      # Tests: an unchecked setup error (errcheck, errchkjson) surfaces as a
+      # failed assertion; fixtures read and write temporary files and build
+      # SQL from constant table names; sentinel comparisons with == assert
+      # that an API returns the sentinel itself, unwrapped; requests go to
+      # httptest servers the test closes (noctx); gocritic flags deliberate
+      # odd fixtures (keys with spaces, appends to copies).
       - path: _test\.go
         linters:
           - errcheck
+          - errchkjson
           - errorlint
+          - gocritic
           - gosec
+          - noctx
       # Every request-derived value (URL path, search query) is logged with
       # %q, which escapes newlines and control characters; gosec's taint
       # analysis (G706) does not look at the verb.

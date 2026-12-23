@@ -254,7 +254,7 @@ func TestPersonPageOrderIsDeterministicByTitle(t *testing.T) {
 		e.withCast(t, id, anilist.CastMember{Character: pperson("c1", "Hero", "", ""), Actor: &va})
 	}
 	path := e.personPath(t, "v1")
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		body := e.get(path).Body.String()
 		ia, ib, ic := strings.Index(body, "Alpha"), strings.Index(body, "bravo"), strings.Index(body, "charlie")
 		if !(ia > 0 && ia < ib && ib < ic) {

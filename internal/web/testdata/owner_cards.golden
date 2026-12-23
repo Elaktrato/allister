@@ -230,7 +230,6 @@
           <button type="submit" class="inline-flex min-h-11 min-w-11 items-center justify-center rounded bg-slate-800/80 px-2 py-0.5 text-sm hover:bg-slate-700 focus:outline-none sm:min-h-0 sm:min-w-0 focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label="Add one episode to Solo Show">+1</button>
         </form>
         
-        
       </span>
     </div>
   </div>
@@ -258,7 +257,6 @@
           <input type="hidden" name="view" value="cards">
           <button type="submit" class="inline-flex min-h-11 min-w-11 items-center justify-center rounded bg-slate-800/80 px-2 py-0.5 text-sm hover:bg-slate-700 focus:outline-none sm:min-h-0 sm:min-w-0 focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label="Add one episode to Show 3Saga">+1</button>
         </form>
-        
         
       </span>
     </div>
@@ -288,7 +286,6 @@
           <button type="submit" class="inline-flex min-h-11 min-w-11 items-center justify-center rounded bg-slate-800/80 px-2 py-0.5 text-sm hover:bg-slate-700 focus:outline-none sm:min-h-0 sm:min-w-0 focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label="Add one episode to Show 2Saga">+1</button>
         </form>
         
-        
       </span>
     </div>
   </div>
@@ -316,7 +313,6 @@
           <input type="hidden" name="view" value="cards">
           <button type="submit" class="inline-flex min-h-11 min-w-11 items-center justify-center rounded bg-slate-800/80 px-2 py-0.5 text-sm hover:bg-slate-700 focus:outline-none sm:min-h-0 sm:min-w-0 focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label="Add one episode to Show 1Saga">+1</button>
         </form>
-        
         
       </span>
     </div>

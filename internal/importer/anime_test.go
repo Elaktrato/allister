@@ -297,6 +297,9 @@ func (e *env) outcomes(id int64) map[string]string {
 		rows.Scan(&k, &v)
 		m[k] = v
 	}
+	if err := rows.Err(); err != nil {
+		e.t.Fatal(err)
+	}
 	return m
 }
 
@@ -539,13 +542,24 @@ func TestImportAdjustsRowsInsteadOfLosingThem(t *testing.T) {
 		t.Fatalf("report: %+v", r)
 	}
 	var msgs []string
-	rows, _ := e.d.Query(`SELECT message FROM import_rows WHERE import_id=? ORDER BY seq`, id)
+	rows, err := e.d.Query(`SELECT message FROM import_rows WHERE import_id=? ORDER BY seq`, id)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for rows.Next() {
 		var m string
-		rows.Scan(&m)
+		if err := rows.Scan(&m); err != nil {
+			t.Fatal(err)
+		}
 		msgs = append(msgs, m)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	rows.Close()
+	if len(msgs) != 3 {
+		t.Fatalf("messages = %q, want 3", msgs)
+	}
 	if !strings.Contains(msgs[0], "progress clamped to 12") || !strings.Contains(msgs[1], "dates dropped") || msgs[2] != "" {
 		t.Errorf("messages = %q", msgs)
 	}
@@ -847,7 +861,7 @@ func TestSubmitAfterReconcileIsRaceSafe(t *testing.T) {
 		}()
 	}
 	// readers reconciling at the same time must not fail a freshly submitted import
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		e.im.Latest(context.Background(), 1)
 	}
 	wg.Wait()

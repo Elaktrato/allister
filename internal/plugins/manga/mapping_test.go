@@ -162,3 +162,16 @@ func TestMangaKeepsSequels(t *testing.T) {
 		t.Fatalf("relation kinds = %v", kinds)
 	}
 }
+
+// TestCreditsCarryStaffIDAndDropThoseWithout: a credit's person keeps the
+// staff id; a staff member without an id is dropped, since the library cannot
+// store a credit person without one.
+func TestCreditsCarryStaffIDAndDropThoseWithout(t *testing.T) {
+	c := Credits([]anilist.StaffMember{
+		{ID: "", Role: "Story", Name: "No Id"},
+		{ID: "7", Role: "Art", Name: "Has Id"},
+	})
+	if len(c) != 1 || c[0].Person.ID != "7" || c[0].Person.Name != "Has Id" {
+		t.Fatalf("%+v", c)
+	}
+}

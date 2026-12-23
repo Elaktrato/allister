@@ -317,7 +317,7 @@ func TestBackupRoundTripsAllPluginsIncludingDisabled(t *testing.T) {
 		t.Fatal(err)
 	}
 	// more than one batch
-	for i := 0; i < 450; i++ {
+	for i := range 450 {
 		a.book(fmt.Sprint("bulk", i), "", nil)
 	}
 	data := a.archive()
@@ -896,7 +896,7 @@ func TestBackupRejectsOversizedArchive(t *testing.T) {
 	t.Run("too many entries", func(t *testing.T) {
 		e := newEnv(t)
 		entries := []entry{{name: "backup.json", body: jsonOf(t, bookItem("1"))}}
-		for i := 0; i < 10; i++ {
+		for i := range 10 {
 			entries = append(entries, entry{name: fmt.Sprintf("covers/f%d.png", i), body: pngBytes(1)})
 		}
 		_, err := e.restore(zipOf(t, entries...), Limits{MaxEntries: 10}, nil)
@@ -934,7 +934,7 @@ func TestBackupRestoreStopsOnCancel(t *testing.T) {
 func TestBackupReportListsAreCapped(t *testing.T) {
 	e := newEnv(t)
 	var items []any
-	for i := 0; i < 250; i++ {
+	for i := range 250 {
 		it := bookItem(fmt.Sprint(i))
 		it.PluginID = "nope"
 		items = append(items, it)
@@ -947,7 +947,7 @@ func TestBackupReportListsAreCapped(t *testing.T) {
 
 func TestBackupWriteStopsOnWriteError(t *testing.T) {
 	e := newEnv(t)
-	for i := 0; i < 300; i++ {
+	for i := range 300 {
 		e.book(fmt.Sprint(i), "", nil)
 	}
 	boom := errors.New("client gone")
@@ -1009,6 +1009,9 @@ func (e *env) seriesTitles() []string {
 			e.t.Fatal(err)
 		}
 		out = append(out, s)
+	}
+	if err := rows.Err(); err != nil {
+		e.t.Fatal(err)
 	}
 	return out
 }
@@ -1092,7 +1095,7 @@ func TestRestoreSeriesNotesAreBounded(t *testing.T) {
 	b := newEnv(t)
 	b.book("5", "", &library.Entry{Status: library.Planned})
 	var parts []string
-	for i := 0; i < 40; i++ {
+	for i := range 40 {
 		parts = append(parts, "gone"+strings.Repeat("x", 80)+fmt.Sprint(i))
 	}
 	parts = append(parts, "5")

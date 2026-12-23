@@ -154,6 +154,7 @@ func TestListScoreZeroAndRated(t *testing.T) {
 }
 
 func newEnvWithRated(t *testing.T, r int) *env {
+	t.Helper()
 	e := newEnv(t)
 	id := e.addEntry(t, anilist.AniList, "1", nil, library.Completed, 0)
 	if err := upsertEntry(context.Background(), e.lib, listEntry{ItemID: id, Status: library.Completed, Rating: &r}); err != nil {
@@ -211,7 +212,7 @@ func TestEmptyListShowsHint(t *testing.T) {
 func TestListPagination(t *testing.T) {
 	e := newEnv(t)
 	pagesMode(t, e)
-	for i := 0; i < 101; i++ {
+	for i := range 101 {
 		st := library.Active
 		if i >= 90 {
 			st = library.Dropped
@@ -244,7 +245,7 @@ func TestListPagination(t *testing.T) {
 	// 101 rows of one status paginate with the filter in links
 	e2 := newEnv(t)
 	pagesMode(t, e2)
-	for i := 0; i < 101; i++ {
+	for i := range 101 {
 		e2.addEntry(t, anilist.AniList, fmt.Sprint(i+1), nil, library.Active, 0)
 	}
 	f := e2.get("/anime?status=active&view=table").Body.String()
@@ -591,7 +592,7 @@ func TestMalformedReturnDoesNotPanic(t *testing.T) {
 func TestListPageParamClamping(t *testing.T) {
 	e := newEnv(t)
 	pagesMode(t, e)
-	for i := 0; i < 101; i++ {
+	for i := range 101 {
 		e.addEntry(t, anilist.AniList, fmt.Sprint(i+1), nil, library.Active, 0)
 	}
 	for q, want := range map[string]string{
@@ -890,7 +891,7 @@ func TestListKindSwitchOnlyForMultiKindPlugins(t *testing.T) {
 func TestListPaginationViaLibrary(t *testing.T) {
 	e := newFixtureEnv(t)
 	pagesMode(t, e.env)
-	for i := 0; i < 101; i++ {
+	for i := range 101 {
 		st := library.Active
 		if i >= 90 {
 			st = library.Dropped

@@ -25,11 +25,13 @@ func TestProfilesMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	if v, err := goose.GetDBVersion(d); err != nil || v != latestVersion || latestVersion != 35 {
+	if v, err := goose.GetDBVersion(d); err != nil || v != latestVersion || latestVersion != 36 {
 		t.Fatalf("version = %d, %v", v, err)
 	}
 	added := map[string][]string{"users": {"profile_accounts", "profile_link_hash", "profile_link_token"}}
-	compareDumps(t, before, dumpTables(t, d, added))
+	after := dumpTables(t, d, added)
+	delete(after, "notified_returns") // 00036, empty
+	compareDumps(t, before, after)
 	if n := rowCount(t, d, `SELECT count(*) FROM users`); n < 2 {
 		t.Fatalf("only %d users in the seeded database", n)
 	}

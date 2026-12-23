@@ -296,8 +296,10 @@ func (s *server) parseStatsQuery(r *http.Request, now time.Time, scope []statsKi
 			q.Period = "custom"
 		}
 	}
-	// the presets are UTC calendar ranges, like finished dates and the heatmap
-	today := dayOf(now)
+	// the presets are calendar ranges of today in the configured time zone,
+	// like home, goals and the year review (finished dates are calendar days)
+	ly, lm, ld := now.In(s.location(r.Context())).Date()
+	today := time.Date(ly, lm, ld, 0, 0, 0, 0, time.UTC)
 	switch q.Period {
 	case "custom":
 		q.From, q.To = from, to
@@ -915,11 +917,11 @@ func (s *server) fillStatsPage(ctx context.Context, v *statsPage, q statsQuery, 
 	case hasContent:
 		v.AnyEntries = true
 	case statsNarrows(q):
-		any, err := s.statsAnyEntries(ctx, scope)
+		anyEntries, err := s.statsAnyEntries(ctx, scope)
 		if err != nil {
 			return err
 		}
-		v.AnyEntries = any
+		v.AnyEntries = anyEntries
 	}
 	if v.Empty {
 		return nil

@@ -118,7 +118,7 @@ func TestAppearanceRefusesCrossOrigin(t *testing.T) {
 		for k, v := range paletteForm(midnight()) {
 			form[k] = v
 		}
-		req := httptest.NewRequest("POST", path, strings.NewReader(form.Encode()))
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("Sec-Fetch-Site", "cross-site")
 		rec := httptest.NewRecorder()

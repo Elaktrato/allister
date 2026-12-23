@@ -41,7 +41,7 @@ func NextRun(cfg settings.BackupConfig, last, now time.Time, loc *time.Location)
 			break
 		}
 	}
-	for off := 0; off <= 8; off++ {
+	for off := range 9 {
 		if t, ok := slot(off); ok && t.After(now) {
 			return t, true
 		}

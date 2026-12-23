@@ -71,13 +71,14 @@ func (l *Library) Duplicates(ctx context.Context, pluginID string) ([]DuplicateP
 		return nil, err
 	}
 	// the unary + keeps b off the (user_id, plugin_id, kind) index: b is
-	// reached by its id from y, not scanned once per external id
+	// reached by its id from y, not scanned once per external id. An empty
+	// value (never saved today, but possible in older rows) matches nothing.
 	if err := l.scanRows(ctx, `SELECT x.item_id, y.item_id, x.type
 FROM external_ids x
 JOIN external_ids y ON y.type = x.type AND y.value = x.value AND y.item_id > x.item_id
 JOIN items a ON a.id = x.item_id
 JOIN items b ON b.id = y.item_id
-WHERE a.user_id = ?2 AND +b.user_id = ?2 AND a.plugin_id = ?1 AND b.plugin_id = ?1 AND a.kind = b.kind
+WHERE x.value <> '' AND a.user_id = ?2 AND +b.user_id = ?2 AND a.plugin_id = ?1 AND b.plugin_id = ?1 AND a.kind = b.kind
   AND (EXISTS (SELECT 1 FROM entries WHERE item_id = a.id) OR EXISTS (SELECT 1 FROM entries WHERE item_id = b.id))
 ORDER BY x.type, x.item_id, y.item_id`, []any{pluginID, l.userID},
 		func(r *sql.Rows) error {
@@ -193,8 +194,9 @@ WHERE i.user_id = ? AND i.plugin_id = ? ORDER BY t.rowid`, []any{l.userID, plugi
 }
 
 // DismissDuplicate hides a pair from Duplicates for good. Either order; a
-// second dismissal is a no-op; the same id twice is ErrInvalid, an unknown
-// item (or another user's) errUnknownItem (ErrInvalid and ErrNoEntry).
+// second dismissal is a no-op; the same id twice or items of another plugin
+// or kind (never a pair Duplicates lists) are ErrInvalid, an unknown item (or
+// another user's) errUnknownItem (ErrInvalid and ErrNoEntry).
 func (l *Library) DismissDuplicate(ctx context.Context, a, b int64) error {
 	if a == b {
 		return invalid("an item is not a duplicate of itself")
@@ -202,12 +204,16 @@ func (l *Library) DismissDuplicate(ctx context.Context, a, b int64) error {
 	if a > b {
 		a, b = b, a
 	}
-	var n int
-	if err := l.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM items WHERE id IN (?, ?) AND user_id = ?`, a, b, l.userID).Scan(&n); err != nil {
+	var n, kinds int
+	if err := l.db.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(DISTINCT plugin_id || char(0) || kind) FROM items WHERE id IN (?, ?) AND user_id = ?`,
+		a, b, l.userID).Scan(&n, &kinds); err != nil {
 		return err
 	}
 	if n != 2 {
 		return errUnknownItem
+	}
+	if kinds != 1 {
+		return invalid("only items of the same kind can be duplicates")
 	}
 	_, err := l.db.ExecContext(ctx, `INSERT OR IGNORE INTO dismissed_duplicates(item_a, item_b, dismissed_at)
 VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%SZ','now'))`, a, b)

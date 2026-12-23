@@ -35,7 +35,7 @@ const icsLayout = "20060102T150405Z"
 // getCalendar serves the iCalendar feed.
 func (s *server) getCalendar(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	rows, err := s.libFor(ctx).ScheduleEntries(ctx)
+	rows, err := s.libFor(ctx).ScheduleEntries(ctx, s.now())
 	if err == nil {
 		rows, err = s.visibleSchedule(ctx, rows)
 	}
@@ -198,11 +198,11 @@ func icsText(s string) string {
 // multi-byte characters are never split; continuation lines start with one
 // space.
 func foldICS(b *strings.Builder, line string) {
-	const max = 75
+	const limit = 75
 	width := 0
 	for _, r := range line {
 		w := len(string(r))
-		if width+w > max {
+		if width+w > limit {
 			b.WriteString("\r\n ")
 			width = 1
 		}
