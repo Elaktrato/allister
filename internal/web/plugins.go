@@ -5,11 +5,14 @@ import (
 	"errors"
 	"html/template"
 	"log"
+	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 
 	"github.com/allister/allister/internal/library"
+	"github.com/allister/allister/internal/netguard"
 	"github.com/allister/allister/internal/plugin"
 )
 
@@ -208,6 +211,9 @@ type navView struct {
 	Settings navItem
 	// LogOut offers the Log out button: password mode with a session.
 	LogOut bool
+	// OpenWarning: the instance is open and this request did not come from
+	// loopback or the local network (see openExposed).
+	OpenWarning bool
 }
 
 // Current is the label of the active row ("" when none is): the compact
@@ -275,7 +281,32 @@ func (s *server) navItems(r *http.Request) navView {
 	v.Calendar = navItem{Label: "Calendar", Href: "/calendar", Active: underPrefix(r.URL.Path, "/calendar")}
 	v.Settings = navItem{Label: "Settings", Href: "/settings", Active: underPrefix(r.URL.Path, "/settings")}
 	v.LogOut = hasSession(r)
+	v.OpenWarning = s.openExposed(r)
 	return v
+}
+
+// openExposed reports whether r reached an open instance (no password, no
+// accounts) from outside the local network: its connection comes from a
+// public address (netguard.Public), or it carries proxy headers (a reverse proxy usually means
+// Allister is published). Then anyone who can reach the page can use
+// Allister, including turning on Accounts as its admin (threat model T3), and
+// the sidebar says so. Without an access store there is no lock to offer.
+func (s *server) openExposed(r *http.Request) bool {
+	if s.deps.Access == nil || s.locked(r) {
+		return false
+	}
+	if r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("Forwarded") != "" {
+		return true
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	a, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	return netguard.Public(a.WithZone(""))
 }
 
 func underPrefix(path, prefix string) bool {
