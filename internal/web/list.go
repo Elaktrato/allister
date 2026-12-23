@@ -261,7 +261,7 @@ func parseListQuery(m plugin.Manifest, q url.Values) listQuery {
 	default:
 		lq.Rejected = append(lq.Rejected, "view")
 	}
-	kd, _ := kindDef(m, lq.Kind)
+	kd, _ := m.Kind(lq.Kind)
 	var rejected []string
 	lq.Filters, rejected = parseFilters(kd, withoutLengthParams(q))
 	lq.Rejected = append(lq.Rejected, rejected...)
@@ -314,6 +314,8 @@ func coreSort(key string) bool {
 	switch library.SortKind(key) {
 	case library.SortUpdated, library.SortTitle, library.SortRating, library.SortProgress:
 		return true
+	default:
+		// a field sort is not a core sort
 	}
 	return false
 }
@@ -365,7 +367,7 @@ func primaryTrack(k plugin.KindDef, keys []string) (plugin.ProgressDef, bool) {
 // row builder: the list page and the +1 response both render its result
 // with list_row.
 func (s *server) rowView(m plugin.Manifest, row library.Row, ret string, cols []listColumn) rowView {
-	k, ok := kindDef(m, row.Item.Kind)
+	k, ok := m.Kind(row.Item.Kind)
 	if !ok {
 		k = m.Kinds[0]
 	}
@@ -378,7 +380,7 @@ func (s *server) rowView(m plugin.Manifest, row library.Row, ret string, cols []
 		PartialSync: row.Flags.PartialSync, Unmatched: row.Flags.Unmatched, UnmatchedHint: unmatchedRowHint(m),
 		Return: ret, IncrementURL: "/list/" + id + "/increment", RemoveURL: "/list/" + id + "/remove",
 		EditURL:       "/list/" + id + "/edit?" + url.Values{"return": {ret}}.Encode(),
-		RemoveConfirm: "Remove this " + lowerFirst(k.Label) + " and all its saved details from your list?",
+		RemoveConfirm: removeConfirm(k),
 	}
 	if v.Title == "" {
 		v.Title = "(untitled)"
@@ -481,7 +483,7 @@ func (s *server) listLibraryQuery(ctx context.Context, m plugin.Manifest, k plug
 // buildList loads the list page of a plugin for a parsed query.
 func (s *server) buildList(r *http.Request, m plugin.Manifest, lq listQuery) (listView, error) {
 	ctx := r.Context()
-	k, _ := kindDef(m, lq.Kind)
+	k, _ := m.Kind(lq.Kind)
 	has, err := s.libFor(ctx).HasSeries(ctx, m.ID)
 	if err != nil {
 		return listView{}, err
@@ -779,7 +781,7 @@ func seriesTabURL(pluginID, status, view, q, sort string, page int) string {
 // sort by title or last update. Entry filters do not apply to series.
 func (s *server) buildSeriesTab(r *http.Request, m plugin.Manifest, lq listQuery) (listView, error) {
 	ctx := r.Context()
-	k, _ := kindDef(m, lq.Kind)
+	k, _ := m.Kind(lq.Kind)
 	sort := ""
 	if lq.Filters.Sort == string(library.SortTitle) {
 		sort = "title"
@@ -818,12 +820,12 @@ func (s *server) buildSeriesTab(r *http.Request, m plugin.Manifest, lq listQuery
 		return listView{}, err
 	}
 	for _, row := range pg.Rows {
-		sk, ok := kindDef(m, row.Series.Kind)
+		sk, ok := m.Kind(row.Series.Kind)
 		if !ok {
 			sk = k
 		}
 		rv := seriesRowView{Title: row.Series.Title, Href: seriesURL(m.ID, row.Series.UID), Cover: covers.Src(row.Cover),
-			PartsURL: seriesURL(m.ID, row.Series.UID) + "/parts", Progress: strconv.Itoa(row.Completed) + "/" + strconv.Itoa(row.PartsTotal),
+			PartsURL: seriesURL(m.ID, row.Series.UID) + "/parts", Progress: seriesProgress(row.Completed, row.PartsTotal),
 			Status: statusLabel(sk, row.Status), StatusKey: string(row.Status), BarPct: -1}
 		if row.PartsTotal > 0 {
 			rv.BarPct = min(row.Completed*100/row.PartsTotal, 100)

@@ -142,7 +142,7 @@ func newRunnersEnv(t *testing.T) *runnersEnv {
 
 // dirUploader is an Uploader that names its folder and user as its target
 // and records nothing (its runners have no target enabled).
-type dirUploader struct {
+type dirUploader struct { //nolint:errname // a fake Uploader that names its target through the error it returns
 	dir  string
 	user int64
 }

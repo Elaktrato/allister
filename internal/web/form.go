@@ -82,7 +82,7 @@ func safeReturn(raw, pluginID string) string {
 			return def
 		}
 	}
-	for i := 0; i < len(raw); i++ {
+	for i := range len(raw) {
 		if raw[i] <= ' ' || raw[i] == 0x7f {
 			return def
 		}

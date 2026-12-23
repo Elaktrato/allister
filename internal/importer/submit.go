@@ -81,7 +81,7 @@ func (r *Runner) submitMode(ctx context.Context, userID int64, pluginID, importe
 		}
 		return 0, fmt.Errorf("import: %w", err)
 	}
-	filename = truncate(filepath.Base(strings.ReplaceAll(filename, `\`, "/")), maxFilenameRunes)
+	filename = plugin.TruncateRunes(filepath.Base(strings.ReplaceAll(filename, `\`, "/")), maxFilenameRunes)
 	return r.finishSubmit(ctx, userID, ref, plugin.SingleLine(filename, maxFilenameRunes), res, mode)
 }
 

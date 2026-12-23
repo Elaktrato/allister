@@ -242,7 +242,7 @@ func (s *server) itemView(ctx context.Context, li *loadedItem) (itemView, error)
 // the trailer link needs https.
 func extrasView(k plugin.KindDef, d plugin.ItemData) (string, *trailerView) {
 	local := func(ref string) string {
-		if isRemoteCover(ref) {
+		if covers.IsRemote(ref) {
 			return ""
 		}
 		return covers.Src(ref)
@@ -393,6 +393,8 @@ func fmtProgress(def plugin.ProgressDef, v float64, fields map[string]plugin.Fie
 		return fmtNum(v) + "%"
 	case plugin.Duration:
 		return fmtDuration(v)
+	default:
+		// counts and pages are plain numbers
 	}
 	out := fmtNum(v)
 	if def.TotalField != "" {
@@ -515,7 +517,7 @@ func (s *server) section(ctx context.Context, li *loadedItem, sec plugin.Section
 		}
 		return sv, len(sv.Info) > 0 || len(sv.Links) > 0
 	case plugin.SectionText:
-		fd, ok := fieldDef(k, sec.Field)
+		fd, ok := k.Field(sec.Field)
 		if !ok {
 			return sv, false
 		}
@@ -604,18 +606,6 @@ func (s *server) section(ctx context.Context, li *loadedItem, sec plugin.Section
 		return sv, len(sv.Links) > 0
 	}
 	return sv, false
-}
-
-func fieldDef(k plugin.KindDef, key string) (plugin.FieldDef, bool) {
-	if key == "" {
-		return plugin.FieldDef{}, false
-	}
-	for _, fd := range k.Fields {
-		if fd.Key == key {
-			return fd, true
-		}
-	}
-	return plugin.FieldDef{}, false
 }
 
 func orDefault(s, def string) string {

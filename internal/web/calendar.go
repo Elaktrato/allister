@@ -59,7 +59,7 @@ func (s *server) getCalendar(w http.ResponseWriter, r *http.Request) {
 		if !ok || !sourceSchedules(m, row.Source) {
 			continue
 		}
-		k, ok := kindDef(m, row.Kind)
+		k, ok := m.Kind(row.Kind)
 		if !ok {
 			continue
 		}
@@ -198,11 +198,11 @@ func icsText(s string) string {
 // multi-byte characters are never split; continuation lines start with one
 // space.
 func foldICS(b *strings.Builder, line string) {
-	const max = 75
+	const limit = 75
 	width := 0
 	for _, r := range line {
 		w := len(string(r))
-		if width+w > max {
+		if width+w > limit {
 			b.WriteString("\r\n ")
 			width = 1
 		}

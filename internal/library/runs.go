@@ -284,7 +284,8 @@ func (l *Library) StartRun(ctx context.Context, itemID int64, today time.Time) (
 	if err != nil {
 		return Run{}, fmt.Errorf("start run: %w", err)
 	}
-	if err := insertEvent(ctx, tx, itemID, runID, eventStatus, "", nil, nil, string(Completed), string(Active), OriginManual); err != nil {
+	events := eventLog{tx: tx, itemID: itemID, runID: runID, origin: OriginManual}
+	if err := events.status(ctx, Completed, Active); err != nil {
 		return Run{}, err
 	}
 	if err := refreshDisplayRun(ctx, tx, itemID); err != nil {
@@ -340,8 +341,8 @@ func nullDay(t *time.Time) any {
 // (any run but the latest, even when it is the display run because the
 // latest is a dropped repeat) can only be completed or dropped; the latest
 // run takes any status. Status and rating
-// changes are logged as manual events on that run, and the display run is
-// recomputed. A stale id (or another user's run) is ErrNoRun.
+// changes are logged as manual events on that run, the display run is
+// recomputed and the entry's updated_at is set. A stale id (or another user's run) is ErrNoRun.
 func (l *Library) UpdateRun(ctx context.Context, runID int64, u RunUpdate) error {
 	if err := validateRunUpdate(u); err != nil {
 		return err
@@ -378,8 +379,9 @@ func (l *Library) UpdateRun(ctx context.Context, runID int64, u RunUpdate) error
 		updated_at = `+nowSQL+` WHERE id = ?`, string(u.Status), newRating, u.Review, nullDay(u.StartedOn), nullDay(u.FinishedOn), runID); err != nil {
 		return fmt.Errorf("update run: %w", err)
 	}
+	events := eventLog{tx: tx, itemID: itemID, runID: runID, origin: OriginManual}
 	if Status(status) != u.Status {
-		if err := insertEvent(ctx, tx, itemID, runID, eventStatus, "", nil, nil, status, string(u.Status), OriginManual); err != nil {
+		if err := events.status(ctx, Status(status), u.Status); err != nil {
 			return err
 		}
 	}
@@ -389,11 +391,14 @@ func (l *Library) UpdateRun(ctx context.Context, runID int64, u RunUpdate) error
 		oldRating = &r
 	}
 	if !sameRating(oldRating, u.Rating) {
-		if err := insertEvent(ctx, tx, itemID, runID, eventRating, "", ratingNum(oldRating), ratingNum(u.Rating), "", "", OriginManual); err != nil {
+		if err := events.rating(ctx, oldRating, u.Rating); err != nil {
 			return err
 		}
 	}
 	if err := refreshDisplayRun(ctx, tx, itemID); err != nil {
+		return err
+	}
+	if err := touchEntry(ctx, tx, itemID); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -403,7 +408,8 @@ func (l *Library) UpdateRun(ctx context.Context, runID int64, u RunUpdate) error
 }
 
 // DeleteRun deletes a run with its progress and unit notes; the later runs
-// renumber densely and the display run is recomputed. Its events stay (past
+// renumber densely, the display run is recomputed and the entry's
+// updated_at is set. Its events stay (past
 // activity never changes) without a run. Deleting the entry's only run is
 // refused (ErrInvalid: that is removing the entry); a stale id (or another
 // user's run) is ErrNoRun.
@@ -458,8 +464,21 @@ func (l *Library) DeleteRun(ctx context.Context, runID int64) error {
 	if err := refreshDisplayRun(ctx, tx, itemID); err != nil {
 		return err
 	}
+	if err := touchEntry(ctx, tx, itemID); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("delete run: %w", err)
+	}
+	return nil
+}
+
+// touchEntry sets the entry's updated_at: a change to any of its runs is a
+// change to the entry, also when the run is not the display run (whose own
+// updated_at the entry_state view already takes into account).
+func touchEntry(ctx context.Context, tx *sql.Tx, itemID int64) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE `+tableEntries+` SET updated_at = `+nowSQL+` WHERE item_id = ?`, itemID); err != nil {
+		return fmt.Errorf("touch entry: %w", err)
 	}
 	return nil
 }

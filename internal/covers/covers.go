@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -45,13 +44,20 @@ var extensions = map[string]string{
 	"image/avif": ".avif",
 }
 
+// IsRemote reports whether a stored image value is a remote URL, not the
+// name of a downloaded file.
+func IsRemote(s string) bool {
+	l := strings.ToLower(s)
+	return strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://")
+}
+
 // Src returns the URL to use in templates for a stored image value: remote
 // URLs unchanged, "" for empty, otherwise /covers/<escaped name>.
 func Src(path string) string {
 	if path == "" {
 		return ""
 	}
-	if strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
+	if IsRemote(path) {
 		return path
 	}
 	return "/covers/" + url.PathEscape(path)
@@ -67,7 +73,9 @@ func Src(path string) string {
 var downloadURL = regexp.MustCompile(`(?i)^https?://[^/?#@\s]+(?:[/?#].*)?$`)
 
 // Download fetches an image over http(s) into dir and returns its file name
-// (sha256 of the content plus an extension from Content-Type). A nil hc means
+// (sha256 of the content plus an extension from the sniffed content, see
+// sniffImage; the Content-Type header is ignored). Content that is not a
+// jpeg, png, webp, gif or avif image is ErrNotImage. A nil hc means
 // the default client: a 20s timeout, and connections (redirects included) only
 // to public addresses, so a typed URL cannot reach loopback or the local
 // network (ErrNotPublic). Content over MaxImageBytes is ErrTooLarge. No
@@ -96,15 +104,10 @@ func Download(ctx context.Context, hc *http.Client, dir, rawURL string) (string,
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return "", fmt.Errorf("download cover: %s returned status %d", rawURL, resp.StatusCode)
 	}
-	mt, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	if err != nil {
-		return "", fmt.Errorf("download cover: bad content type %q: %w", resp.Header.Get("Content-Type"), err)
-	}
-	ext, ok := extensions[strings.ToLower(mt)]
-	if !ok {
-		return "", fmt.Errorf("download cover: unsupported content type %q", mt)
-	}
-	name, err := writeHashed(dir, resp.Body, MaxImageBytes, func([]byte) (string, error) { return ext, nil })
+	// the type comes from the content, never the Content-Type header: a
+	// server can mislabel a file (an HTML error page as image/jpeg, an image
+	// as application/octet-stream)
+	name, err := writeHashed(dir, resp.Body, MaxImageBytes, sniffImage)
 	if err != nil {
 		return "", fmt.Errorf("download cover: %w", err)
 	}
@@ -153,27 +156,31 @@ func Save(dir string, r io.Reader) (string, error) {
 // A downloaded cover's remote URL is not retained, so refusing its file
 // would lose the cover.
 func SaveRestored(dir string, r io.Reader) (string, error) {
-	name, err := writeHashed(dir, r, MaxUploadBytes, func(head []byte) (string, error) {
-		if ext, ok := uploadTypes[http.DetectContentType(head)]; ok {
-			return ext, nil
-		}
-		if isAVIF(head) {
-			return ".avif", nil
-		}
-		return "", ErrNotImage
-	})
+	name, err := writeHashed(dir, r, MaxUploadBytes, sniffImage)
 	if err != nil {
 		return "", fmt.Errorf("save restored cover: %w", err)
 	}
 	return name, nil
 }
 
-// isAVIF reports whether head starts with an ISO-BMFF ftyp box whose major
+// sniffImage returns the extension of the image head starts: the sniffed
+// types of Save plus AVIF (IsAVIF), or ErrNotImage.
+func sniffImage(head []byte) (string, error) {
+	if ext, ok := uploadTypes[http.DetectContentType(head)]; ok {
+		return ext, nil
+	}
+	if IsAVIF(head) {
+		return ".avif", nil
+	}
+	return "", ErrNotImage
+}
+
+// IsAVIF reports whether head starts with an ISO-BMFF ftyp box whose major
 // brand or any compatible brand is avif (still image) or avis (image
 // sequence): files branded mif1 or miaf (HEIF/MIAF containers) carry avif
 // only as a compatible brand. The brand list is read within the box's size,
 // clamped to len(head): a box may claim to be larger than the bytes sniffed.
-func isAVIF(head []byte) bool {
+func IsAVIF(head []byte) bool {
 	if len(head) < 12 || string(head[4:8]) != "ftyp" {
 		return false
 	}

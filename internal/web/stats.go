@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
@@ -242,202 +243,95 @@ func dayOf(t time.Time) time.Time {
 }
 
 // parseStatsQuery reads and validates every parameter of a /stats request.
-func (s *server) parseStatsQuery(r *http.Request, now time.Time, scope []statsKind) statsQuery {
-	q := statsQuery{Media: statsAll, Period: statsAll}
-	vals, err := url.ParseQuery(r.URL.RawQuery) // keeps the readable pairs
+func (s *server) parseStatsQuery(req *http.Request, now time.Time, scope []statsKind) statsQuery {
+	q := statsQuery{Media: statsAll}
+	vals, err := url.ParseQuery(req.URL.RawQuery) // keeps the readable pairs
 	if err != nil {
 		q.Notices = append(q.Notices, "(unreadable parameter)")
 	}
-	params := filterParams(vals)
-	rejected := map[string]bool{}
-	reject := func(key string) { rejected[key] = true }
-	// first returns the one value of a parameter; repeated values are refused.
-	first := func(key string) (string, bool) {
-		v := params[key]
-		switch len(v) {
-		case 0:
-			return "", false
-		case 1:
-			return v[0], true
-		}
-		reject(key)
-		return v[0], true
-	}
-
-	if raw, ok := first("media"); ok {
+	r := newParamReader(vals)
+	if raw, ok := r.one("media"); ok {
 		if media, valid := statsMedia(scope, raw); valid {
 			q.Media = media
 		} else {
-			reject("media")
+			r.reject("media")
 		}
 	}
-	periodRaw, hasPeriod := first("period")
-	switch {
-	case !hasPeriod || periodRaw == "":
-		q.Period = statsAll
-	case periodRaw == statsAll || periodRaw == "year" || periodRaw == "12m" || periodRaw == "custom":
-		q.Period = periodRaw
-	default:
-		reject("period")
-	}
-	fromRaw, hasFrom := first("from")
-	toRaw, hasTo := first("to")
-	from, fromOK := parseStatsDay(fromRaw)
-	to, toOK := parseStatsDay(toRaw)
-	if hasFrom && !fromOK {
-		reject("from")
-	}
-	if hasTo && !toOK {
-		reject("to")
-	}
-	// a present date implies a custom range when no period was named
-	if !hasPeriod || periodRaw == "" {
-		if hasFrom || hasTo {
-			q.Period = "custom"
-		}
-	}
-	// the presets are UTC calendar ranges, like finished dates and the heatmap
-	today := dayOf(now)
-	switch q.Period {
-	case "custom":
-		q.From, q.To = from, to
-		if q.From != nil && q.To != nil && q.From.After(*q.To) {
-			reject("from")
-			reject("to")
-			q.From, q.To = nil, nil
-		}
-	case "year":
-		q.From = timePtr(time.Date(today.Year(), time.January, 1, 0, 0, 0, 0, time.UTC))
-		q.To = timePtr(time.Date(today.Year(), time.December, 31, 0, 0, 0, 0, time.UTC))
-	case "12m":
-		firstOfMonth := time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, time.UTC)
-		q.From = timePtr(firstOfMonth.AddDate(0, -11, 0))
-		q.To = timePtr(firstOfMonth.AddDate(0, 1, 0).AddDate(0, 0, -1))
-	}
-
-	if raw, ok := first("status"); ok {
-		if slices.Contains(library.Statuses(), library.Status(raw)) {
-			st := library.Status(raw)
+	// the presets are calendar ranges of today in the configured time zone,
+	// like home, goals and the year review (finished dates are calendar days)
+	ly, lm, ld := now.In(s.location(req.Context())).Date()
+	today := time.Date(ly, lm, ld, 0, 0, 0, 0, time.UTC)
+	q.Period, q.From, q.To = parseStatsPeriod(r, today)
+	if raw, ok := r.one("status"); ok {
+		if st := library.Status(raw); slices.Contains(library.Statuses(), st) {
 			q.Status = &st
 		} else {
-			reject("status")
+			r.reject("status")
 		}
 	}
 
 	kinds := statsSelect(scope, q.Media)
-	q.Genres, q.GenresAll = parseStatsTerms(params, "genre", kinds, func(k plugin.KindDef) bool {
-		return k.Genres.Enabled && k.Genres.Filterable
-	}, reject)
-	q.Tags, q.TagsAll = parseStatsTerms(params, "tag", kinds, func(k plugin.KindDef) bool {
-		return k.Tags.Enabled && k.Tags.Filterable
-	}, reject)
-
+	q.Genres, q.GenresAll = r.terms("genre", slices.ContainsFunc(kinds, func(k statsKind) bool {
+		return k.Kind.Genres.Enabled && k.Kind.Genres.Filterable
+	}))
+	q.Tags, q.TagsAll = r.terms("tag", slices.ContainsFunc(kinds, func(k statsKind) bool {
+		return k.Kind.Tags.Enabled && k.Kind.Tags.Filterable
+	}))
+	// f.* belongs to one kind only: with all media it stays unknown
 	if q.Media != statsAll && len(kinds) == 1 {
-		fields, bad := parseStatsFields(kinds[0].Kind, params)
-		q.Fields = fields
-		for _, key := range bad {
-			reject(key)
-		}
+		q.Fields = r.fields(kinds[0].Kind)
 	}
-
-	// everything else is unknown: f.* belongs to one kind only
-	known := map[string]bool{"media": true, "period": true, "from": true, "to": true, "status": true,
-		"genre": true, "tag": true, "genre_mode": true, "tag_mode": true}
-	if q.Media != statsAll && len(kinds) == 1 {
-		for _, fd := range kinds[0].Kind.Fields {
-			if !fd.Filterable {
-				continue
-			}
-			base := "f." + fd.Key
-			known[base] = true
-			if fd.Type == plugin.FieldNumber || fd.Type == plugin.FieldDate {
-				known[base+".from"] = true
-				known[base+".to"] = true
-			}
-		}
-	}
-	for key := range params {
-		if !known[key] {
-			reject(key)
-		}
-	}
-	keys := make([]string, 0, len(rejected))
-	for key := range rejected {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	q.Notices = append(q.Notices, keys...)
+	r.rejectUnknown(maps.Keys(r.params))
+	q.Notices = append(q.Notices, r.rejectedKeys()...)
 	return q
 }
 
-// timePtr returns a pointer to t.
-func timePtr(t time.Time) *time.Time { return &t }
-
-// parseStatsTerms reads one repeatable term filter with its mode. It refuses
-// the filter when no selected kind enables that term type as filterable.
-func parseStatsTerms(params map[string][]string, key string, kinds []statsKind, supported func(plugin.KindDef) bool, reject func(string)) ([]string, bool) {
-	all := false
-	switch mode := params[key+"_mode"]; {
-	case len(mode) == 0, len(mode) == 1 && mode[0] == "any":
-	case len(mode) == 1 && mode[0] == "all":
-		all = true
+// parseStatsPeriod reads the period with its custom range and returns it
+// with its first and last day (nil: open). today is the day the
+// presets are counted from.
+func parseStatsPeriod(r *paramReader, today time.Time) (period string, first, last *time.Time) {
+	period = statsAll
+	raw, _ := r.one("period")
+	switch raw {
+	case "":
+	case statsAll, "year", "12m", "custom":
+		period = raw
 	default:
-		reject(key + "_mode")
+		r.reject("period")
 	}
-	vals := params[key]
-	if len(vals) == 0 {
-		return nil, false
+	from, hasFrom := parseStatsBound(r, "from")
+	to, hasTo := parseStatsBound(r, "to")
+	// a present date implies a custom range when no period was named
+	if raw == "" && (hasFrom || hasTo) {
+		period = "custom"
 	}
-	if !slices.ContainsFunc(kinds, func(k statsKind) bool { return supported(k.Kind) }) {
-		reject(key)
-		return nil, false
-	}
-	// distinct values (case-insensitive), at most maxTermValues
-	var keep []string
-	for _, v := range vals {
-		if slices.ContainsFunc(keep, func(x string) bool { return strings.EqualFold(x, v) }) {
-			continue
+	y, m, _ := today.Date()
+	switch period {
+	case "custom":
+		if from != nil && to != nil && from.After(*to) {
+			r.reject("from")
+			r.reject("to")
+			return period, nil, nil
 		}
-		if len(keep) == maxTermValues {
-			reject(key)
-			break
-		}
-		keep = append(keep, v)
+		return period, from, to
+	case "year":
+		return period, new(time.Date(y, time.January, 1, 0, 0, 0, 0, time.UTC)), new(time.Date(y, time.December, 31, 0, 0, 0, 0, time.UTC))
+	case "12m":
+		month := time.Date(y, m, 1, 0, 0, 0, 0, time.UTC)
+		return period, new(month.AddDate(0, -11, 0)), new(month.AddDate(0, 1, -1))
 	}
-	return keep, all
+	return period, nil, nil
 }
 
-// statsFieldParam reports whether key is a filter parameter of a filterable
-// field of the kind (the value itself or, for ranged types, its form aliases).
-func statsFieldParam(k plugin.KindDef, key string) bool {
-	for _, fd := range k.Fields {
-		if !fd.Filterable {
-			continue
-		}
-		base := "f." + fd.Key
-		switch key {
-		case base:
-			return true
-		case base + ".from", base + ".to":
-			if fd.Type == plugin.FieldNumber || fd.Type == plugin.FieldDate {
-				return true
-			}
-		}
+// parseStatsBound reads one day of a custom range; present is true for a
+// malformed (and refused) one too.
+func parseStatsBound(r *paramReader, key string) (day *time.Time, present bool) {
+	raw, present := r.one(key)
+	day, ok := parseStatsDay(raw)
+	if present && !ok {
+		r.reject(key)
 	}
-	return false
-}
-
-// parseStatsFields validates the f.* parameters of one kind with the list's
-// parser, so syntax, types and bounds behave the same.
-func parseStatsFields(k plugin.KindDef, params map[string][]string) ([]fieldFilter, []string) {
-	subset := url.Values{}
-	for key, vals := range params {
-		if statsFieldParam(k, key) {
-			subset[key] = vals
-		}
-	}
-	f, rejected := parseFilters(k, subset)
-	return f.Fields, rejected
+	return day, present
 }
 
 // statsNarrows reports whether a filter other than All media/All time is set.
@@ -482,7 +376,7 @@ func (s *server) newStatsPage(scope []statsKind, q statsQuery, genres, tags []li
 	}
 	// the kind's filterable fields belong to a specific kind only
 	if !allMedia && len(kinds) == 1 {
-		v.Fields = statsFieldInputs(kinds[0].Kind, q.Fields)
+		v.Fields = fieldInputs(kinds[0].Kind, q.Fields)
 	}
 	v.HasTime = slices.ContainsFunc(kinds, func(k statsKind) bool {
 		return k.Kind.Stats != nil && k.Kind.Stats.Time != nil
@@ -549,51 +443,6 @@ func statsStatusLabel(st library.Status) string {
 		return "Dropped"
 	}
 	return string(st)
-}
-
-// statsField finds the parsed filter of a field key.
-func statsField(fields []fieldFilter, key string) (fieldFilter, bool) {
-	for _, ff := range fields {
-		if ff.Key == key {
-			return ff, true
-		}
-	}
-	return fieldFilter{}, false
-}
-
-// statsFieldInputs builds the filter inputs of one kind's filterable fields,
-// the same shapes as the list's filter bar.
-func statsFieldInputs(k plugin.KindDef, fields []fieldFilter) []filterField {
-	var out []filterField
-	for _, fd := range k.Fields {
-		if !fd.Filterable {
-			continue
-		}
-		cur, _ := statsField(fields, fd.Key)
-		in := filterField{Label: fd.Label, Name: "f." + fd.Key}
-		switch fd.Type {
-		case plugin.FieldEnum:
-			in.Type = "enum"
-			for _, value := range fd.EnumValues {
-				in.Options = append(in.Options, option{Value: value, Label: value, Selected: slices.Contains(cur.Values, value)})
-			}
-		case plugin.FieldNumber, plugin.FieldDate:
-			in.Type = string(fd.Type)
-			in.FromName, in.ToName = in.Name+".from", in.Name+".to"
-			if len(cur.Values) == 1 {
-				lo, hi, ok := strings.Cut(cur.Values[0], "..")
-				if !ok {
-					hi = lo
-				}
-				in.From, in.To = lo, hi
-			}
-		default:
-			in.Type = "text"
-			in.Value = strings.Join(cur.Values, " ")
-		}
-		out = append(out, in)
-	}
-	return out
 }
 
 // statsKindRows is the loaded rows of one kind.
@@ -756,7 +605,7 @@ func statsBucket(period string) stats.BucketMode {
 func statsQueryFor(sk statsKind, q statsQuery) library.Query {
 	query := library.Query{PluginID: sk.PluginID, Kind: sk.Kind.Key, Status: q.Status}
 	for _, ff := range q.Fields {
-		fd, _ := fieldDef(sk.Kind, ff.Key)
+		fd, _ := sk.Kind.Field(ff.Key)
 		query.Filters = append(query.Filters, library.Filter{Key: ff.Key, Op: filterOp(fd, ff.Values), Values: ff.Values})
 	}
 	return query
@@ -915,11 +764,11 @@ func (s *server) fillStatsPage(ctx context.Context, v *statsPage, q statsQuery, 
 	case hasContent:
 		v.AnyEntries = true
 	case statsNarrows(q):
-		any, err := s.statsAnyEntries(ctx, scope)
+		anyEntries, err := s.statsAnyEntries(ctx, scope)
 		if err != nil {
 			return err
 		}
-		v.AnyEntries = any
+		v.AnyEntries = anyEntries
 	}
 	if v.Empty {
 		return nil

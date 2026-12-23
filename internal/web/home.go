@@ -287,7 +287,7 @@ func (s *server) homeComingUp(ctx context.Context, ms []plugin.Manifest, now tim
 		if !ok {
 			continue
 		}
-		k, ok := kindDef(m, row.Kind)
+		k, ok := m.Kind(row.Kind)
 		if !ok {
 			continue
 		}
@@ -335,13 +335,13 @@ func (s *server) homeSeries(ctx context.Context, ms []plugin.Manifest) ([]homeSe
 		if !ok {
 			continue
 		}
-		k, ok := kindDef(m, row.Series.Kind)
+		k, ok := m.Kind(row.Series.Kind)
 		if !ok {
 			k = m.Kinds[0]
 		}
 		icon, label := badge(m, k)
 		hs := homeSeries{Title: row.Series.Title, Href: seriesURL(m.ID, row.Series.UID), Cover: covers.Src(row.Cover),
-			Progress: strconv.Itoa(row.Completed) + "/" + strconv.Itoa(row.PartsTotal), BadgeIcon: icon, BadgeLabel: label, BarPct: -1}
+			Progress: seriesProgress(row.Completed, row.PartsTotal), BadgeIcon: icon, BadgeLabel: label, BarPct: -1}
 		if row.PartsTotal > 0 {
 			hs.BarPct = min(row.Completed*100/row.PartsTotal, 100)
 		}

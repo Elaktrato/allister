@@ -151,7 +151,7 @@ func lengthUnit(k plugin.KindDef, m plugin.LengthDef) string {
 	if m.InMinutes() {
 		return "min"
 	}
-	if fd, ok := fieldDef(k, m.UnitsField); ok && fd.Unit != "" {
+	if fd, ok := k.Field(m.UnitsField); ok && fd.Unit != "" {
 		return fd.Unit
 	}
 	return "units"
@@ -254,7 +254,7 @@ func describeFilters(m plugin.Manifest, k plugin.KindDef, lq listQuery) []string
 	}
 	for _, ff := range f.Fields {
 		label := ff.Key
-		if fd, ok := fieldDef(k, ff.Key); ok {
+		if fd, ok := k.Field(ff.Key); ok {
 			label = fd.Label
 		}
 		out = append(out, label+": "+strings.ReplaceAll(strings.Join(ff.Values, ", "), "..", "–"))
@@ -272,7 +272,7 @@ func describeFilters(m plugin.Manifest, k plugin.KindDef, lq listQuery) []string
 		out = append(out, "Progress: "+progressStateLabels[f.Progress])
 	}
 	if f.RatingMin != nil || f.RatingMax != nil {
-		out = append(out, "Score: "+boundsText(f.RatingMin, f.RatingMax, func(i int) string { return strconv.Itoa(i) }))
+		out = append(out, "Score: "+boundsText(f.RatingMin, f.RatingMax, strconv.Itoa))
 	}
 	for _, b := range []struct {
 		on    bool
@@ -306,7 +306,7 @@ func boundsText[T int | float64](lo, hi *T, f func(T) string) string {
 // buildPick loads the matching entries and draws one.
 func (s *server) buildPick(r *http.Request, m plugin.Manifest, lq listQuery) (*pickView, error) {
 	ctx := r.Context()
-	k, _ := kindDef(m, lq.Kind)
+	k, _ := m.Kind(lq.Kind)
 	q := s.listLibraryQuery(ctx, m, k, lq)
 	q.Sort = library.Sort{Kind: library.SortTitle} // a stable order for the draw
 	rows, err := s.libFor(ctx).Rows(ctx, q, s.titleLang(ctx, m), s.pickCap+1, 0)

@@ -52,7 +52,7 @@ func (e *env) download(t *testing.T) []byte {
 func (e *env) restoreUpload(t *testing.T, data []byte) *httptest.ResponseRecorder {
 	t.Helper()
 	body, ct := multipartBody(t, nil, &upload{field: "file", filename: "b.zip", ctype: "application/zip", data: data})
-	req := httptest.NewRequest("POST", "/settings/backup/restore", body)
+	req := httptest.NewRequest(http.MethodPost, "/settings/backup/restore", body)
 	req.Header.Set("Content-Type", ct)
 	rec := httptest.NewRecorder()
 	e.h.ServeHTTP(rec, req)
@@ -268,7 +268,7 @@ func TestBackupRestoreRefusals(t *testing.T) {
 	}
 	// no file
 	body, ct := multipartBody(t, map[string][]string{"x": {"1"}}, nil)
-	req := httptest.NewRequest("POST", "/settings/backup/restore", body)
+	req := httptest.NewRequest(http.MethodPost, "/settings/backup/restore", body)
 	req.Header.Set("Content-Type", ct)
 	rec := httptest.NewRecorder()
 	e.h.ServeHTTP(rec, req)
@@ -276,7 +276,7 @@ func TestBackupRestoreRefusals(t *testing.T) {
 		t.Fatalf("no file: %d %s", rec.Code, rec.Body.String())
 	}
 	// not multipart
-	req = httptest.NewRequest("POST", "/settings/backup/restore", strings.NewReader("a=b"))
+	req = httptest.NewRequest(http.MethodPost, "/settings/backup/restore", strings.NewReader("a=b"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec = httptest.NewRecorder()
 	e.h.ServeHTTP(rec, req)
@@ -284,7 +284,7 @@ func TestBackupRestoreRefusals(t *testing.T) {
 		t.Fatalf("not multipart: %d", rec.Code)
 	}
 	// cross-origin POST is refused before anything runs
-	req = httptest.NewRequest("POST", "/settings/backup/restore", strings.NewReader(""))
+	req = httptest.NewRequest(http.MethodPost, "/settings/backup/restore", strings.NewReader(""))
 	req.Header.Set("Origin", "https://evil.example")
 	rec = httptest.NewRecorder()
 	e.h.ServeHTTP(rec, req)
@@ -305,7 +305,7 @@ func TestBackupRestoreShowsAbortedSummaryAndEscapes(t *testing.T) {
 		b, _ := json.Marshal(it)
 		items = append(items, string(b))
 	}
-	for i := 0; i < 205; i++ {
+	for i := range 205 {
 		u := good
 		u.PluginID = fmt.Sprintf("plugin<%d>", i)
 		b, _ := json.Marshal(u)
@@ -417,7 +417,7 @@ func TestBackupDownloadFailureIsNeverAFinishedZip(t *testing.T) {
 	e.d.Close()
 	// past the access guard (which answers 503 on the closed database), as
 	// the owner the guard would set
-	rec, p := serveRecover(e.srv.mux, asOwner(httptest.NewRequest("GET", "/settings/backup/download", nil)))
+	rec, p := serveRecover(e.srv.mux, asOwner(httptest.NewRequest(http.MethodGet, "/settings/backup/download", nil)))
 	if p != nil || rec.Code != http.StatusInternalServerError || rec.Header().Get("Content-Disposition") != "" {
 		t.Fatalf("closed db: panic %v, status %d, headers %v", p, rec.Code, rec.Header())
 	}
@@ -428,14 +428,14 @@ func TestBackupDownloadFailureIsNeverAFinishedZip(t *testing.T) {
 		w.Write([]byte("PK\x03\x04 partial"))
 		return errors.New("database gone in batch 2")
 	}
-	_, p = serveRecover(e.h, httptest.NewRequest("GET", "/settings/backup/download", nil))
+	_, p = serveRecover(e.h, httptest.NewRequest(http.MethodGet, "/settings/backup/download", nil))
 	if p != http.ErrAbortHandler {
 		t.Fatalf("panic = %v, want http.ErrAbortHandler", p)
 	}
 	// a client that went away needs nothing
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, p = serveRecover(e.h, httptest.NewRequest("GET", "/settings/backup/download", nil).WithContext(ctx))
+	_, p = serveRecover(e.h, httptest.NewRequest(http.MethodGet, "/settings/backup/download", nil).WithContext(ctx))
 	if p != nil {
 		t.Fatalf("cancelled request panicked: %v", p)
 	}

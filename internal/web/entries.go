@@ -50,6 +50,10 @@ type entryDialog struct {
 	// Ask is set while the dialog asks whether moving a completed run back
 	// starts a new run or corrects the current one (see postEdit).
 	Ask *runQuestion
+	// RemoveURL, RemoveConfirm and RemoveReturn drive the dialog's "Remove
+	// from library" form; RemoveReturn is Return, except that the item's
+	// own page (which the removal ends) falls back to the plugin's list.
+	RemoveURL, RemoveConfirm, RemoveReturn string
 }
 
 // runQuestion is the confirm state of the entry dialog: the question and the
@@ -92,7 +96,7 @@ func (s *server) loadEntry(w http.ResponseWriter, r *http.Request) (*entryTarget
 		s.entryNotFound(w, r)
 		return nil, false
 	}
-	k, ok := kindDef(m, row.Item.Kind)
+	k, ok := m.Kind(row.Item.Kind)
 	if !ok {
 		s.entryNotFound(w, r)
 		return nil, false
@@ -252,7 +256,9 @@ func combinationTracks(k plugin.KindDef) []string {
 func (t *entryTarget) dialog(v entryValues, keys []string, ret string, stored map[string]float64) entryDialog {
 	k := t.kind
 	d := entryDialog{entryValues: v, Action: "/list/" + strconv.FormatInt(t.row.Item.ID, 10) + "/edit",
-		CancelURL: ret, Return: ret, Heading: "Edit list entry", Submit: "Save"}
+		CancelURL: ret, Return: ret, Heading: "Edit list entry", Submit: "Save",
+		RemoveURL:     "/list/" + strconv.FormatInt(t.row.Item.ID, 10) + "/remove",
+		RemoveConfirm: removeConfirm(k), RemoveReturn: t.removeReturn(ret)}
 	for _, st := range library.Statuses() {
 		d.Statuses = append(d.Statuses, statusOpt{Value: string(st), Label: statusLabel(k, st), Selected: string(st) == v.Status})
 	}
@@ -290,6 +296,25 @@ func (t *entryTarget) dialog(v entryValues, keys []string, ret string, stored ma
 		}
 	}
 	return d
+}
+
+// removeConfirm is the question asked before an entry of kind k is removed.
+func removeConfirm(k plugin.KindDef) string {
+	return "Remove this " + lowerFirst(k.Label) + " and all its saved details from your list?"
+}
+
+// removeReturn is where removing t's entry returns to: ret, unless ret is
+// the item's own page, which then shows the plugin's list of its kind.
+func (t *entryTarget) removeReturn(ret string) string {
+	path, _, _ := strings.Cut(ret, "?")
+	it := t.row.Item
+	if path != itemPath(t.man.ID, it.Source, it.SourceID) {
+		return ret
+	}
+	if len(t.man.Kinds) > 1 {
+		return "/" + t.man.ID + "?" + url.Values{"kind": {it.Kind}}.Encode()
+	}
+	return "/" + t.man.ID
 }
 
 // editResponse writes the edit dialog (htmx) or the full list page of the
@@ -337,159 +362,6 @@ func (s *server) getEdit(w http.ResponseWriter, r *http.Request) {
 	v.UserTags = t.row.UserTags
 	d := t.dialog(v, t.row.Item.ProgressKeys, ret, stored)
 	s.editResponse(w, r, t, d, http.StatusOK)
-}
-
-// postEdit validates the whole form before anything is written:
-//   - progress_keys must name one of the kind's allowed combinations (absent
-//     keeps the active one); that is the TARGET combination;
-//   - inputs of the kind's tracks outside the target are ignored (not even
-//     parsed): their stored values stay as they are;
-//   - an input of a target track that is posted BLANK clears it to 0 (a
-//     field that is not posted at all keeps its value), in the same write;
-//   - the target values are checked against the item's totals and
-//     library.UpdateEntry switches the combination and writes the entry in
-//     one transaction.
-//
-// The save is last-write-wins: the dialog posts the values it loaded, so a
-// +1 made meanwhile (another tab) is overwritten by the posted value.
-func (s *server) postEdit(w http.ResponseWriter, r *http.Request) {
-	if !parseTextForm(w, r) {
-		return
-	}
-	t, ok := s.loadEntry(w, r)
-	if !ok {
-		return
-	}
-	ctx := r.Context()
-	stored, err := s.libFor(ctx).StoredProgress(ctx, t.row.Item.ID)
-	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	ret := returnTarget(r.PostFormValue("return"), t.man.ID)
-	keys, change := t.row.Item.ProgressKeys, []string(nil)
-	var msg string
-	if raw := strings.TrimSpace(r.PostFormValue(progressKeysField)); raw != "" {
-		if i := library.CombinationIndex(t.kind, strings.Split(raw, ",")); i < 0 {
-			msg = "Please choose one of the offered progress combinations."
-		} else {
-			keys = slices.Clone(t.kind.Progress.Combinations[i])
-			change = keys // UpdateEntry leaves an unchanged combination alone
-		}
-	}
-	var clear []string
-	for _, def := range t.kind.Progress.Eligible {
-		name := progressField + def.Key
-		vals, posted := r.PostForm[name]
-		switch {
-		case !slices.Contains(keys, def.Key):
-			delete(r.PostForm, name) // ignored: not part of the target combination
-		case posted && len(vals) > 0 && strings.TrimSpace(vals[0]) == "":
-			clear = append(clear, def.Key)
-		}
-	}
-	v, entry, perr := s.parseEntryForm(t.kind, keys, r)
-	if msg == "" {
-		msg = perr
-	}
-	if _, posted := r.PostForm["review"]; !posted {
-		// a form without the review field (an older page) keeps the review
-		v.Review, entry.Review = t.row.Entry.Review, t.row.Entry.Review
-	}
-	// the own tags; a form without their inputs (an older page) keeps them
-	tags, tagsPosted := r.PostForm[userTagField]
-	v.UserTags = t.row.UserTags
-	if tagsPosted {
-		v.UserTags = tags
-	}
-	// moving a completed run back asks first: start a new run, or correct
-	// this one (run_choice). "new" writes the dialog's changes to the new
-	// run, so that entry is the one validated.
-	choice := r.PostFormValue(runChoiceField)
-	movesBack := t.row.Entry.Status == library.Completed && entry.Status != library.Completed && entry.Status != library.Dropped
-	startNew := movesBack && choice == "new"
-	pastRun := false // the shown run is not the latest run
-	if movesBack {
-		runs, err := s.libFor(ctx).Runs(ctx, t.row.Item.ID)
-		if err != nil {
-			s.internalError(w, r, err)
-			return
-		}
-		pastRun = len(runs) > 0 && runs[0].Number != t.row.Entry.RunNumber
-	}
-	if msg == "" && movesBack && pastRun && choice == "correct" {
-		// a forged answer the question never offered: refused before
-		// anything (tags included) is written
-		msg = "This is an earlier run behind a dropped repeat: it can only be completed or dropped. Start it again instead."
-	}
-	var today time.Time // the new run's start, in the configured time zone
-	if startNew {
-		today = s.now().In(s.location(ctx))
-	}
-	if msg == "" {
-		for _, key := range clear {
-			if _, typed := entry.Progress[key]; !typed {
-				entry.Progress[key] = 0
-			}
-		}
-		if startNew {
-			entry = newRunEntry(t.row.Entry, entry, today)
-		}
-		msg = s.validateAgainstItem(r.Context(), t.kind, progressContext{Keys: keys, Fields: t.row.Item.Fields}, entry)
-	}
-	if msg == "" && movesBack && !startNew && choice != "correct" {
-		// the question; nothing is written
-		d := t.dialog(v, keys, ret, stored)
-		airing, err := s.libFor(ctx).StillAiring(ctx, t.row.Item.ID)
-		if err != nil {
-			s.internalError(w, r, err)
-			return
-		}
-		d.Ask = &runQuestion{Completed: statusLabel(t.kind, library.Completed), Action: t.kind.RepeatAction(), OnlyNew: pastRun, StillAiring: airing}
-		s.editResponse(w, r, t, d, http.StatusOK)
-		return
-	}
-	if msg == "" && tagsPosted {
-		// every other part is valid: a refused name is the last refusal,
-		// and nothing has been written yet
-		switch err := s.libFor(ctx).SetEntryTags(ctx, t.row.Item.ID, tags); {
-		case errors.Is(err, library.ErrNoEntry):
-			s.entryNotFound(w, r)
-			return
-		case errors.Is(err, library.ErrInvalid):
-			msg = invalidMessage(err)
-		case err != nil:
-			s.internalError(w, r, err)
-			return
-		}
-	}
-	if msg == "" && startNew {
-		entry.ItemID = t.row.Item.ID
-		var answered bool
-		if msg, answered = s.startAgainWith(w, r, entry, change, today, ret); answered {
-			return
-		}
-	}
-	if msg == "" {
-		entry.ItemID = t.row.Item.ID
-		err := s.libFor(ctx).UpdateEntry(ctx, entry, change)
-		switch {
-		case err == nil:
-			s.done(w, r, ret)
-			return
-		case errors.Is(err, library.ErrNoEntry):
-			s.entryNotFound(w, r)
-			return
-		case errors.Is(err, library.ErrInvalid):
-			msg = invalidMessage(err)
-		default:
-			s.internalError(w, r, err)
-			return
-		}
-	}
-	d := t.dialog(v, keys, ret, stored)
-	d.Error = msg
-	s.editResponse(w, r, t, d, http.StatusUnprocessableEntity)
 }
 
 // postRemove deletes the item with everything attached to it (entry,

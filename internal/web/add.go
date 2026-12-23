@@ -147,6 +147,8 @@ func parseProgress(def plugin.ProgressDef, raw string) (float64, string) {
 			return float64(n), ""
 		}
 		return 0, def.Label + " must be a whole number from 0 to 100."
+	default:
+		// counts and pages are whole numbers, parsed below
 	}
 	if n, ok := parseWhole(raw, 12); ok {
 		return float64(n), ""
@@ -392,7 +394,7 @@ func (s *server) addRef(w http.ResponseWriter, r *http.Request, pluginID string)
 
 // kindFor is the kind a request names, else the plugin's first kind.
 func kindFor(m plugin.Manifest, ref itemRef) plugin.KindDef {
-	if k, ok := kindDef(m, ref.Kind); ok {
+	if k, ok := m.Kind(ref.Kind); ok {
 		return k
 	}
 	return m.Kinds[0]

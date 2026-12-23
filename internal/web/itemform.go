@@ -154,6 +154,8 @@ func (s *server) newItemForm(k plugin.KindDef, vals map[string]string, it *libra
 			if isTextSectionField(k, fd.Key) || strings.ContainsAny(in.Value, "\r\n") {
 				in.Kind = "textarea"
 			}
+		default:
+			// date, list and URL inputs need no extra attributes
 		}
 		f.Fields = append(f.Fields, in)
 	}
@@ -174,6 +176,8 @@ func fieldFormValue(fd plugin.FieldDef, v plugin.FieldValue) string {
 		return fmtDay(v.Date)
 	case plugin.FieldList:
 		return strings.Join(v.List, "\n")
+	default:
+		// text, enum and URL values are their text
 	}
 	return v.Text
 }
@@ -250,6 +254,8 @@ func parseField(k plugin.KindDef, fd plugin.FieldDef, raw string) (plugin.FieldV
 			return plugin.FieldValue{}, fd.Label + " must be an http(s) URL like https://example.com/."
 		}
 		return plugin.FieldValue{Text: raw}, ""
+	default:
+		// text values are checked below
 	}
 	limit := maxLineRunes
 	if isTextSectionField(k, fd.Key) {
@@ -281,7 +287,7 @@ func parseFields(k plugin.KindDef, r *http.Request, it *library.Item) (vals map[
 	}
 	sort.Strings(posted)
 	for _, key := range posted {
-		if fd, ok := fieldDef(k, key); !ok || !fd.Editable {
+		if fd, ok := k.Field(key); !ok || !fd.Editable {
 			msg = "“" + truncateRunes(key, 32) + "” is not a field of this item."
 			break
 		}
@@ -452,14 +458,14 @@ func coverUpload(r *http.Request) *multipart.FileHeader {
 	return nil
 }
 
-// errCoverRejected marks a cover upload refused by its content; the message
+// coverRejectedError marks a cover upload refused by its content; the message
 // is user-facing.
-type errCoverRejected struct{ msg string }
+type coverRejectedError struct{ msg string }
 
-func (e errCoverRejected) Error() string { return e.msg }
+func (e coverRejectedError) Error() string { return e.msg }
 
 // storeCover writes the uploaded cover (content-sniffed by covers.Save) and
-// returns its stored base name. A refused image is an errCoverRejected.
+// returns its stored base name. A refused image is an coverRejectedError.
 func (s *server) storeCover(fh *multipart.FileHeader) (string, error) {
 	file, err := fh.Open()
 	if err != nil {
@@ -469,9 +475,9 @@ func (s *server) storeCover(fh *multipart.FileHeader) (string, error) {
 	name, err := covers.Save(s.deps.CoversDir, file)
 	switch {
 	case errors.Is(err, covers.ErrNotImage):
-		return "", errCoverRejected{"The cover must be a JPEG, PNG, WebP or GIF image. Please choose the cover file again."}
+		return "", coverRejectedError{"The cover must be a JPEG, PNG, WebP or GIF image. Please choose the cover file again."}
 	case errors.Is(err, covers.ErrTooLarge):
-		return "", errCoverRejected{"The cover image must be smaller than 10 MiB. Please choose the cover file again."}
+		return "", coverRejectedError{"The cover image must be smaller than 10 MiB. Please choose the cover file again."}
 	}
 	return name, err
 }
@@ -479,7 +485,7 @@ func (s *server) storeCover(fh *multipart.FileHeader) (string, error) {
 // isLocalCover reports whether a stored cover value names a file in the
 // covers directory (a plain base name, not a remote URL).
 func isLocalCover(name string) bool {
-	return name != "" && !strings.HasPrefix(name, "http://") && !strings.HasPrefix(name, "https://") &&
+	return name != "" && !covers.IsRemote(name) &&
 		!strings.ContainsAny(name, `/\:`) && !strings.Contains(name, "..") && !strings.HasPrefix(name, ".")
 }
 

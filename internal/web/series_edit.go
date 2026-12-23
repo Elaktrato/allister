@@ -72,7 +72,7 @@ func (s *server) linkedTitle(r *http.Request, m plugin.Manifest, id int64) strin
 		return "(unknown entry)"
 	}
 	var fallback []string
-	if k, ok := kindDef(m, it.Kind); ok {
+	if k, ok := m.Kind(it.Kind); ok {
 		fallback = k.TitleFallback
 	}
 	if t := library.ResolveTitle(it.Titles, s.titleLang(r.Context(), m), fallback); t != "" {
@@ -104,7 +104,7 @@ func (s *server) newSeriesDialog(r *http.Request, m plugin.Manifest, k plugin.Ki
 	}
 	if k.SeriesLink != nil {
 		d.ShowLink = true
-		if lk, ok := kindDef(m, k.SeriesLink.Kind); ok {
+		if lk, ok := m.Kind(k.SeriesLink.Kind); ok {
 			d.LinkLabel = lk.Label
 		}
 	}
@@ -214,7 +214,7 @@ func (s *server) seriesDialogResponse(w http.ResponseWriter, r *http.Request, m 
 }
 
 func (s *server) getSeriesEdit(w http.ResponseWriter, r *http.Request, m plugin.Manifest, ser *library.Series) {
-	k, _ := kindDef(m, ser.Kind)
+	k, _ := m.Kind(ser.Kind)
 	d, err := s.newSeriesDialog(r, m, k, ser)
 	if err == nil {
 		err = s.fillPicks(r, m, k, ser, &d)
@@ -227,7 +227,7 @@ func (s *server) getSeriesEdit(w http.ResponseWriter, r *http.Request, m plugin.
 }
 
 func (s *server) getSeriesLinkCandidates(w http.ResponseWriter, r *http.Request, m plugin.Manifest, ser *library.Series) {
-	k, _ := kindDef(m, ser.Kind)
+	k, _ := m.Kind(ser.Kind)
 	v, err := s.linkPick(r, m, k, ser, strings.TrimSpace(r.URL.Query().Get("q")), ser.LinkedItemID)
 	if err != nil {
 		s.internalError(w, r, err)
@@ -269,7 +269,7 @@ func (s *server) postSeriesEdit(w http.ResponseWriter, r *http.Request, m plugin
 	}
 	defer cleanupForm(r)
 	ctx := r.Context()
-	k, _ := kindDef(m, ser.Kind)
+	k, _ := m.Kind(ser.Kind)
 	d, err := s.newSeriesDialog(r, m, k, ser)
 	if err != nil {
 		s.internalError(w, r, err)
@@ -343,7 +343,7 @@ func (s *server) postSeriesEdit(w http.ResponseWriter, r *http.Request, m plugin
 	stored := ""
 	if fh != nil {
 		name, err := s.storeCover(fh)
-		var rej errCoverRejected
+		var rej coverRejectedError
 		if errors.As(err, &rej) {
 			s.seriesFail(w, r, m, k, ser, d, rej.msg)
 			return

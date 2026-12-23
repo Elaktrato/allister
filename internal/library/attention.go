@@ -89,7 +89,7 @@ func primaryTrack(k plugin.KindDef, r Row) (plugin.ProgressDef, bool) {
 	if pk == "" || !activeKey(r, pk) {
 		return plugin.ProgressDef{}, false
 	}
-	return progressDef(k, pk)
+	return k.Progress.Track(pk)
 }
 
 // progressShort: a completed display run whose primary progress is below
@@ -126,7 +126,7 @@ func lengthFields(k plugin.KindDef, r Row) []string {
 				need(td.CompletedField)
 				if activeKey(r, td.UnitsKey) {
 					need(td.PerUnitField)
-					if def, ok := progressDef(k, td.UnitsKey); ok {
+					if def, ok := k.Progress.Track(td.UnitsKey); ok {
 						need(def.TotalField)
 					}
 				}
@@ -134,7 +134,7 @@ func lengthFields(k plugin.KindDef, r Row) []string {
 		}
 		if ud := st.Units; ud != nil && r.Entry.Status == Completed && activeKey(r, ud.Key) {
 			if v, known := StatsTrackValue(k, r, ud.Key); known && v == 0 {
-				if def, ok := progressDef(k, ud.Key); ok {
+				if def, ok := k.Progress.Track(ud.Key); ok {
 					need(def.TotalField)
 				}
 			}

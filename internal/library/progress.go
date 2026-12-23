@@ -24,15 +24,6 @@ func decodeKeys(s string, out *[]string) error {
 	return nil
 }
 
-func progressDef(kind plugin.KindDef, key string) (plugin.ProgressDef, bool) {
-	for _, d := range kind.Progress.Eligible {
-		if d.Key == key {
-			return d, true
-		}
-	}
-	return plugin.ProgressDef{}, false
-}
-
 // progressBound returns the total of a bounded track. Percent is always
 // bounded at 100. Count, pages and duration are bounded only when the track
 // names a total field and the item has a total greater than 0 there; a missing,
@@ -83,7 +74,7 @@ type activeTrack struct {
 func activeTracks(kind plugin.KindDef, item *Item) []activeTrack {
 	var out []activeTrack
 	for _, k := range item.ProgressKeys {
-		def, ok := progressDef(kind, k)
+		def, ok := kind.Progress.Track(k)
 		if !ok {
 			continue
 		}
@@ -98,17 +89,17 @@ func activeTracks(kind plugin.KindDef, item *Item) []activeTrack {
 // total. Unbounded tracks do not count, and an item with no bounded active
 // track is never finished by progress. Values of inactive keys are ignored.
 func Finished(kind plugin.KindDef, item *Item, e Entry) bool {
-	any := false
+	found := false
 	for _, t := range activeTracks(kind, item) {
 		if !t.bounded {
 			continue
 		}
-		any = true
+		found = true
 		if e.Progress[t.key] < t.total {
 			return false
 		}
 	}
-	return any
+	return found
 }
 
 // NotStarted reports whether every ACTIVE track is zero or absent (also true
@@ -169,7 +160,7 @@ func (l *Library) Increment(ctx context.Context, itemID int64) error {
 		return err
 	}
 	key := def.Progress.PrimaryKey
-	pd, ok := progressDef(def, key)
+	pd, ok := def.Progress.Track(key)
 	if key == "" || !ok || !slices.Contains(active, key) || (pd.Type != plugin.Count && pd.Type != plugin.Pages) {
 		return nil
 	}
@@ -217,13 +208,14 @@ func (l *Library) Increment(ctx context.Context, itemID int64) error {
 		if err != nil {
 			return err
 		}
+		events := eventLog{tx: tx, itemID: itemID, runID: runID, origin: OriginManual}
 		if newVal > oldVal {
-			if err := insertEvent(ctx, tx, itemID, runID, eventProgress, key, &oldVal, &newVal, "", "", OriginManual); err != nil {
+			if err := events.progress(ctx, key, oldVal, newVal); err != nil {
 				return err
 			}
 		}
 		if newStatus != oldStatus {
-			if err := insertEvent(ctx, tx, itemID, runID, eventStatus, "", nil, nil, oldStatus, newStatus, OriginManual); err != nil {
+			if err := events.status(ctx, Status(oldStatus), Status(newStatus)); err != nil {
 				return err
 			}
 		}
@@ -567,8 +559,9 @@ func (l *Library) MarkReleaseWatched(ctx context.Context, itemID int64, season, 
 	if err := refreshDisplayRun(ctx, tx, itemID); err != nil {
 		return false, err
 	}
+	events := eventLog{tx: tx, itemID: itemID, runID: runID, origin: OriginManual}
 	for _, m := range moves {
-		if err := insertEvent(ctx, tx, itemID, runID, eventProgress, m.key, &m.old, &m.new, "", "", OriginManual); err != nil {
+		if err := events.progress(ctx, m.key, m.old, m.new); err != nil {
 			return false, err
 		}
 	}

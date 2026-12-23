@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/allister/allister/internal/plugin"
 )
@@ -160,9 +159,11 @@ func parseDay(s, label string, notes *[]string) *time.Time {
 	return &d
 }
 
-func truncate(s string, max int) string {
-	if utf8.RuneCountInString(s) <= max {
-		return s
+// NumericID returns s as a plain positive number, or "" when it is none.
+func NumericID(s string) string {
+	n, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil || n <= 0 {
+		return ""
 	}
-	return string([]rune(s)[:max])
+	return strconv.Itoa(n)
 }

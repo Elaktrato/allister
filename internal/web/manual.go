@@ -54,7 +54,7 @@ func (s *server) manualKind(w http.ResponseWriter, r *http.Request, pluginID str
 	}
 	k := m.Kinds[0]
 	if raw := r.URL.Query().Get("kind"); raw != "" {
-		if k, ok = kindDef(m, raw); !ok {
+		if k, ok = m.Kind(raw); !ok {
 			s.errorPage(w, r, http.StatusNotFound, "Not found", "There is no such page.", "")
 			return m, k, false
 		}
@@ -195,7 +195,7 @@ func (s *server) postManualNew(w http.ResponseWriter, r *http.Request, pluginID 
 	// Everything is valid: store the cover (content-checked), then the rows.
 	if fh != nil {
 		name, err := s.storeCover(fh)
-		var rej errCoverRejected
+		var rej coverRejectedError
 		if errors.As(err, &rej) {
 			fail(rej.msg)
 			return

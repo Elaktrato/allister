@@ -150,7 +150,7 @@ func seriesInfo(k plugin.KindDef, res library.ResolvedSeries) []infoRow {
 func (s *server) buildSeries(r *http.Request, m plugin.Manifest, ser *library.Series) (seriesView, error) {
 	ctx := r.Context()
 	lang := s.titleLang(ctx, m)
-	k, _ := kindDef(m, ser.Kind)
+	k, _ := m.Kind(ser.Kind)
 	res, err := s.libFor(ctx).LoadResolvedSeries(ctx, ser, lang)
 	if err != nil {
 		return seriesView{}, err
@@ -213,7 +213,7 @@ func (s *server) buildSeries(r *http.Request, m plugin.Manifest, ser *library.Se
 		return v, err
 	}
 	for i := range kids {
-		kk, _ := kindDef(m, kids[i].Kind)
+		kk, _ := m.Kind(kids[i].Kind)
 		cr, err := s.libFor(ctx).LoadResolvedSeries(ctx, &kids[i], lang)
 		if err != nil {
 			return v, err
@@ -296,7 +296,7 @@ func (s *server) postSeriesAddPart(w http.ResponseWriter, r *http.Request, m plu
 // partPositionField is the field that orders the parts of ser (the kind's
 // series hint), "" for none.
 func partPositionField(m plugin.Manifest, ser *library.Series) string {
-	if k, ok := kindDef(m, ser.Kind); ok && k.SeriesHint != nil {
+	if k, ok := m.Kind(ser.Kind); ok && k.SeriesHint != nil {
 		return k.SeriesHint.PositionField
 	}
 	return ""
@@ -584,7 +584,7 @@ func (s *server) seriesCandidates(r *http.Request, m plugin.Manifest, k plugin.K
 }
 
 func (s *server) getSeriesCandidates(w http.ResponseWriter, r *http.Request, m plugin.Manifest, ser *library.Series) {
-	k, _ := kindDef(m, ser.Kind)
+	k, _ := m.Kind(ser.Kind)
 	cs, err := s.seriesCandidates(r, m, k, ser, strings.TrimSpace(r.URL.Query().Get("q")))
 	if err != nil {
 		s.internalError(w, r, err)
@@ -619,4 +619,13 @@ func (s *server) getSeriesParts(w http.ResponseWriter, r *http.Request, m plugin
 		v.Rows = append(v.Rows, rv)
 	}
 	s.renderPartial(w, "list", "series_parts", v)
+}
+
+// seriesProgress is a series' completed parts out of its total ("3/12"), or
+// "No parts" for a series with neither parts nor expected parts (not "0/0").
+func seriesProgress(done, total int) string {
+	if total == 0 {
+		return "No parts"
+	}
+	return strconv.Itoa(done) + "/" + strconv.Itoa(total)
 }

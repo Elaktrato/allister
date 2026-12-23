@@ -285,13 +285,6 @@ func placeholders(n int) string {
 	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
 }
 
-func truncateRunes(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
-		return s
-	}
-	return string([]rune(s)[:n])
-}
-
 // asciiLower lower-cases A-Z only, matching SQLite's lower().
 func asciiLower(s string) string {
 	b := []byte(s)
@@ -320,7 +313,7 @@ func (l *Library) compile(q Query) (*compiled, error) {
 	c := &compiled{pluginID: q.PluginID, kind: q.Kind, def: def, man: man}
 	add := func(name, sql string, args ...any) { c.clauses = append(c.clauses, clause{name, sql, args}) }
 
-	if text := strings.TrimSpace(truncateRunes(q.Text, maxFilterRunes)); strings.ContainsRune(text, 0) {
+	if text := strings.TrimSpace(plugin.TruncateRunes(q.Text, maxFilterRunes)); strings.ContainsRune(text, 0) {
 		// a NUL would end the bound string early in SQLite; no stored title has one
 		add("text", `0`)
 	} else if text != "" {
@@ -444,7 +437,7 @@ func unmatchedClause(man plugin.Manifest) clause {
 func filterKeys(name, kind string, vals []string) (keys []string, nul bool, err error) {
 	seen := map[string]bool{}
 	for _, v := range vals {
-		k := termKey(strings.TrimSpace(truncateRunes(v, maxFilterRunes)))
+		k := termKey(strings.TrimSpace(plugin.TruncateRunes(v, maxFilterRunes)))
 		switch {
 		case k == "":
 		case strings.ContainsRune(k, 0):
@@ -700,6 +693,8 @@ func (c *compiled) compileProgress(st ProgressState) error {
 	case ProgressInProgress:
 		n, f := notStarted(), finished()
 		cl = clause{sql: `NOT (` + n.sql + `) AND NOT (` + f.sql + `)`, args: append(n.args, f.args...)}
+	default:
+		// ProgressAny adds no condition
 	}
 	cl.name = "progress"
 	c.clauses = append(c.clauses, cl)
@@ -778,7 +773,7 @@ func (c *compiled) orderBy(s Sort, lang string) (string, []any, error) {
 		if fd == nil || !fd.Sortable {
 			return "", nil, filterErr(s.Field, "no sortable field of this name in kind %q", c.kind)
 		}
-		col := ""
+		var col string
 		switch fd.Type {
 		case plugin.FieldNumber:
 			col = `f.num`

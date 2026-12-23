@@ -57,7 +57,7 @@ The Statistics page (`/stats`, in the sidebar) sums your list by the day each en
 | Parameter | Meaning |
 |---|---|
 | `media` | `all` (empty: every enabled kind), `<plugin>/<kind>` (for example `anime/anime`), or a bare `<plugin>` when it has one kind. A single kind also unlocks its `f.<field>` filters and its unit totals. |
-| `period` | `all` (empty: all time), `year` (the current calendar year), `12m` (the last twelve calendar months, this one included) or `custom` (uses `from` and `to`). |
+| `period` | `all` (empty: all time), `year` (the current calendar year), `12m` (the last twelve calendar months, this one included) or `custom` (uses `from` and `to`). "Current" is today in your configured time zone, as on the home page and the year review. |
 | `from`, `to` | Calendar days `YYYY-MM-DD`, both inclusive, used with `custom`. A date without `period` implies `custom`. A range that starts after it ends is refused. |
 | `status` | A core status class: `planned`, `active`, `paused`, `completed` or `dropped` (empty: all). |
 | `genre`, `tag` | One or more genres or tags (repeat the parameter), for the kinds that enable them as filters. `genre_mode=all` or `tag_mode=all` requires all of them; the default is any. At most 50 distinct values. |
@@ -420,7 +420,7 @@ The universal backup includes your settings and your uploaded fonts. A restore s
 | `POST /list/{id}/runs` | Start again: a new run on the entry (see [Runs](#runs-notes-tags-and-lists)) |
 | `/list/{id}/runs/{run}/edit`, `POST /list/{id}/runs/{run}/delete` | Edit or delete a run from the run history; an older run offers only completed and dropped |
 | `/list/{id}/runs/{run}/timeline` | The read-only timeline of one run (an HTML fragment) |
-| `/list/{id}/edit` | The list entry's Edit dialog (status, rating, progress, dates, notes, the review of the run the entry shows, and own tags: one input per tag, suggesting your existing tags; a new name creates the tag, a cleared input removes it) |
+| `/list/{id}/edit` | The list entry's Edit dialog (status, rating, progress, dates, notes, the review of the run the entry shows, and own tags: one input per tag, suggesting your existing tags; a new name creates the tag, a cleared input removes it). Its "Remove from library" button posts to `/list/{id}/remove` after a confirmation and returns to the page the dialog came from, or to the list when that was the item's own page |
 | `/list/{id}/runs/{run}/notes/{key}/{unit}` | The note on one unit (1-based) of a count or pages track of a run (at most 2,000 characters; saving it empty deletes it). Opened from the run's timeline and after a +1 ("Note on <unit>"). Notes, reviews and unit notes take `**bold**`, `*italic*`, `- ` and `1. ` lists, `[text](https://...)` links and `\|\|spoiler\|\|` spans |
 | `/people/{id}` | Person page |
 | `GET /login`, `POST /login` | The login page (`next` is a same-site path) and the login (`password`; in Accounts mode also `username`); public. 303 to `next` on success; 401 for a wrong password; 429 with `Retry-After` while the address is blocked; 303 to `/` in Open mode |

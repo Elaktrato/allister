@@ -105,7 +105,7 @@ func (s *server) getExport(w http.ResponseWriter, r *http.Request, pluginID stri
 		exp = p.Exporter(info.ID)
 	}
 	kind := r.URL.Query().Get("kind")
-	if _, kok := kindDef(m, kind); exp == nil || (kind != "" && !kok) {
+	if _, kok := m.Kind(kind); exp == nil || (kind != "" && !kok) {
 		s.errorPage(w, r, http.StatusNotFound, "Not found", "There is no such export.", "")
 		return
 	}

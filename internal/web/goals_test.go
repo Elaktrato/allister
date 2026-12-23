@@ -109,6 +109,29 @@ func TestGoalsPageCRUD(t *testing.T) {
 	}
 }
 
+// The Delete button asks before it deletes: htmx shows the question and
+// follows HX-Redirect; without JavaScript the form still posts.
+func TestGoalDeleteAsksFirst(t *testing.T) {
+	e := goalsEnv(t)
+	if rec := e.postGoal(url.Values{"year": {"2026"}, "what": {"finished:"}, "target": {"5"}, "label": {"Five things"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("add: %d", rec.Code)
+	}
+	ids := e.goalIDs(t, 2026)
+	if len(ids) != 1 {
+		t.Fatalf("goals %v", ids)
+	}
+	del := "/goals/" + strconv.FormatInt(ids[0], 10) + "/delete"
+	li := goalHTML(t, e.get("/goals?year=2026").Body.String(), ids[0])
+	mustContain(t, li, `action="`+del+`"`, `hx-post="`+del+`"`, `hx-confirm="Delete the goal “Five things”?"`)
+	rec := e.do("POST", del, url.Values{}, true)
+	if rec.Code != http.StatusNoContent || rec.Header().Get("HX-Redirect") != "/goals?year=2026" {
+		t.Fatalf("htmx delete: %d %q", rec.Code, rec.Header().Get("HX-Redirect"))
+	}
+	if ids := e.goalIDs(t, 2026); len(ids) != 0 {
+		t.Fatalf("goal not deleted: %v", ids)
+	}
+}
+
 func TestGoalsPageRefusals(t *testing.T) {
 	e := goalsEnv(t)
 	for name, form := range map[string]url.Values{

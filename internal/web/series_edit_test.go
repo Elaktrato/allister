@@ -56,7 +56,7 @@ func (fe *fixtureEnv) comic(t *testing.T, id, title string) int64 {
 func bookKind(t *testing.T, fe *fixtureEnv) plugin.KindDef {
 	t.Helper()
 	m, _ := fe.reg.Manifest("book")
-	k, _ := kindDef(m, "book")
+	k, _ := m.Kind("book")
 	return k
 }
 
@@ -216,8 +216,8 @@ func TestSeriesEditRoundTrip(t *testing.T) {
 		t.Fatalf("url cover: %+v file %v", got, hasFile(fe.env, uploaded))
 	}
 	// clearing a field clears the own value
-	clear := url.Values{"title": {"Saga"}, "cover_url": {""}, "remove_cover": {"1"}, "parent": {"0"}}
-	if rec := fe.do("POST", base+"/edit", clear, false); rec.Code != http.StatusSeeOther {
+	cleared := url.Values{"title": {"Saga"}, "cover_url": {""}, "remove_cover": {"1"}, "parent": {"0"}}
+	if rec := fe.do("POST", base+"/edit", cleared, false); rec.Code != http.StatusSeeOther {
 		t.Fatalf("clear: %d", rec.Code)
 	}
 	got = mustSeriesWeb(t, fe, ser.UID)
@@ -619,6 +619,16 @@ func TestPartlessSeriesPages(t *testing.T) {
 	if rec := fe.get("/"); rec.Code != http.StatusOK {
 		t.Fatalf("home: %d", rec.Code)
 	}
+	// without expected parts it reads "No parts", not "0/0"
+	if err := fe.lib.UpdateSeriesDetails(bg, ser.ID, k, library.SeriesDetails{Title: "Saga", Description: "Kept text"}); err != nil {
+		t.Fatal(err)
+	}
+	body = fe.get(base).Body.String()
+	mustContain(t, body, "<span>No parts</span>")
+	mustNotContain(t, body, "0/0")
+	tab = fe.get("/book?tab=series&view=table").Body.String()
+	mustContain(t, tab, base, "No parts")
+	mustNotContain(t, tab, "0/0")
 	// a series without own data still goes with its last part
 	bare, bareIDs := fe.bookSeries(t, "Bare")
 	fe.do("POST", seriesURL("book", bare.UID)+"/parts/"+idStr(bareIDs[0])+"/remove", url.Values{}, false)

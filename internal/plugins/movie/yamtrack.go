@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 
 	"github.com/allister/allister/internal/plugin"
@@ -76,7 +75,7 @@ func yamtrackMovieKey(row yamtrack.RawRow) string {
 func movieEntry(row yamtrack.RawRow) (plugin.ParsedEntry, string) {
 	tmdbID := ""
 	if row.Source == SourceTMDB {
-		tmdbID = numericID(row.MediaID)
+		tmdbID = yamtrack.NumericID(row.MediaID)
 	}
 	title := plugin.SingleLine(row.Title, maxTitleRunes)
 	if title == "" {
@@ -104,14 +103,6 @@ func movieEntry(row yamtrack.RawRow) (plugin.ParsedEntry, string) {
 		entry.Notes = append(entry.Notes, fmt.Sprintf("source %q is not TMDB; saved as a manual entry", plugin.SingleLine(row.Source, maxIDRunes)))
 	}
 	return entry, ""
-}
-
-func numericID(s string) string {
-	n, err := strconv.Atoi(strings.TrimSpace(s))
-	if err != nil || n <= 0 {
-		return ""
-	}
-	return strconv.Itoa(n)
 }
 
 var _ plugin.Importer = yamtrackMovieImporter{}

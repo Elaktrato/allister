@@ -208,7 +208,7 @@ func (c *releaseRun) send(ctx context.Context, from, to time.Time) error {
 		if !ok || !schedules(m, row.Source) {
 			continue
 		}
-		k, ok := kindOf(m, row.Kind)
+		k, ok := m.Kind(row.Kind)
 		if !ok {
 			continue
 		}
@@ -292,7 +292,7 @@ func (c *releaseRun) sendNewGroups(ctx context.Context, now, switchedOn time.Tim
 		if !ok || !schedules(m, row.Source) {
 			continue
 		}
-		k, ok := kindOf(m, row.Kind)
+		k, ok := m.Kind(row.Kind)
 		if !ok {
 			continue
 		}
@@ -409,16 +409,6 @@ func schedules(m plugin.Manifest, source string) bool {
 		}
 	}
 	return false
-}
-
-// kindOf finds kind key of m.
-func kindOf(m plugin.Manifest, key string) (plugin.KindDef, bool) {
-	for _, k := range m.Kinds {
-		if k.Key == key {
-			return k, true
-		}
-	}
-	return plugin.KindDef{}, false
 }
 
 // defaultTitleLang is m's first declared title language, the pages' choice

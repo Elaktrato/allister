@@ -181,7 +181,7 @@ func (s *server) showAttention(w http.ResponseWriter, r *http.Request, m plugin.
 	byType := map[string][]attentionRowView{}
 	kindInputs := map[string][]fieldInput{}
 	for _, ar := range rows {
-		k, ok := kindDef(m, ar.Row.Item.Kind)
+		k, ok := m.Kind(ar.Row.Item.Kind)
 		if !ok {
 			continue
 		}
@@ -221,18 +221,18 @@ func (s *server) attentionRow(r *http.Request, m plugin.Manifest, k plugin.KindD
 	case library.ProblemRating:
 		rv.Detail = statusLabel(k, library.Completed) + ", but not rated."
 		rv.RateOptions = []statusOpt{}
-		for n := 0; n <= 10; n++ {
+		for n := range 11 {
 			rv.RateOptions = append(rv.RateOptions, statusOpt{Value: strconv.Itoa(n), Label: strconv.Itoa(n)})
 		}
 	case library.ProblemProgress:
-		def, ok := progressDef(k, k.Progress.PrimaryKey)
+		def, ok := k.Progress.Track(k.Progress.PrimaryKey)
 		total, _ := fieldNumOf(it, def.TotalField)
 		at := row.Entry.Progress[def.Key]
 		rv.primary, rv.totalValue, rv.progressAt = def, total, at
 		rv.Detail = fmt.Sprintf("%s, but only %s %s of %s.", statusLabel(k, library.Completed), lowerFirst(def.Label), fmtNum(at), fmtNum(total))
 		if ok {
 			rv.ToTotal = "Set to " + fmtNum(total) + " of " + fmtNum(total)
-			if fd, has := fieldDef(k, def.TotalField); has && fd.Editable && at > 0 {
+			if fd, has := k.Field(def.TotalField); has && fd.Editable && at > 0 {
 				rv.TotalToProg = "Set total to " + fmtNum(at)
 			}
 			rv.NotDone = "Not " + lowerFirst(statusLabel(k, library.Completed))
@@ -242,7 +242,7 @@ func (s *server) attentionRow(r *http.Request, m plugin.Manifest, k plugin.KindD
 		var inputs []fieldInput
 		all := kindInputs
 		for _, key := range p.Fields {
-			fd, ok := fieldDef(k, key)
+			fd, ok := k.Field(key)
 			if !ok {
 				continue
 			}
@@ -346,7 +346,7 @@ func (s *server) postAttention(w http.ResponseWriter, r *http.Request, pluginID 
 		s.entryNotFound(w, r)
 		return
 	}
-	k, ok := kindDef(m, row.Item.Kind)
+	k, ok := m.Kind(row.Item.Kind)
 	if !ok {
 		s.entryNotFound(w, r)
 		return
@@ -538,7 +538,7 @@ func (s *server) applyAttention(w http.ResponseWriter, r *http.Request, m plugin
 		e.Progress = map[string]float64{rv.primary.Key: rv.totalValue}
 		return failIf(s.libFor(ctx).UpdateEntry(ctx, e, nil), fail)
 	case actTotalToProgress:
-		fd, ok := fieldDef(k, rv.primary.TotalField)
+		fd, ok := k.Field(rv.primary.TotalField)
 		if !ok || !fd.Editable || rv.progressAt <= 0 {
 			return refuse("The total cannot be changed here.")
 		}
@@ -567,7 +567,7 @@ func failIf(err error, fail func(error) (*attentionNote, int)) (*attentionNote, 
 func (s *server) applyAttentionFields(w http.ResponseWriter, r *http.Request, k plugin.KindDef, rv attentionRowView, fail func(error) (*attentionNote, int), refuse func(string) (*attentionNote, int)) (*attentionNote, int) {
 	set := map[string]plugin.FieldValue{}
 	for _, key := range rv.problem.Fields {
-		fd, ok := fieldDef(k, key)
+		fd, ok := k.Field(key)
 		if !ok || !fd.Editable {
 			continue
 		}

@@ -206,7 +206,7 @@
 <div hidden data-bulk-state data-bulk-total="4" data-bulk-list="status=all&amp;view=table"></div>
 
 
-<div class="overflow-x-auto">
+<div class="relative overflow-x-auto">
   <table class="w-full text-left text-sm">
     
     <thead class="text-slate-400">

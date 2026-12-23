@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/allister/allister/internal/covers"
 	"github.com/allister/allister/internal/library"
@@ -68,10 +67,6 @@ type SyncDeps struct {
 	CoversDir string
 }
 
-func isRemote(p string) bool {
-	return strings.HasPrefix(p, "http://") || strings.HasPrefix(p, "https://")
-}
-
 // SyncItem returns the handler of sync_item jobs. It downloads a remote
 // cover, a remote banner and a remote trailer thumbnail (each stored only
 // while the item still holds the URL the job started from; the banner and
@@ -119,13 +114,9 @@ func syncItem(deps SyncDeps) Handler {
 		if p.CoverOnly {
 			return downloadCoverOnly(ctx, deps, lib, it)
 		}
-		pl, ok := deps.Registry.Get(it.PluginID)
-		if !ok {
-			return fmt.Errorf("sync item %d: plugin %q is not installed", it.ID, it.PluginID)
-		}
-		var src plugin.Source
-		if it.Source != manualSource {
-			src = pl.Source(it.Source)
+		src, err := itemSource(deps.Registry, it)
+		if err != nil {
+			return err
 		}
 		if src == nil {
 			return syncCoverOnly(ctx, deps, lib, it)
@@ -138,64 +129,16 @@ func syncItem(deps SyncDeps) Handler {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-
-		var skipCredits bool
-		credits, err := src.People(ctx, it.Kind, it.SourceID)
-		switch {
-		case errors.Is(err, plugin.ErrNotFound):
-			credits = nil
-		case errors.Is(err, plugin.ErrNotConfigured):
-			// The source has no usable credential: it cannot answer until the
-			// user configures it, so retrying is pointless. Keep the stored
-			// credits and images and finish; the key itself is never logged.
-			skipCredits = true
-		case err != nil:
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if serr := setState(ctx, lib, it.ID, "partial"); serr != nil {
-				log.Printf("sync item %d: %v", it.ID, serr)
-			}
-			if errors.Is(err, plugin.ErrRateLimited) || errors.Is(err, plugin.ErrUnavailable) {
-				// Short source trouble: retry on the bounded partial path
-				// instead of burning attempts (the cause stays in the chain).
-				return fmt.Errorf("sync item %d: people: %w: %w", it.ID, err, ErrRetryLater)
-			}
-			if errors.Is(err, plugin.ErrBadResponse) {
-				// The source answered with unusable data: it will answer the
-				// same way again, so fail at once instead of retrying.
-				return fmt.Errorf("sync item %d: people: %w: %w", it.ID, err, ErrPermanent)
-			}
-			return fmt.Errorf("sync item %d: people: %w", it.ID, err)
+		credits, known, err := fetchCredits(ctx, lib, it, src)
+		if err != nil {
+			return err
 		}
-		if !skipCredits {
-			if err := lib.SaveCredits(ctx, it.ID, credits); err != nil {
-				return fmt.Errorf("sync item %d: %w", it.ID, err)
-			}
-			people, err := lib.ItemPeople(ctx, it.ID)
+		if known {
+			failed, err := storeCredits(ctx, deps, lib, it.ID, credits)
 			if err != nil {
-				return fmt.Errorf("sync item %d: %w", it.ID, err)
+				return err
 			}
-			for _, person := range people {
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-				if !isRemote(person.ImagePath) {
-					continue
-				}
-				name, err := covers.Download(ctx, deps.HTTP, deps.CoversDir, person.ImagePath)
-				if err != nil {
-					failures = append(failures, fmt.Sprintf("person %d: %v", person.ID, err))
-					continue
-				}
-				ok, err := lib.SetPersonImagePathIf(ctx, person.ID, person.ImagePath, name)
-				if err != nil {
-					return fmt.Errorf("sync item %d: %w", it.ID, err)
-				}
-				if !ok {
-					discardDownload(ctx, deps, name)
-				}
-			}
+			failures = append(failures, failed...)
 		}
 		if err := ctx.Err(); err != nil {
 			return err
@@ -206,15 +149,102 @@ func syncItem(deps SyncDeps) Handler {
 		if err := refreshSchedule(ctx, lib, deps.Registry, it, false); err != nil {
 			log.Printf("sync item %d: schedule: %v", it.ID, err)
 		}
-
-		if len(failures) == 0 {
-			return setState(ctx, lib, it.ID, "done")
-		}
-		if err := setState(ctx, lib, it.ID, "partial"); err != nil {
-			return err
-		}
-		return fmt.Errorf("sync item %d: %d image(s) failed (first: %s): %w", it.ID, len(failures), failures[0], ErrRetryLater)
+		return finishSync(ctx, lib, it.ID, failures)
 	}
+}
+
+// itemSource returns the plugin source the item came from, or nil when there
+// is none to ask: a manual item, or a plugin that does not provide the source.
+func itemSource(reg *plugin.Registry, it *library.Item) (plugin.Source, error) {
+	pl, ok := reg.Get(it.PluginID)
+	if !ok {
+		return nil, fmt.Errorf("sync item %d: plugin %q is not installed", it.ID, it.PluginID)
+	}
+	if it.Source == manualSource {
+		return nil, nil
+	}
+	return pl.Source(it.Source), nil
+}
+
+// fetchCredits asks the item's source for its credits. known is false when
+// the source cannot answer until its credential is configured: the stored
+// credits then stay. An error is the job's result, and the item is marked
+// partial (except when the context ended).
+func fetchCredits(ctx context.Context, lib *library.Library, it *library.Item, src plugin.Source) (credits []plugin.Credit, known bool, err error) {
+	credits, err = src.People(ctx, it.Kind, it.SourceID)
+	switch {
+	case err == nil:
+		return credits, true, nil
+	case errors.Is(err, plugin.ErrNotFound):
+		return nil, true, nil
+	case errors.Is(err, plugin.ErrNotConfigured):
+		// The source has no usable credential: it cannot answer until the
+		// user configures it, so retrying is pointless. Keep the stored
+		// credits and images and finish; the key itself is never logged.
+		return nil, false, nil
+	case ctx.Err() != nil:
+		return nil, false, ctx.Err()
+	}
+	if serr := setState(ctx, lib, it.ID, "partial"); serr != nil {
+		log.Printf("sync item %d: %v", it.ID, serr)
+	}
+	switch {
+	case errors.Is(err, plugin.ErrRateLimited), errors.Is(err, plugin.ErrUnavailable):
+		// Short source trouble: retry on the bounded partial path
+		// instead of burning attempts (the cause stays in the chain).
+		return nil, false, fmt.Errorf("sync item %d: people: %w: %w", it.ID, err, ErrRetryLater)
+	case errors.Is(err, plugin.ErrBadResponse):
+		// The source answered with unusable data: it will answer the
+		// same way again, so fail at once instead of retrying.
+		return nil, false, fmt.Errorf("sync item %d: people: %w: %w", it.ID, err, ErrPermanent)
+	}
+	return nil, false, fmt.Errorf("sync item %d: people: %w", it.ID, err)
+}
+
+// storeCredits saves the item's credits and downloads the images of its
+// people that are still remote. A failed download is returned as a
+// description and the others are still tried.
+func storeCredits(ctx context.Context, deps SyncDeps, lib *library.Library, itemID int64, credits []plugin.Credit) (failures []string, err error) {
+	if err := lib.SaveCredits(ctx, itemID, credits); err != nil {
+		return nil, fmt.Errorf("sync item %d: %w", itemID, err)
+	}
+	people, err := lib.ItemPeople(ctx, itemID)
+	if err != nil {
+		return nil, fmt.Errorf("sync item %d: %w", itemID, err)
+	}
+	for _, person := range people {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if !covers.IsRemote(person.ImagePath) {
+			continue
+		}
+		name, err := covers.Download(ctx, deps.HTTP, deps.CoversDir, person.ImagePath)
+		if err != nil {
+			failures = append(failures, fmt.Sprintf("person %d: %v", person.ID, err))
+			continue
+		}
+		ok, err := lib.SetPersonImagePathIf(ctx, person.ID, person.ImagePath, name)
+		if err != nil {
+			return nil, fmt.Errorf("sync item %d: %w", itemID, err)
+		}
+		if !ok {
+			discardDownload(ctx, deps, name)
+		}
+	}
+	return failures, nil
+}
+
+// finishSync marks the item done, or partial with a later retry when images
+// failed.
+func finishSync(ctx context.Context, lib *library.Library, itemID int64, failures []string) error {
+	if len(failures) == 0 {
+		return setState(ctx, lib, itemID, "done")
+	}
+	if err := setState(ctx, lib, itemID, "partial"); err != nil {
+		return err
+	}
+	return fmt.Errorf("sync item %d: %d image(s) failed (first: %s): %w", itemID, len(failures), failures[0], ErrRetryLater)
 }
 
 // syncCoverOnly finishes an item without a source to ask (a manual item or a
@@ -275,7 +305,7 @@ func downloadItemImages(ctx context.Context, deps SyncDeps, lib *library.Library
 	}
 	var failures []string
 	for _, img := range images {
-		if !isRemote(img.url) {
+		if !covers.IsRemote(img.url) {
 			continue
 		}
 		name, err := covers.Download(ctx, deps.HTTP, deps.CoversDir, img.url)

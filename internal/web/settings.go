@@ -219,7 +219,7 @@ func validCredential(value string) bool {
 	if value == "" || len(value) > maxSourceKey {
 		return false
 	}
-	for i := 0; i < len(value); i++ {
+	for i := range len(value) {
 		if c := value[i]; c < 0x21 || c > 0x7e {
 			return false
 		}
@@ -379,3 +379,13 @@ var settingsTabsTemplate = template.Must(template.New("settings_tabs.html").Func
 		return settingsTab{Href: href, Label: label, Icon: icon, Active: href == current}
 	},
 }).ParseFS(templateFS, "templates/settings_tabs.html"))
+
+// mountGeneral registers the routes of General settings and own tags.
+func (s *server) mountGeneral(mux *routeMux) {
+	mux.HandleFunc("GET /settings", s.getSettings)
+	mux.HandleFunc("POST /settings/time-zone", s.postTimeZone)
+	mux.HandleFunc("POST /settings/list-paging", s.postListPaging)
+	mux.HandleFunc("GET /settings/tags", s.getTags)
+	mux.HandleFunc("POST /settings/tags/{id}", s.postRenameTag)
+	mux.HandleFunc("POST /settings/tags/{id}/delete", s.postDeleteTag)
+}
