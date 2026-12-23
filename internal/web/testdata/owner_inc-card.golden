@@ -21,7 +21,6 @@
           <button type="submit" class="inline-flex min-h-11 min-w-11 items-center justify-center rounded bg-slate-800/80 px-2 py-0.5 text-sm hover:bg-slate-700 focus:outline-none sm:min-h-0 sm:min-w-0 focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label="Add one episode to Show 2Saga">+1</button>
         </form>
         
-        <a href="/list/2/runs/2/notes/episode/2?return=%2Ftv" hx-get="/list/2/runs/2/notes/episode/2?return=%2Ftv" hx-target="#dialog-slot" hx-swap="innerHTML" class="rounded bg-slate-800/80 px-1.5 py-0.5 text-indigo-300 hover:bg-slate-700 hover:underline">Note on Episode 2</a>
       </span>
     </div>
   </div>

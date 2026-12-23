@@ -35,7 +35,7 @@ const icsLayout = "20060102T150405Z"
 // getCalendar serves the iCalendar feed.
 func (s *server) getCalendar(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	rows, err := s.libFor(ctx).ScheduleEntries(ctx)
+	rows, err := s.libFor(ctx).ScheduleEntries(ctx, s.now())
 	if err == nil {
 		rows, err = s.visibleSchedule(ctx, rows)
 	}

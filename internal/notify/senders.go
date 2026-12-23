@@ -17,6 +17,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/allister/allister/internal/netguard"
 )
 
 // endpoint is the common part of the three targets: one URL, a client that
@@ -236,14 +238,20 @@ func headerText(s string) string {
 // redirect is reported as its status.
 func targetClient(hc *http.Client) *http.Client {
 	if hc == nil {
-		tr := http.DefaultTransport.(*http.Transport).Clone()
-		tr.DialContext = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
-		tr.TLSHandshakeTimeout = 10 * time.Second
-		hc = &http.Client{Transport: tr, Timeout: sendTimeout}
+		hc = defaultClient()
 	}
 	c := *hc
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &c
+}
+
+// defaultClient is a target's client when none is given: bounded connect and
+// TLS waits and an overall sendTimeout.
+func defaultClient() *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.DialContext = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	tr.TLSHandshakeTimeout = 10 * time.Second
+	return &http.Client{Transport: tr, Timeout: sendTimeout}
 }
 
 // StatusError is an unexpected HTTP answer from a target.
@@ -376,6 +384,11 @@ func (rd redactor) scrub(s string) string {
 
 // transportError reports a failed request without its URL.
 func (rd redactor) transportError(op string, err error) error {
+	if errors.Is(err, netguard.ErrNotPublic) {
+		// the resolved address is not shown: it would tell a user who may
+		// not reach the local network what a name there resolves to
+		return fmt.Errorf("%s: %w: the server is on a private network, which only the admin may use", op, netguard.ErrNotPublic)
+	}
 	var ue *url.Error
 	if errors.As(err, &ue) {
 		err = ue.Err
