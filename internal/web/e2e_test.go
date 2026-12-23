@@ -99,7 +99,7 @@ var personRe = regexp.MustCompile(`href="(/people/\d+)"`)
 func TestManualEntryAndPersonFlow(t *testing.T) {
 	imgs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/jpeg")
-		w.Write([]byte("img:" + r.URL.Path))
+		w.Write([]byte(jpegMagic + "img:" + r.URL.Path))
 	}))
 	t.Cleanup(imgs.Close)
 
@@ -207,7 +207,7 @@ func TestImportFlow(t *testing.T) {
 func TestMatchFlowEndToEnd(t *testing.T) {
 	imgs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/jpeg")
-		w.Write([]byte("img:" + r.URL.Path))
+		w.Write([]byte(jpegMagic + "img:" + r.URL.Path))
 	}))
 	t.Cleanup(imgs.Close)
 
@@ -348,7 +348,7 @@ func hrefWith(t *testing.T, page, prefix string) string {
 
 // browserPost submits form to target as a same-origin browser form post.
 func (e *env) browserPost(target string, form url.Values) *httptest.ResponseRecorder {
-	req := httptest.NewRequest("POST", target, strings.NewReader(form.Encode()))
+	req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	req.Header.Set("Origin", "http://"+req.Host)
@@ -656,7 +656,7 @@ func TestBackupEndToEnd(t *testing.T) {
 func (e *proofEnv) restoreAt(t *testing.T, target string, data []byte, name string) *httptest.ResponseRecorder {
 	t.Helper()
 	body, ct := multipartBody(t, nil, &upload{field: "file", filename: name, ctype: "application/zip", data: data})
-	req := httptest.NewRequest("POST", target, body)
+	req := httptest.NewRequest(http.MethodPost, target, body)
 	req.Header.Set("Content-Type", ct)
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	rec := httptest.NewRecorder()
@@ -729,3 +729,7 @@ func TestDisablingAPluginPausesItsRunningImport(t *testing.T) {
 		t.Fatalf("%d items after resume", n)
 	}
 }
+
+// jpegMagic starts the fake cover bodies: the cover store sniffs the content
+// and ignores the Content-Type header.
+const jpegMagic = "\xff\xd8\xff"

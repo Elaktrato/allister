@@ -3,6 +3,7 @@ package web
 import (
 	"fmt"
 	"html"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"slices"
@@ -53,7 +54,7 @@ func wantOrder(t *testing.T, what, body string, want ...string) {
 
 // getWith is a GET with extra request headers.
 func (e *env) getWith(target string, headers map[string]string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest("GET", target, nil)
+	req := httptest.NewRequest(http.MethodGet, target, nil)
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
@@ -273,7 +274,7 @@ func TestGenreTagFilterHostileValuesIgnoredOrBound(t *testing.T) {
 	wantRows(t, "after", e.listGet(t, "/tv?view=table&view=table"), "Drama Show", "Other Show")
 	// at most 50 values per term type: the rest is ignored with a notice
 	vals := url.Values{}
-	for i := 0; i < 60; i++ {
+	for i := range 60 {
 		vals.Add("genre", fmt.Sprintf("g%d", i))
 	}
 	vals.Add("genre", "Drama")
@@ -533,7 +534,7 @@ func TestSortOptionsAndDirection(t *testing.T) {
 func TestFiltersSurvivePaginationLinks(t *testing.T) {
 	e := newFixtureEnv(t)
 	pagesMode(t, e.env)
-	for i := 0; i < 101; i++ {
+	for i := range 101 {
 		e.addFixture(t, "tv", "show", showWith(fmt.Sprint(i+1), fmt.Sprintf("Show %03d", i+1), []string{"Drama"}), library.Entry{Status: library.Active})
 	}
 	e.addFixture(t, "tv", "show", showWith("200", "Show Extra", []string{"Comedy"}), library.Entry{Status: library.Active})
@@ -621,7 +622,7 @@ func TestUnknownFilterKeyIgnoredWithNotice(t *testing.T) {
 	mustNotContain(t, b, "<script>x")
 	// many unknown keys: a bounded notice
 	vals := url.Values{}
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		vals.Set(fmt.Sprintf("k%03d", i), "1")
 	}
 	b = e.listGet(t, "/tv?view=table&"+vals.Encode())
@@ -691,13 +692,13 @@ func TestClearFiltersLink(t *testing.T) {
 func TestLibraryRefusalFallsBackWithNotice(t *testing.T) {
 	e := newFixtureEnv(t, func(_, tv *plugintest.Plugin) {
 		k := &tv.M.Kinds[0]
-		for i := 0; i < 21; i++ {
+		for i := range 21 {
 			k.Fields = append(k.Fields, plugin.FieldDef{Key: fmt.Sprintf("n%02d", i), Label: fmt.Sprintf("N%02d", i), Type: plugin.FieldNumber, Editable: true, Filterable: true})
 		}
 	})
 	e.addFixture(t, "tv", "show", tvShow("1", "Dark"), library.Entry{Status: library.Active})
 	vals := url.Values{"q": {"zzz"}}
-	for i := 0; i < 21; i++ {
+	for i := range 21 {
 		vals.Set(fmt.Sprintf("f.n%02d", i), "1..")
 	}
 	b := e.listGet(t, "/tv?view=table&"+vals.Encode())
@@ -788,7 +789,7 @@ func oobBlock(t *testing.T, body, oob string) string {
 func TestPushURLIsTheAppliedQuery(t *testing.T) {
 	hx := map[string]string{"HX-Request": "true", "HX-Target": "list-rows"}
 	e := newFixtureEnv(t)
-	for i := 0; i < 101; i++ {
+	for i := range 101 {
 		e.addFixture(t, "tv", "show", tvShow(fmt.Sprint(i+1), fmt.Sprintf("Show %03d", i+1)), library.Entry{Status: library.Active})
 	}
 	for target, want := range map[string]string{
@@ -804,13 +805,13 @@ func TestPushURLIsTheAppliedQuery(t *testing.T) {
 	// filters the library refused are not pushed
 	r := newFixtureEnv(t, func(_, tv *plugintest.Plugin) {
 		k := &tv.M.Kinds[0]
-		for i := 0; i < 21; i++ {
+		for i := range 21 {
 			k.Fields = append(k.Fields, plugin.FieldDef{Key: fmt.Sprintf("n%02d", i), Label: fmt.Sprintf("N%02d", i), Type: plugin.FieldNumber, Editable: true, Filterable: true})
 		}
 	})
 	r.addFixture(t, "tv", "show", tvShow("1", "Dark"), library.Entry{Status: library.Active})
 	vals := url.Values{"q": {"zzz"}}
-	for i := 0; i < 21; i++ {
+	for i := range 21 {
 		vals.Set(fmt.Sprintf("f.n%02d", i), "1..")
 	}
 	if got := r.getWith("/tv?view=table&"+vals.Encode(), hx).Header().Get("HX-Push-Url"); got != "/tv?view=table" {

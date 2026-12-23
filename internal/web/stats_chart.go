@@ -74,12 +74,12 @@ type bucketRow struct {
 // when there is no bucket or no bucket carries time, because the page shows no
 // empty chart.
 func buildTimeChart(buckets []stats.Bucket) *timeChartView {
-	var total, max float64
+	var total, peak float64
 	maxAt := 0
 	for i, b := range buckets {
 		total += b.Seconds
-		if b.Seconds > max {
-			max, maxAt = b.Seconds, i
+		if b.Seconds > peak {
+			peak, maxAt = b.Seconds, i
 		}
 	}
 	if len(buckets) == 0 || !(total > 0) {
@@ -91,7 +91,7 @@ func buildTimeChart(buckets []stats.Bucket) *timeChartView {
 	}
 	offset := chartLeftPad + (slots-len(buckets))*chartSlot/2
 	v := &timeChartView{
-		MaxLabel: buckets[maxAt].Label + " (" + fmtSpan(max) + ")",
+		MaxLabel: buckets[maxAt].Label + " (" + fmtSpan(peak) + ")",
 		Total:    fmtSpan(total),
 		Width:    chartLeftPad*2 + slots*chartSlot,
 		Height:   chartHeight,
@@ -105,7 +105,7 @@ func buildTimeChart(buckets []stats.Bucket) *timeChartView {
 	for i, b := range buckets {
 		height := 0
 		if b.Seconds > 0 {
-			height = int(math.Round(b.Seconds / max * plot))
+			height = int(math.Round(b.Seconds / peak * plot))
 			if height == 0 {
 				height = 1 // a bucket with time keeps a visible bar
 			}
@@ -137,20 +137,20 @@ type ratingRow struct {
 // buildRatingRows lists every rating value with its count, then the unrated
 // entries. The widest row (never zero) fills the bar.
 func buildRatingRows(dist [11]int, unrated int) []ratingRow {
-	max := unrated
+	peak := unrated
 	for _, n := range dist {
-		if n > max {
-			max = n
+		if n > peak {
+			peak = n
 		}
 	}
 	width := func(n int) int {
-		if max <= 0 {
+		if peak <= 0 {
 			return 0
 		}
-		return int(math.Round(float64(n) * 100 / float64(max)))
+		return int(math.Round(float64(n) * 100 / float64(peak)))
 	}
 	rows := make([]ratingRow, 0, 12)
-	for score := 0; score <= 10; score++ {
+	for score := range 11 {
 		rows = append(rows, ratingRow{Score: score, Count: dist[score], BarWidth: width(dist[score])})
 	}
 	return append(rows, ratingRow{Count: unrated, BarWidth: width(unrated), Unrated: true})
@@ -220,9 +220,9 @@ func buildHeatmap(counts map[string]int, from, to time.Time, since string) heatm
 	start := from.AddDate(0, 0, -((int(from.Weekday()) + 6) % 7))
 	v := heatmapView{Width: heatWidth, Height: heatHeight, Since: activitySince(since), Empty: true}
 	v.Weeks = make([][]heatmapDay, heatCols)
-	for col := 0; col < heatCols; col++ {
+	for col := range heatCols {
 		week := make([]heatmapDay, heatRows)
-		for row := 0; row < heatRows; row++ {
+		for row := range heatRows {
 			d := heatmapDay{X: heatLeft + col*heatStep, Y: heatTop + row*heatStep}
 			day := start.AddDate(0, 0, col*heatRows+row)
 			if !day.Before(from) && !day.After(to) {

@@ -44,6 +44,7 @@ const notesDivider = "\n\n---\n\n"
 //     survivor takes its place (same series, block and position). A series
 //     linked to the other item is linked to the survivor.
 //   - External ids of the types the survivor lacks are added.
+//   - Import rows that resolved to the other item point to the survivor.
 //   - The other item's dismissed duplicate pairs ("Not a duplicate") move
 //     to the survivor; a pair of the two items themselves is dropped. So do
 //     its dismissed needs-attention problems (the survivor's own stay).
@@ -100,6 +101,11 @@ func (l *Library) MergeItems(ctx context.Context, keepID, otherID int64, keys []
 	// deletion would clear the link)
 	if _, err := tx.ExecContext(ctx, `UPDATE series SET linked_item_id = ?, updated_at = `+nowSQL+` WHERE linked_item_id = ? AND user_id = ?`, keepID, otherID, l.userID); err != nil {
 		return fmt.Errorf("merge items: linked series: %w", err)
+	}
+	// the import rows that led to the other item lead to the survivor (the
+	// deletion would clear their link and the import report would lose it)
+	if _, err := tx.ExecContext(ctx, `UPDATE import_rows SET item_id = ? WHERE item_id = ?`, keepID, otherID); err != nil {
+		return fmt.Errorf("merge items: import rows: %w", err)
 	}
 	lists, err := mergeIDsTx(ctx, tx, `SELECT list_id FROM list_items WHERE item_id = ?`, otherID)
 	if err != nil {
@@ -335,6 +341,8 @@ func mergeRuns(ctx context.Context, tx *sql.Tx, keepID, otherID int64) error {
 		switch Status(status) {
 		case Planned, Active, Paused:
 			r.open = true
+		default:
+			// completed and dropped runs are closed
 		}
 		runs = append(runs, r)
 	}

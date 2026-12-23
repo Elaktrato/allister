@@ -50,6 +50,10 @@ type entryDialog struct {
 	// Ask is set while the dialog asks whether moving a completed run back
 	// starts a new run or corrects the current one (see postEdit).
 	Ask *runQuestion
+	// RemoveURL, RemoveConfirm and RemoveReturn drive the dialog's "Remove
+	// from library" form; RemoveReturn is Return, except that the item's
+	// own page (which the removal ends) falls back to the plugin's list.
+	RemoveURL, RemoveConfirm, RemoveReturn string
 }
 
 // runQuestion is the confirm state of the entry dialog: the question and the
@@ -252,7 +256,9 @@ func combinationTracks(k plugin.KindDef) []string {
 func (t *entryTarget) dialog(v entryValues, keys []string, ret string, stored map[string]float64) entryDialog {
 	k := t.kind
 	d := entryDialog{entryValues: v, Action: "/list/" + strconv.FormatInt(t.row.Item.ID, 10) + "/edit",
-		CancelURL: ret, Return: ret, Heading: "Edit list entry", Submit: "Save"}
+		CancelURL: ret, Return: ret, Heading: "Edit list entry", Submit: "Save",
+		RemoveURL:     "/list/" + strconv.FormatInt(t.row.Item.ID, 10) + "/remove",
+		RemoveConfirm: removeConfirm(k), RemoveReturn: t.removeReturn(ret)}
 	for _, st := range library.Statuses() {
 		d.Statuses = append(d.Statuses, statusOpt{Value: string(st), Label: statusLabel(k, st), Selected: string(st) == v.Status})
 	}
@@ -290,6 +296,25 @@ func (t *entryTarget) dialog(v entryValues, keys []string, ret string, stored ma
 		}
 	}
 	return d
+}
+
+// removeConfirm is the question asked before an entry of kind k is removed.
+func removeConfirm(k plugin.KindDef) string {
+	return "Remove this " + lowerFirst(k.Label) + " and all its saved details from your list?"
+}
+
+// removeReturn is where removing t's entry returns to: ret, unless ret is
+// the item's own page, which then shows the plugin's list of its kind.
+func (t *entryTarget) removeReturn(ret string) string {
+	path, _, _ := strings.Cut(ret, "?")
+	it := t.row.Item
+	if path != itemPath(t.man.ID, it.Source, it.SourceID) {
+		return ret
+	}
+	if len(t.man.Kinds) > 1 {
+		return "/" + t.man.ID + "?" + url.Values{"kind": {it.Kind}}.Encode()
+	}
+	return "/" + t.man.ID
 }
 
 // editResponse writes the edit dialog (htmx) or the full list page of the
@@ -377,7 +402,7 @@ func (s *server) postEdit(w http.ResponseWriter, r *http.Request) {
 			change = keys // UpdateEntry leaves an unchanged combination alone
 		}
 	}
-	var clear []string
+	var cleared []string
 	for _, def := range t.kind.Progress.Eligible {
 		name := progressField + def.Key
 		vals, posted := r.PostForm[name]
@@ -385,7 +410,7 @@ func (s *server) postEdit(w http.ResponseWriter, r *http.Request) {
 		case !slices.Contains(keys, def.Key):
 			delete(r.PostForm, name) // ignored: not part of the target combination
 		case posted && len(vals) > 0 && strings.TrimSpace(vals[0]) == "":
-			clear = append(clear, def.Key)
+			cleared = append(cleared, def.Key)
 		}
 	}
 	v, entry, perr := s.parseEntryForm(t.kind, keys, r)
@@ -427,7 +452,7 @@ func (s *server) postEdit(w http.ResponseWriter, r *http.Request) {
 		today = s.now().In(s.location(ctx))
 	}
 	if msg == "" {
-		for _, key := range clear {
+		for _, key := range cleared {
 			if _, typed := entry.Progress[key]; !typed {
 				entry.Progress[key] = 0
 			}

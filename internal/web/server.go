@@ -365,7 +365,7 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 	s.mountUsers(mux)
 	s.mountProfileSettings(mux)
 	s.mountProfiles(mux)
-	return s, refuseCrossOrigin(s.guard(mux))
+	return s, securityHeaders(refuseCrossOrigin(s.guard(mux)))
 }
 
 // requestUser is the user the request acts for (auth.UserID, which the

@@ -151,7 +151,7 @@ func TestIGDBTokenRequestAndCaching(t *testing.T) {
 		io.WriteString(w, `[]`)
 	})
 
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		var out []json.RawMessage
 		if err := c.Post(context.Background(), "games", "fields name; limit 1;", &out); err != nil {
 			t.Fatalf("Post %d: %v", i, err)
@@ -259,7 +259,7 @@ func TestIGDBTokenRefreshedBeforeExpiry(t *testing.T) {
 			clock := t0
 			c.now = func() time.Time { return clock }
 
-			for i := 0; i < 2; i++ {
+			for i := range 2 {
 				var out []json.RawMessage
 				if err := c.Post(context.Background(), "games", "fields name;", &out); err != nil {
 					t.Fatalf("Post %d: %v", i, err)
@@ -288,7 +288,7 @@ func TestIGDBTokenDefaultTTL(t *testing.T) {
 		io.WriteString(w, `[]`)
 	})
 
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		var out []json.RawMessage
 		if err := c.Post(context.Background(), "games", "fields name;", &out); err != nil {
 			t.Fatalf("Post %d: %v", i, err)
@@ -965,7 +965,7 @@ func TestIGDBPeople(t *testing.T) {
 
 func TestIGDBRecommendations(t *testing.T) {
 	var similar []string
-	for i := 0; i < 25; i++ {
+	for i := range 25 {
 		similar = append(similar, fmt.Sprintf(`{"id":%d,"name":"Similar %02d","first_release_date":1320969600,"cover":{"url":"//images.igdb.com/igdb/image/upload/t_thumb/rec.jpg"}}`, 1000+i, i))
 	}
 	body := `[{"id":9606,"name":"The Elder Scrolls V: Skyrim","similar_games":[` + strings.Join(similar, ",") + `]}]`
