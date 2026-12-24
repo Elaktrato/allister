@@ -56,11 +56,11 @@ docker run --rm -v "$PWD":/src -w /src -e CGO_ENABLED=1 <the golang image of scr
 
 gremlins was chosen over go-mutesting (the avito-tech fork) because it is coverage-guided (no time spent on uncovered code), runs mutants in parallel with per-mutant timeouts derived from the measured test time, has efficacy and coverage thresholds as exit codes, and writes a JSON report; both projects had their last release around the end of 2025. It is pinned in `tools/go.mod` (v0.8.0).
 
-Two details of the setup: gremlins v0.6.0 does not fail on its own `--threshold-efficacy` flag (the value is never read back as a number), so `scripts/ci.sh` checks each package's efficacy from the JSON report itself; and mutants run with `GOFLAGS=-count=1`, because a cached baseline test run makes gremlins' per-mutant timeouts far too short (most mutants then "time out" and the efficacy looks perfect).
+Two details of the setup: gremlins v0.6.0 does not fail on its own `--threshold-efficacy` flag (the value is never read back as a number), so `scripts/ci.sh` checks each package's efficacy from the JSON report itself; and mutants run with `GOFLAGS=-count=1`, because a cached baseline test run makes gremlins' per-mutant timeouts far too short (most mutants then "time out" and the efficacy looks perfect). `--test-selection` runs only the tests that execute the mutated line instead of the package's whole suite; the verdicts stay the same (compared mutant by mutant for `internal/settings`; the other packages gave the same totals), and it is what makes `internal/library` affordable.
 
 It runs per package, with its own threshold, for `internal/plugin`, `internal/settings`, `internal/covers`, `internal/jobs`, `internal/importer`, `internal/backup` and `internal/library` (the list and thresholds are `MUTATION_PACKAGES` in `scripts/ci.sh`). `internal/web` is left out: one run of its tests takes about 20 seconds, so its mutants would take hours. The thresholds were set a few points under the values measured when they were introduced (table below) so the job starts green; they are a ratchet: raise a package's threshold when its tests improve, never lower it to make a change pass.
 
-The job does not run on pull requests (the whole list takes about 35 minutes on a 4-core machine, `internal/library` alone 25). On demand: Actions > Mutation > Run workflow, optionally with packages (`internal/plugin internal/jobs`, or `internal/jobs=90` for a different threshold). The report (`.ci/mutation/*.json` and the logs listing every lived mutant) is uploaded as the `mutation-report` artifact, and the job summary has the table.
+The workflow does not run on pull requests. It has two jobs: `internal/library` alone (about 3.5 hours on a GitHub runner) and the other packages (about half an hour). A newer push does not cancel a run that has started; of the pushes that arrive meanwhile, only the newest runs next. On demand: Actions > Mutation > Run workflow, optionally with packages (`internal/plugin internal/jobs`, or `internal/jobs=90` for a different threshold). The report (`.ci/mutation/*.json` and the logs listing every lived mutant) is uploaded as the `mutation-report-library` and `mutation-report-other` artifacts, and each job's summary has its table.
 
 Locally:
 
@@ -161,7 +161,19 @@ Mutation testing, first measurement per package (gremlins v0.6.0, coverage-guide
 | `internal/backup` | 154 | 39 | 19 | 79.79% | 91.04% | 266 s | 76 |
 | `internal/library` | 871 | 50 | 35 | 94.57% | 96.34% | 1473 s | 91 |
 
-The lived mutants are listed in each package's log in the `mutation-report` artifact; they are the places where a test runs the code without checking its result. `internal/plugin`'s low mutant coverage comes from validation branches that only other packages' tests reach (gremlins measures coverage per package).
+Measured again on 2026-12-24 (gremlins v0.8.0 with `--test-selection`, GitHub runner, `MUTATION_WORKERS=4`):
+
+| Package | Killed | Lived | Not covered | Efficacy | Mutant coverage | Run time | Threshold |
+|---|---|---|---|---|---|---|---|
+| `internal/plugin` | 246 | 30 | 64 | 89.13% | 81.18% | 128 s | 87 |
+| `internal/settings` | 156 | 3 | 0 | 98.11% | 100.00% | 107 s | 95 |
+| `internal/covers` | 45 | 8 | 5 | 84.91% | 91.38% | 17 s | 82 |
+| `internal/jobs` | 177 | 20 | 6 | 89.85% | 97.04% | 266 s | 83 |
+| `internal/importer` | 237 | 54 | 14 | 81.44% | 95.41% | 528 s | 79 |
+| `internal/backup` | 278 | 52 | 18 | 84.24% | 94.83% | 831 s | 76 |
+| `internal/library` | 2228 | 180 | 77 | 92.52% | 96.90% | 12632 s | 91 |
+
+The lived mutants are listed in each package's log in the `mutation-report-*` artifacts; they are the places where a test runs the code without checking its result. `internal/plugin`'s low mutant coverage comes from validation branches that only other packages' tests reach (gremlins measures coverage per package).
 
 Other checks on the code base at the time (all green):
 
