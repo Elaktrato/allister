@@ -578,6 +578,15 @@ func TestBackupConfigDefaultsAndValidation(t *testing.T) {
 			t.Errorf("%s: %v", u, err)
 		}
 	}
+	for _, c := range []BackupConfig{
+		{Keep: 1, Weekday: time.Sunday},
+		{Keep: MaxBackupKeep, Weekday: time.Saturday, Hour: 23, Minute: 59},
+		{Keep: 7, WebDAVUser: strings.Repeat("a", maxBackupText)},
+	} {
+		if err := s.SetBackupConfig(ctx, c); err != nil {
+			t.Errorf("limit value refused: %v", err)
+		}
+	}
 	want := BackupConfig{
 		Enabled: true, Weekly: true, Weekday: time.Friday, Hour: 23, Minute: 59, Keep: 365,
 		Target: "s3", S3Endpoint: "https://s3.example.com", S3Region: "eu", S3Bucket: "b", S3Prefix: "p/",
@@ -872,6 +881,9 @@ func TestSetNotifyTargetIsAtomic(t *testing.T) {
 }
 
 func TestValidNtfyTopic(t *testing.T) {
+	if !ValidNtfyTopic("azAZ09") {
+		t.Error("the first and last letters and digits must be valid")
+	}
 	for v, want := range map[string]bool{"": false, "abc": true, "A_b-9": true, "a.b": false, "ä": false, strings.Repeat("x", 64): true} {
 		if got := ValidNtfyTopic(v); got != want {
 			t.Errorf("ValidNtfyTopic(%q) = %v", v, got)
