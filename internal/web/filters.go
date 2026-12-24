@@ -19,12 +19,11 @@ package web
 // values are absent (a plain GET form sends every input).
 
 import (
+	"maps"
 	"net/url"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/allister/allister/internal/library"
 	"github.com/allister/allister/internal/plugin"
@@ -61,16 +60,6 @@ type listFilters struct {
 	Unrated, Zero      bool
 	Unmatched, Partial bool
 	Sort, Dir          string // "" = the default (recently updated, newest first)
-}
-
-// field returns the filter of a field key.
-func (f listFilters) field(key string) (fieldFilter, bool) {
-	for _, ff := range f.Fields {
-		if ff.Key == key {
-			return ff, true
-		}
-	}
-	return fieldFilter{}, false
 }
 
 // values encodes the state canonically (defaults omitted).
@@ -156,7 +145,7 @@ func (f listFilters) apply(k plugin.KindDef, q *library.Query) {
 	q.Text = f.Q
 	q.Filters = nil
 	for _, ff := range f.Fields {
-		fd, _ := fieldDef(k, ff.Key)
+		fd, _ := k.Field(ff.Key)
 		q.Filters = append(q.Filters, library.Filter{Key: ff.Key, Op: filterOp(fd, ff.Values), Values: ff.Values})
 	}
 	q.Genres, q.Tags, q.GenresAll, q.TagsAll = f.Genres, f.Tags, f.GenresAll, f.TagsAll
@@ -211,7 +200,7 @@ func filterParams(q url.Values) map[string][]string {
 	out := map[string][]string{}
 	for key, vals := range q {
 		for _, v := range vals {
-			if v = strings.TrimSpace(cutRunes(v, maxFilterRunes)); v != "" {
+			if v = strings.TrimSpace(plugin.TruncateRunes(v, maxFilterRunes)); v != "" {
 				out[key] = append(out[key], v)
 			}
 		}
@@ -219,145 +208,45 @@ func filterParams(q url.Values) map[string][]string {
 	return out
 }
 
-// cutRunes cuts s to at most n runes (no ellipsis: the value is used).
-func cutRunes(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
-		return s
-	}
-	return string([]rune(s)[:n])
-}
-
 // parseFilters reads the filter and sort parameters of a request for the
 // kind k. It returns the valid state and the sorted list of
 // rejected keys (unknown keys, or keys with malformed values).
 func parseFilters(k plugin.KindDef, q url.Values) (listFilters, []string) {
-	var f listFilters
-	params := filterParams(q)
-	rejected := map[string]bool{}
-	reject := func(key string) { rejected[key] = true }
-	seen := map[string]bool{}
+	r := newParamReader(q)
 	for _, key := range listParamKeys {
-		seen[key] = true
+		r.known[key] = true
 	}
-	take := func(key string) []string { seen[key] = true; return params[key] }
-
-	if qs := take("q"); len(qs) > 0 {
+	var f listFilters
+	if qs := r.all("q"); len(qs) > 0 {
 		f.Q = qs[0]
 	}
-	for _, fd := range k.Fields {
-		if !fd.Filterable {
-			continue
-		}
-		key := "f." + fd.Key
-		vals := take(key)
-		ranged := fd.Type == plugin.FieldNumber || fd.Type == plugin.FieldDate
-		if ranged {
-			from, to := take(key+".from"), take(key+".to")
-			if len(vals) > 0 { // the canonical value wins; the aliases are named
-				if len(from) > 0 {
-					reject(key + ".from")
-				}
-				if len(to) > 0 {
-					reject(key + ".to")
-				}
-			} else if len(from) > 0 || len(to) > 0 {
-				if len(from) > 1 || len(to) > 1 {
-					reject(key)
-					continue
-				}
-				vals = []string{strings.Join(from, "") + ".." + strings.Join(to, "")}
-			}
-		}
-		if len(vals) == 0 {
-			continue
-		}
-		if len(vals) > 1 && fd.Type != plugin.FieldEnum && fd.Type != plugin.FieldList {
-			reject(key)
-			continue
-		}
-		ff := fieldFilter{Key: fd.Key, Values: vals}
-		if library.CheckFilter(k, library.Filter{Key: fd.Key, Op: filterOp(fd, vals), Values: vals}) != nil {
-			reject(key)
-			continue
-		}
-		f.Fields = append(f.Fields, ff)
-	}
-	for _, t := range []struct {
-		key  string
-		def  plugin.TermDef
-		vals *[]string
-		all  *bool
-	}{{"genre", k.Genres, &f.Genres, &f.GenresAll}, {"tag", k.Tags, &f.Tags, &f.TagsAll}} {
-		vals, mode := take(t.key), take(t.key+"_mode")
-		switch {
-		case len(mode) == 0, len(mode) == 1 && mode[0] == "any":
-		case len(mode) == 1 && mode[0] == "all":
-			*t.all = true
-		default:
-			reject(t.key + "_mode")
-		}
-		if len(vals) == 0 {
-			*t.all = false
-			continue
-		}
-		if !t.def.Enabled || !t.def.Filterable {
-			reject(t.key)
-			*t.all = false
-			continue
-		}
-		*t.vals = distinctTerms(vals, func() { reject(t.key) })
-	}
+	f.Fields = r.fields(k)
+	f.Genres, f.GenresAll = r.terms("genre", k.Genres.Enabled && k.Genres.Filterable)
+	f.Tags, f.TagsAll = r.terms("tag", k.Tags.Enabled && k.Tags.Filterable)
 	// own tags: every kind offers them
-	if vals, all := take(userTagParam), take(userTagAllParam); len(vals) > 0 {
-		f.UserTags = distinctTerms(vals, func() { reject(userTagParam) })
-		switch {
-		case len(all) == 0:
-		case len(all) == 1 && all[0] == "1":
-			f.UserTagsAll = true
-		default:
-			reject(userTagAllParam)
-		}
-	} else if len(all) > 1 || len(all) == 1 && all[0] != "1" {
-		reject(userTagAllParam)
+	allUserTags := r.flag(userTagAllParam)
+	if vals := r.all(userTagParam); len(vals) > 0 {
+		f.UserTags, f.UserTagsAll = r.distinct(userTagParam, vals), allUserTags
 	}
-	switch vals := take("progress"); {
+	switch vals := r.all("progress"); {
 	case len(vals) == 0:
 	case len(vals) == 1 && slices.Contains(progressStates, library.ProgressState(vals[0])):
 		f.Progress = library.ProgressState(vals[0])
 	default:
-		reject("progress")
+		r.reject("progress")
 	}
-	f.RatingMin = parseScore(take("rmin"), "rmin", reject)
-	f.RatingMax = parseScore(take("rmax"), "rmax", reject)
+	f.RatingMin = parseScore(r.all("rmin"), "rmin", r.reject)
+	f.RatingMax = parseScore(r.all("rmax"), "rmax", r.reject)
 	if f.RatingMin != nil && f.RatingMax != nil && *f.RatingMin > *f.RatingMax {
 		f.RatingMin, f.RatingMax = nil, nil
-		reject("rmin")
-		reject("rmax")
+		r.reject("rmin")
+		r.reject("rmax")
 	}
-	for _, b := range []struct {
-		key string
-		on  *bool
-	}{{"unrated", &f.Unrated}, {"zero", &f.Zero}, {"unmatched", &f.Unmatched}, {"partial", &f.Partial}} {
-		switch vals := take(b.key); {
-		case len(vals) == 0:
-		case len(vals) == 1 && vals[0] == "1":
-			*b.on = true
-		default:
-			reject(b.key)
-		}
-	}
-	f.Sort, f.Dir = parseSort(k, take("sort"), take("dir"), reject)
-	for key := range q {
-		if !seen[key] {
-			reject(key)
-		}
-	}
-	keys := make([]string, 0, len(rejected))
-	for key := range rejected {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return f, keys
+	f.Unrated, f.Zero = r.flag("unrated"), r.flag("zero")
+	f.Unmatched, f.Partial = r.flag("unmatched"), r.flag("partial")
+	f.Sort, f.Dir = parseSort(k, r.all("sort"), r.all("dir"), r.reject)
+	r.rejectUnknown(maps.Keys(q))
+	return f, r.rejectedKeys()
 }
 
 // The own-tag filter's URL parameters.
@@ -365,24 +254,6 @@ const (
 	userTagParam    = "ut"
 	userTagAllParam = "ut_all"
 )
-
-// distinctTerms are the distinct values (case-insensitive), at most
-// maxTermValues: the scan stops at the first value beyond the cap (calling
-// over), so the work stays bounded.
-func distinctTerms(vals []string, over func()) []string {
-	var keep []string
-	for _, v := range vals {
-		if slices.ContainsFunc(keep, func(x string) bool { return strings.EqualFold(x, v) }) {
-			continue
-		}
-		if len(keep) == maxTermValues {
-			over()
-			break
-		}
-		keep = append(keep, v)
-	}
-	return keep
-}
 
 // progressStates are the values of the progress filter, in the bar's order.
 var progressStates = []library.ProgressState{library.ProgressNotStarted, library.ProgressInProgress, library.ProgressFinished}
@@ -520,6 +391,51 @@ type filterBar struct {
 // closed as the user left it.)
 func (b *filterBar) outOfBand() { b.OOB = true }
 
+// findFilter returns the filter of a field key.
+func findFilter(fields []fieldFilter, key string) (fieldFilter, bool) {
+	for _, ff := range fields {
+		if ff.Key == key {
+			return ff, true
+		}
+	}
+	return fieldFilter{}, false
+}
+
+// fieldInputs builds the filter inputs of the kind's filterable fields, filled
+// with the filters that are set.
+func fieldInputs(k plugin.KindDef, fields []fieldFilter) []filterField {
+	var out []filterField
+	for _, fd := range k.Fields {
+		if !fd.Filterable {
+			continue
+		}
+		cur, _ := findFilter(fields, fd.Key)
+		in := filterField{Label: fd.Label, Name: "f." + fd.Key}
+		switch fd.Type {
+		case plugin.FieldEnum:
+			in.Type = "enum"
+			for _, value := range fd.EnumValues {
+				in.Options = append(in.Options, option{Value: value, Label: value, Selected: slices.Contains(cur.Values, value)})
+			}
+		case plugin.FieldNumber, plugin.FieldDate:
+			in.Type = string(fd.Type)
+			in.FromName, in.ToName = in.Name+".from", in.Name+".to"
+			if len(cur.Values) == 1 {
+				lo, hi, ok := strings.Cut(cur.Values[0], "..")
+				if !ok {
+					hi = lo
+				}
+				in.From, in.To = lo, hi
+			}
+		default:
+			in.Type = "text"
+			in.Value = strings.Join(cur.Values, " ")
+		}
+		out = append(out, in)
+	}
+	return out
+}
+
 // buildFilterBar draws the bar of kind k from the schema: only Filterable
 // fields, genres and tags only when enabled and filterable (with the counts
 // in genres/tags; a selected term without a count shows 0).
@@ -544,34 +460,7 @@ func buildFilterBar(m plugin.Manifest, k plugin.KindDef, lq listQuery, genres, t
 	if f.RatingMax != nil {
 		b.RatingMax = strconv.Itoa(*f.RatingMax)
 	}
-	for _, fd := range k.Fields {
-		if !fd.Filterable {
-			continue
-		}
-		cur, _ := f.field(fd.Key)
-		in := filterField{Label: fd.Label, Name: "f." + fd.Key}
-		switch fd.Type {
-		case plugin.FieldEnum:
-			in.Type = "enum"
-			for _, v := range fd.EnumValues {
-				in.Options = append(in.Options, option{Value: v, Label: v, Selected: slices.Contains(cur.Values, v)})
-			}
-		case plugin.FieldNumber, plugin.FieldDate:
-			in.Type = string(fd.Type)
-			in.FromName, in.ToName = in.Name+".from", in.Name+".to"
-			if len(cur.Values) == 1 {
-				lo, hi, ok := strings.Cut(cur.Values[0], "..")
-				if !ok {
-					hi = lo
-				}
-				in.From, in.To = lo, hi
-			}
-		default:
-			in.Type = "text"
-			in.Value = strings.Join(cur.Values, " ")
-		}
-		b.Fields = append(b.Fields, in)
-	}
+	b.Fields = fieldInputs(k, f.Fields)
 	if k.Genres.Enabled && k.Genres.Filterable {
 		b.Genres = termBar(k.Genres, "genre", f.Genres, f.GenresAll, genres)
 	}

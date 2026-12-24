@@ -94,6 +94,7 @@ The checks in `scripts/ci.sh` (run by the GitHub workflows and locally, see `doc
 | actionlint (with shellcheck) | `rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667` |
 | gitleaks | `ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f` |
 | Trivy (image scan and SBOM) | `aquasec/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c` |
+| OWASP ZAP (baseline scan) | `zaproxy/zap-stable:2.17.1@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c` (pinned 2026-12-14; released 2026-11-29; the same index digest as `ghcr.io/zaproxy/zaproxy:2.17.1`) |
 
 Go itself is the build image above (`scripts/ci.sh` reads it from `scripts/go.sh`).
 
@@ -108,7 +109,7 @@ Every third-party action in `.github/workflows` is referenced by its full commit
 | `actions/upload-artifact` | `v7.0.2` | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` |
 | `docker/setup-buildx-action` | `v4.4.1` | `f87e5991a6d7451dcb8d9637bfbc97413f497069` |
 | `docker/build-push-action` | `v7.4.0` | `c3c9e263c25d99ce0380d002d59b67737d91b0dc` |
-| `github/codeql-action` | `v4.39.5` | `915412ff23e8b7659517e607487dbeae018f2934` |
+| `github/codeql-action` | `v4.39.7` | `536ab0cf61cdc964bbc218ac93b5274e7c297b2c` |
 | `actions/setup-go` | `v7.1.0` | `d8cbb8045d7f43706b9177cceb36c1f91a6644d5` |
 | `actions/dependency-review-action` | `v5.0.1` | `bbc44d14a204704ccc493733616cd1e93a0321ec` |
 | `ossf/scorecard-action` | `v2.6.0` | `23f22cd43608bae7a1f1fa2603d7314dee9538a5` |

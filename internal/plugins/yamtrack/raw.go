@@ -92,8 +92,8 @@ func ParseRaw(r io.Reader) ([]RawRow, error) {
 		}
 		row := RawRow{
 			Line: line, Source: get("source"), MediaID: get("media_id"),
-			MediaType: get("media_type"), Title: truncate(get("title"), maxTitleRunes),
-			ImageURL: get("image"), StatusRaw: get("status"), Comment: truncate(get("notes"), maxCommentRunes),
+			MediaType: get("media_type"), Title: plugin.TruncateRunes(get("title"), maxTitleRunes),
+			ImageURL: get("image"), StatusRaw: get("status"), Comment: plugin.TruncateRunes(get("notes"), maxCommentRunes),
 		}
 		row.Status = statusMap[strings.ToLower(row.StatusRaw)]
 		row.SeasonNumber = parseRawInt(get("season_number"), "season_number", &row.Notes)

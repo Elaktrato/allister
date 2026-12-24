@@ -85,6 +85,7 @@ func TestJobWithoutUserIsPermanent(t *testing.T) {
 		KindSyncItem:    SyncItem(e.deps),
 		KindRefreshItem: RefreshItem(e.deps, nil),
 		KindSequelCheck: SequelCheck(e.deps),
+		KindSeriesCover: SeriesCover(e.deps),
 		KindSchedule:    Schedule(ScheduleDeps{Library: e.store, Registry: e.reg}),
 		KindScheduledImport: ScheduledImport(ScheduledImportDeps{
 			Imports: &fakeImports{}, Queue: &fakeScheduleQueue{},

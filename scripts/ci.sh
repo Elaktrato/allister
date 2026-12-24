@@ -24,6 +24,9 @@
 #   trivy-sarif <image>  the same findings as SARIF on stdout (never fails)
 #   sbom <image> <file>  write an SPDX JSON SBOM of a local image
 #   smoke <image>        run the image, check /healthz and /version, remove it
+#   zap <image>          run the image and scan it with the OWASP ZAP baseline
+#                        (passive) in Open and in Accounts mode; rules in
+#                        scripts/zap-rules.tsv; writes .ci/zap/
 #   all                  fmt tidy vet lint test vuln hadolint actionlint
 #                        shell gitleaks
 set -euo pipefail
@@ -34,6 +37,7 @@ HADOLINT_IMAGE=hadolint/hadolint:v2.15.1@sha256:32dac94127fd60b7b7e3fbfc65e1383b
 ACTIONLINT_IMAGE=rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
 GITLEAKS_IMAGE=ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
 TRIVY_IMAGE=aquasec/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c
+ZAP_IMAGE=zaproxy/zap-stable:2.17.1@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
 
 # Packages under mutation test, most valuable first, each with its minimum
 # test efficacy (killed / (killed + lived), in percent). The thresholds sit a
@@ -265,6 +269,96 @@ smoke)
 		;;
 	esac
 	;;
+zap)
+	# The ZAP baseline scan: ZAP spiders the running app and reports what it
+	# sees in the answers (headers, cookies, error pages, leaks). It is
+	# passive: nothing is attacked, and the spider submits no POST form (no
+	# request that could switch a mode or delete something). That needs
+	# --autooff: the Automation Framework plan zap-baseline builds otherwise
+	# has a spider job that ignores spider.postform and posts forms anyway
+	# (seen in CI: it created and deleted lists). Two scans of the same container: Open
+	# mode (every page, as the owner sees them) and Accounts mode as an
+	# anonymous visitor (the login page and what answers without a session).
+	# The level of each rule (FAIL, WARN, INFO, IGNORE) is in
+	# scripts/zap-rules.tsv; only FAIL fails the check. -silent keeps ZAP from
+	# updating its add-ons from the internet at start, so the rules are the
+	# ones in the pinned image, the same on every run and locally.
+	image=${1:?usage: scripts/ci.sh zap <image>}
+	port=${ZAP_APP_PORT:-18394}
+	name=allister-ci-zap-$$
+	net=allister-ci-zap-$$
+	rm -rf "$out/zap"
+	mkdir -p "$out/zap"
+	cp scripts/zap-rules.tsv "$out/zap/rules.tsv"
+	# ZAP runs as its own user (zap, uid 1000) and writes its reports here
+	chmod 777 "$out/zap"
+	docker network create "$net" >/dev/null
+	trap 'docker rm -f "$name" >/dev/null 2>&1 || true; docker network rm "$net" >/dev/null 2>&1 || true' EXIT
+	docker run -d --name "$name" --network "$net" --network-alias allister -p "127.0.0.1:$port:8080" "$image" >/dev/null
+	base=http://127.0.0.1:$port
+	for _ in $(seq 1 30); do
+		[ "$(curl -fsS "$base/healthz" 2>/dev/null)" = ok ] && break
+		sleep 1
+	done
+	# zap_scan LABEL PATH: one baseline scan of http://allister:8080PATH
+	zap_scan() {
+		local label=$1 path=$2 log=$out/zap/$1.log rc=0
+		docker run --rm --network "$net" -v "$out/zap":/zap/wrk:rw "$ZAP_IMAGE" \
+			zap-baseline.py -t "http://allister:8080$path" -c rules.tsv -m 2 -I --autooff \
+			-z '-silent -config spider.postform=false' \
+			-r "$label.html" -J "$label.json" -w "$label.md" >"$log" 2>&1 || rc=$?
+		grep -vE '^PASS: ' "$log" || true
+		# the reports are written by ZAP's user; make them readable for upload
+		chmod -R a+r "$out/zap" 2>/dev/null || true
+		# ZAP answers 0 even when its spider cannot reach the target, so a
+		# scan that saw (almost) nothing is a failure of its own
+		urls=$(sed -nE 's/^Total of ([0-9]+) URLs$/\1/p' "$log")
+		if [ "${urls:-0}" -lt 3 ]; then
+			echo "zap: $label: the spider found ${urls:-no} URLs; the scan did not reach the app" >&2
+			return 1
+		fi
+		# 1: a FAIL rule alerted; anything else but 0 is an error of ZAP
+		if [ "$rc" -ne 0 ]; then
+			echo "zap: $label: exit $rc (1: a FAIL rule alerted, 3: ZAP error)" >&2
+			return 1
+		fi
+		echo "zap: $label: ok ($urls URLs)"
+	}
+	failed=""
+	zap_scan open / || failed=1
+	# switch on Accounts (no Origin header, so the cross-origin check lets
+	# the plain form post through), then scan as a visitor without a session
+	pw=$(head -c 24 /dev/urandom | base64)
+	code=$(curl -sS -o /dev/null -w '%{http_code}' "$base/settings/security/accounts" \
+		--data-urlencode username=zapadmin --data-urlencode "password=$pw" --data-urlencode "confirm=$pw")
+	if [ "$code" != 303 ]; then
+		echo "zap: switching on Accounts answered $code, want 303" >&2
+		exit 1
+	fi
+	case "$(curl -s -o /dev/null -w '%{http_code}' "$base/")" in
+	303 | 401) ;;
+	*)
+		echo "zap: Accounts mode did not lock the app" >&2
+		exit 1
+		;;
+	esac
+	zap_scan accounts /login || failed=1
+	{
+		echo "### ZAP baseline"
+		echo
+		echo "Full reports: the \`zap-reports\` artifact (HTML, JSON, Markdown)."
+		for label in open accounts; do
+			[ -f "$out/zap/$label.log" ] || continue
+			echo
+			echo "#### $label"
+			echo
+			echo '```'
+			grep -E '^(FAIL|WARN|INFO|IGNORE)' "$out/zap/$label.log" || true
+			echo '```'
+		done
+	} | summary
+	[ -z "$failed" ]
+	;;
 all)
 	for c in fmt tidy vet lint test vuln hadolint actionlint shell gitleaks; do
 		echo "== $c"
@@ -272,7 +366,7 @@ all)
 	done
 	;;
 *)
-	sed -n '2,28s/^# \{0,1\}//p' "$0" >&2
+	sed -n '2,31s/^# \{0,1\}//p' "$0" >&2
 	exit 2
 	;;
 esac

@@ -1,11 +1,13 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -210,115 +212,142 @@ func (s *server) postNotifyTarget(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	f := r.PostForm
-	get := func(k string) string { return strings.TrimSpace(f.Get(k)) }
-	cfg := saved
-	cfg.Target = get("target")
-	if cfg.Target == "none" {
-		cfg.Target = ""
-	}
-	cfg.GotifyURL, cfg.NtfyURL, cfg.NtfyTopic, cfg.WebhookURL = get("gotify_url"), get("ntfy_url"), get("ntfy_topic"), get("webhook_url")
-	cfg.AllowHTTP = f.Get("allow_http") == "1"
-	gotifyPrio, ntfyPrio := get("gotify_priority"), get("ntfy_priority")
-	entered := map[string]string{"gotify_token": get("gotify_token"), "ntfy_token": get("ntfy_token"), "webhook_secret": get("webhook_secret")}
-	overlay := func(p *notifyPage) {
-		p.Target = shownText(cfg.Target)
-		p.GotifyURL, p.NtfyURL, p.NtfyTopic, p.WebhookURL = shownText(cfg.GotifyURL), shownText(cfg.NtfyURL), shownText(cfg.NtfyTopic), shownText(cfg.WebhookURL)
-		p.GotifyPriority, p.NtfyPriority = shownText(gotifyPrio), shownText(ntfyPrio)
-		p.AllowHTTP = cfg.AllowHTTP
-	}
-	refuse := func(msg string) { s.refuseNotify(w, r, msg, overlay) }
-	switch cfg.Target {
-	case "", settings.NotifyTargetGotify, settings.NotifyTargetNtfy, settings.NotifyTargetWebhook:
-	default:
-		refuse("Please choose where notifications go.")
-		return
-	}
-	for _, c := range []struct{ label, v string }{
-		{"The Gotify server URL", cfg.GotifyURL}, {"The Gotify priority", gotifyPrio},
-		{"The ntfy server URL", cfg.NtfyURL}, {"The ntfy topic", cfg.NtfyTopic}, {"The ntfy priority", ntfyPrio},
-		{"The webhook URL", cfg.WebhookURL},
-	} {
-		if p := textProblem(c.label, c.v, maxBackupField); p != "" {
-			refuse(p)
-			return
-		}
-	}
-	for _, sec := range notifySecrets {
-		if p := textProblem("The "+sec.label, entered[sec.field], maxBackupSecret); p != "" {
-			refuse(p)
-			return
-		}
-	}
-	for _, c := range []struct{ label, v string }{{"The Gotify server URL", cfg.GotifyURL}, {"The ntfy server URL", cfg.NtfyURL}, {"The webhook URL", cfg.WebhookURL}} {
-		if p := urlProblem(c.label, c.v, cfg.AllowHTTP); p != "" {
-			refuse(p)
-			return
-		}
-	}
-	var ok bool
-	if cfg.GotifyPriority, ok = parsePriority(gotifyPrio, settings.MaxGotifyPriority); !ok {
-		refuse(fmt.Sprintf("The Gotify priority must be a number from 0 to %d (empty for the default).", settings.MaxGotifyPriority))
-		return
-	}
-	if cfg.NtfyPriority, ok = parsePriority(ntfyPrio, settings.MaxNtfyPriority); !ok {
-		refuse(fmt.Sprintf("The ntfy priority must be a number from 0 to %d (empty for the default).", settings.MaxNtfyPriority))
-		return
-	}
-	if cfg.NtfyTopic != "" && !settings.ValidNtfyTopic(cfg.NtfyTopic) {
-		refuse("The ntfy topic may hold only letters, digits, - and _ (at most 64).")
-		return
-	}
-	switch {
-	case cfg.Target == settings.NotifyTargetGotify && cfg.GotifyURL == "":
-		refuse("Please enter the Gotify server URL.")
-		return
-	case cfg.Target == settings.NotifyTargetNtfy && cfg.NtfyURL == "":
-		refuse("Please enter the ntfy server URL.")
-		return
-	case cfg.Target == settings.NotifyTargetNtfy && cfg.NtfyTopic == "":
-		refuse("Please enter the ntfy topic.")
-		return
-	case cfg.Target == settings.NotifyTargetWebhook && cfg.WebhookURL == "":
-		refuse("Please enter the webhook URL.")
-		return
-	}
-	// a stored secret belongs to the server it was entered for: another
-	// server (of any type, selected or not) needs it again
-	for _, sec := range notifySecrets {
-		if entered[sec.field] != "" {
-			continue
-		}
-		stored, err := s.setFor(ctx).NotifySecret(ctx, sec.field)
-		if err != nil {
+	form := readNotifyForm(saved, r.PostForm)
+	refuse := func(msg string) { s.refuseNotify(w, r, msg, form.show) }
+	problem := form.problem()
+	if problem == "" {
+		if problem, err = s.notifySecretProblem(ctx, saved, form); err != nil {
 			s.internalError(w, r, err)
 			return
 		}
-		switch {
-		case stored == "" && sec.required && cfg.Target == sec.target:
-			refuse("Please enter the " + sec.label + ".")
-			return
-		case stored != "" && sec.address(cfg) != "" && !sameServer(sec.address(saved), sec.address(cfg)):
-			msg := "Please enter the " + sec.label + " again for the new server"
-			if !sec.required {
-				msg += ", or clear it first"
-			}
-			refuse(msg + ".")
-			return
-		}
 	}
-	if saved.Target == "" && cfg.Target != "" {
+	if problem != "" {
+		refuse(problem)
+		return
+	}
+	if saved.Target == "" && form.cfg.Target != "" {
 		// no release from before the first target counts
-		cfg.ReleaseSince = s.now()
+		form.cfg.ReleaseSince = s.now()
 	}
 	// one transaction: a failed write never leaves a new server with the old
 	// secret
-	if err := s.setFor(ctx).SetNotifyTarget(ctx, cfg, entered); err != nil {
+	if err := s.setFor(ctx).SetNotifyTarget(ctx, form.cfg, form.entered); err != nil {
 		log.Printf("notification settings: %s", logSafe(err))
 		refuse("These settings could not be saved (see the log).")
 		return
 	}
 	s.redirectNotify(w, r, "The notification target was saved.", "")
+}
+
+// notifyForm is the posted target form.
+type notifyForm struct {
+	cfg settings.NotifyConfig
+	// the priorities as typed; problem sets those of cfg
+	gotifyPriority, ntfyPriority string
+	entered                      map[string]string // the typed secrets, by field
+}
+
+// readNotifyForm reads the target form over the saved settings.
+func readNotifyForm(saved settings.NotifyConfig, form url.Values) *notifyForm {
+	get := func(k string) string { return strings.TrimSpace(form.Get(k)) }
+	f := &notifyForm{cfg: saved, gotifyPriority: get("gotify_priority"), ntfyPriority: get("ntfy_priority"), entered: map[string]string{}}
+	f.cfg.Target = postedTarget(form)
+	f.cfg.GotifyURL, f.cfg.NtfyURL, f.cfg.NtfyTopic, f.cfg.WebhookURL = get("gotify_url"), get("ntfy_url"), get("ntfy_topic"), get("webhook_url")
+	f.cfg.AllowHTTP = form.Get("allow_http") == "1"
+	for _, sec := range notifySecrets {
+		f.entered[sec.field] = get(sec.field)
+	}
+	return f
+}
+
+// show shows the posted values on the page of a refused form.
+func (f *notifyForm) show(p *notifyPage) {
+	p.Target = shownText(f.cfg.Target)
+	p.GotifyURL, p.NtfyURL, p.NtfyTopic, p.WebhookURL = shownText(f.cfg.GotifyURL), shownText(f.cfg.NtfyURL), shownText(f.cfg.NtfyTopic), shownText(f.cfg.WebhookURL)
+	p.GotifyPriority, p.NtfyPriority = shownText(f.gotifyPriority), shownText(f.ntfyPriority)
+	p.AllowHTTP = f.cfg.AllowHTTP
+}
+
+// problem says why the form is refused, "" when it is acceptable, and reads
+// the priorities into cfg. The secrets a target needs are
+// notifySecretProblem's.
+func (f *notifyForm) problem() string {
+	switch f.cfg.Target {
+	case "", settings.NotifyTargetGotify, settings.NotifyTargetNtfy, settings.NotifyTargetWebhook:
+	default:
+		return "Please choose where notifications go."
+	}
+	secrets := make([]labelled, 0, len(notifySecrets))
+	for _, sec := range notifySecrets {
+		secrets = append(secrets, labelled{"The " + sec.label, f.entered[sec.field]})
+	}
+	if p := cmp.Or(
+		textProblems(maxBackupField, []labelled{
+			{"The Gotify server URL", f.cfg.GotifyURL}, {"The Gotify priority", f.gotifyPriority},
+			{"The ntfy server URL", f.cfg.NtfyURL}, {"The ntfy topic", f.cfg.NtfyTopic}, {"The ntfy priority", f.ntfyPriority},
+			{"The webhook URL", f.cfg.WebhookURL},
+		}),
+		textProblems(maxBackupSecret, secrets),
+		urlProblems(f.cfg.AllowHTTP, []labelled{
+			{"The Gotify server URL", f.cfg.GotifyURL}, {"The ntfy server URL", f.cfg.NtfyURL}, {"The webhook URL", f.cfg.WebhookURL},
+		}),
+		f.readPriorities(),
+	); p != "" {
+		return p
+	}
+	if f.cfg.NtfyTopic != "" && !settings.ValidNtfyTopic(f.cfg.NtfyTopic) {
+		return "The ntfy topic may hold only letters, digits, - and _ (at most 64)."
+	}
+	switch {
+	case f.cfg.Target == settings.NotifyTargetGotify && f.cfg.GotifyURL == "":
+		return "Please enter the Gotify server URL."
+	case f.cfg.Target == settings.NotifyTargetNtfy && f.cfg.NtfyURL == "":
+		return "Please enter the ntfy server URL."
+	case f.cfg.Target == settings.NotifyTargetNtfy && f.cfg.NtfyTopic == "":
+		return "Please enter the ntfy topic."
+	case f.cfg.Target == settings.NotifyTargetWebhook && f.cfg.WebhookURL == "":
+		return "Please enter the webhook URL."
+	}
+	return ""
+}
+
+// readPriorities reads the typed priorities into cfg, or says what is wrong
+// with them.
+func (f *notifyForm) readPriorities() string {
+	var ok bool
+	if f.cfg.GotifyPriority, ok = parsePriority(f.gotifyPriority, settings.MaxGotifyPriority); !ok {
+		return fmt.Sprintf("The Gotify priority must be a number from 0 to %d (empty for the default).", settings.MaxGotifyPriority)
+	}
+	if f.cfg.NtfyPriority, ok = parsePriority(f.ntfyPriority, settings.MaxNtfyPriority); !ok {
+		return fmt.Sprintf("The ntfy priority must be a number from 0 to %d (empty for the default).", settings.MaxNtfyPriority)
+	}
+	return ""
+}
+
+// notifySecretProblem says which secret has to be entered, "" when none. A
+// stored secret belongs to the server it was entered for: another server (of
+// any type, selected or not) needs it again.
+func (s *server) notifySecretProblem(ctx context.Context, saved settings.NotifyConfig, f *notifyForm) (string, error) {
+	for _, sec := range notifySecrets {
+		if f.entered[sec.field] != "" {
+			continue
+		}
+		stored, err := s.setFor(ctx).NotifySecret(ctx, sec.field)
+		if err != nil {
+			return "", err
+		}
+		switch {
+		case stored == "" && sec.required && f.cfg.Target == sec.target:
+			return "Please enter the " + sec.label + ".", nil
+		case stored != "" && sec.address(f.cfg) != "" && !sameServer(sec.address(saved), sec.address(f.cfg)):
+			msg := "Please enter the " + sec.label + " again for the new server"
+			if !sec.required {
+				msg += ", or clear it first"
+			}
+			return msg + ".", nil
+		}
+	}
+	return "", nil
 }
 
 // postNotifyTypes saves the type switches (POST /settings/notify/types).
@@ -441,4 +470,14 @@ func (s *server) postNotifySequelCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.redirectNotify(w, r, "", note)
+}
+
+// mountNotify registers the routes of Settings > Notifications.
+func (s *server) mountNotify(mux *routeMux) {
+	mux.HandleFunc("GET /settings/notify", s.getNotify)
+	mux.HandleFunc("POST /settings/notify/target", s.postNotifyTarget)
+	mux.HandleFunc("POST /settings/notify/types", s.postNotifyTypes)
+	mux.HandleFunc("POST /settings/notify/sequels/check", s.postNotifySequelCheck)
+	mux.HandleFunc("POST /settings/notify/test", s.postNotifyTest)
+	mux.HandleFunc("POST /settings/notify/clear", s.postNotifyClear)
 }

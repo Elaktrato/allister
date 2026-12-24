@@ -6,7 +6,8 @@ package web
 // pages step reads "<Label> 5", a jump "<LabelPlural> 5-7"; other changes
 // show their values. A unit note reads "Note on <Label> 5" with its
 // formatted text and an edit link; a forward count or pages step without a
-// note on the unit it reached offers one. Times are in the configured time
+// note on the unit it reached offers one, unless that unit is above the
+// item's total. Times are in the configured time
 // zone.
 
 import (
@@ -50,12 +51,12 @@ func (s *server) getTimeline(w http.ResponseWriter, r *http.Request) {
 	}
 	ret := t.overview()
 	link := func(key string, unit int) string { return unitNoteLink(t.row.Item.ID, t.run.ID, key, unit, ret) }
-	s.renderPartial(w, "item", "timeline", timelineData{Rows: timelineRows(t.kind, entries, s.location(r.Context()), link)})
+	s.renderPartial(w, "item", "timeline", timelineData{Rows: timelineRows(t.kind, t.row.Item.Fields, entries, s.location(r.Context()), link)})
 }
 
-// timelineRows words the entries (already oldest first) for kind k; link
-// is the note form of one unit.
-func timelineRows(k plugin.KindDef, entries []library.TimelineEntry, loc *time.Location, link func(key string, unit int) string) []timelineRow {
+// timelineRows words the entries (already oldest first) of an item of kind k
+// with the given fields; link is the note form of one unit.
+func timelineRows(k plugin.KindDef, fields map[string]plugin.FieldValue, entries []library.TimelineEntry, loc *time.Location, link func(key string, unit int) string) []timelineRow {
 	noted := map[string]bool{} // "key/unit" of the run's notes
 	for _, e := range entries {
 		if e.Note != nil {
@@ -67,7 +68,7 @@ func timelineRows(k plugin.KindDef, entries []library.TimelineEntry, loc *time.L
 		row := timelineRow{When: e.At.In(loc).Format(timelineStamp), WhenISO: e.At.UTC().Format(time.RFC3339), Text: timelineText(k, e)}
 		if e.Note != nil {
 			row.Note, row.NoteURL = e.Note.Body, link(e.Key, e.Note.Unit)
-		} else if unit, def, ok := steppedUnit(k, e); ok && !noted[e.Key+"/"+strconv.Itoa(unit)] {
+		} else if unit, def, ok := steppedUnit(k, e); ok && !noted[e.Key+"/"+strconv.Itoa(unit)] && !aboveTotal(fields, def, unit) {
 			row.NoteURL, row.NoteLabel = link(e.Key, unit), "Add a note on "+unitLabel(def, unit)
 		}
 		switch e.Origin {
@@ -96,7 +97,7 @@ func timelineText(k plugin.KindDef, e library.TimelineEntry) string {
 		if e.Note == nil {
 			break
 		}
-		def, ok := progressDef(k, e.Key)
+		def, ok := k.Progress.Track(e.Key)
 		if !ok {
 			def = plugin.ProgressDef{Key: e.Key, Label: e.Key}
 		}
@@ -111,7 +112,7 @@ func steppedUnit(k plugin.KindDef, e library.TimelineEntry) (int, plugin.Progres
 	if e.Type != "progress" || e.To == nil {
 		return 0, plugin.ProgressDef{}, false
 	}
-	def, ok := progressDef(k, e.Key)
+	def, ok := k.Progress.Track(e.Key)
 	from := 0.0
 	if e.From != nil {
 		from = *e.From
@@ -138,7 +139,7 @@ func ratingText(v *float64) string {
 
 // timelineProgress words a progress change of track e.Key.
 func timelineProgress(k plugin.KindDef, e library.TimelineEntry) string {
-	def, ok := progressDef(k, e.Key)
+	def, ok := k.Progress.Track(e.Key)
 	if !ok { // a track the kind no longer declares
 		def = plugin.ProgressDef{Key: e.Key, Type: plugin.Count, Label: e.Key}
 	}
@@ -160,15 +161,6 @@ func timelineProgress(k plugin.KindDef, e library.TimelineEntry) string {
 	}
 	def.TotalField = ""
 	return def.Label + ": " + fmtProgress(def, from, nil) + " → " + fmtProgress(def, to, nil)
-}
-
-func progressDef(k plugin.KindDef, key string) (plugin.ProgressDef, bool) {
-	for _, d := range k.Progress.Eligible {
-		if d.Key == key {
-			return d, true
-		}
-	}
-	return plugin.ProgressDef{}, false
 }
 
 func isWhole(v float64) bool {

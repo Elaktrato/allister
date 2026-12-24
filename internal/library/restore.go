@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/allister/allister/internal/covers"
 	"github.com/allister/allister/internal/plugin"
 )
 
@@ -94,6 +95,7 @@ type planEvent struct {
 	ev  BackupEvent
 }
 
+// tagName is a validated own tag name with its key.
 type tagName struct{ name, key string }
 
 // RestoreItem MERGES one backup item into the library: it never overwrites
@@ -199,8 +201,8 @@ func (l *Library) RestoreItem(ctx context.Context, bi BackupItem, opts RestoreOp
 	}
 	// manual items have nothing to sync, except remote images to download
 	syncState := "pending"
-	if plan.p.source == manualSource && !isRemote(plan.data.CoverURL) && !isRemote(plan.p.banner) &&
-		(plan.p.trailer == nil || !isRemote(plan.p.trailer.ThumbnailURL)) {
+	if plan.p.source == manualSource && !covers.IsRemote(plan.data.CoverURL) && !covers.IsRemote(plan.p.banner) &&
+		(plan.p.trailer == nil || !covers.IsRemote(plan.p.trailer.ThumbnailURL)) {
 		syncState = "done"
 	}
 	id, err := l.writeRestore(ctx, bi, plan, syncState)
@@ -226,7 +228,7 @@ func (l *Library) RestoreItem(ctx context.Context, bi BackupItem, opts RestoreOp
 
 // localImage is name when it is a local file name, "" for a remote URL.
 func localImage(name string) string {
-	if isRemote(name) {
+	if covers.IsRemote(name) {
 		return ""
 	}
 	return name
@@ -284,12 +286,12 @@ func (l *Library) planRestore(bi BackupItem) (*restorePlan, error) {
 	case bi.Cover != "" && bi.CoverURL != "":
 		return nil, invalid("an item has both a cover file and a cover URL")
 	case bi.Cover != "" && !ValidFileName(bi.Cover):
-		return nil, invalid("cover %q is not a plain file name", truncateRunes(bi.Cover, 80))
+		return nil, invalid("cover %q is not a plain file name", plugin.TruncateRunes(bi.Cover, 80))
 	case bi.CoverURL != "":
 		if err := checkHTTPURL("cover url", bi.CoverURL); err != nil {
 			return nil, err
 		}
-		if !isRemote(bi.CoverURL) {
+		if !covers.IsRemote(bi.CoverURL) {
 			return nil, invalid("cover url must be an http(s) URL")
 		}
 	}
@@ -299,12 +301,12 @@ func (l *Library) planRestore(bi BackupItem) (*restorePlan, error) {
 	// a local banner or thumbnail is a plain file name; a remote one must
 	// be https (checked with the item)
 	if s := localImage(bi.Banner); s != "" && !ValidFileName(s) {
-		return nil, invalid("banner %q is not a plain file name", truncateRunes(s, 80))
+		return nil, invalid("banner %q is not a plain file name", plugin.TruncateRunes(s, 80))
 	}
 	var tr *plugin.Trailer
 	if bi.Trailer != nil {
 		if s := localImage(bi.Trailer.Thumbnail); s != "" && !ValidFileName(s) {
-			return nil, invalid("trailer thumbnail %q is not a plain file name", truncateRunes(s, 80))
+			return nil, invalid("trailer thumbnail %q is not a plain file name", plugin.TruncateRunes(s, 80))
 		}
 		tr = &plugin.Trailer{URL: bi.Trailer.URL, ThumbnailURL: bi.Trailer.Thumbnail}
 	}
@@ -339,10 +341,10 @@ func (l *Library) planRestore(bi BackupItem) (*restorePlan, error) {
 		// every person needs a name: a new one is created from it, and the
 		// transaction must not fail on it after the cover was stored
 		if strings.TrimSpace(c.Person.Name) == "" {
-			return nil, invalid("credited person %q needs a name", truncateRunes(c.Person.SourceID, 40))
+			return nil, invalid("credited person %q needs a name", plugin.TruncateRunes(c.Person.SourceID, 40))
 		}
 		if c.With != nil && strings.TrimSpace(c.With.Name) == "" {
-			return nil, invalid("credit counterpart person %q needs a name", truncateRunes(c.With.SourceID, 40))
+			return nil, invalid("credit counterpart person %q needs a name", plugin.TruncateRunes(c.With.SourceID, 40))
 		}
 		pc := plugin.Credit{Role: c.Role, Detail: c.Detail, WithRole: c.WithRole, Person: personRef(c.Person)}
 		if err := checkRemoteImage("credit person image", c.Person.ImageURL); err != nil {
@@ -381,7 +383,7 @@ func checkRemoteImage(path, s string) error {
 	if err := checkHTTPURL(path, s); err != nil {
 		return err
 	}
-	if !isRemote(s) {
+	if !covers.IsRemote(s) {
 		return invalid("%s must be empty or an http(s) URL", path)
 	}
 	return nil
@@ -395,7 +397,7 @@ func restoreStamp(path, s string) (string, error) {
 	}
 	t, err := time.Parse(time.RFC3339, s)
 	if err != nil || t.UTC().Year() < 1 || t.UTC().Year() > 9999 {
-		return "", invalid("%s %q is not an RFC 3339 time", path, truncateRunes(s, 40))
+		return "", invalid("%s %q is not an RFC 3339 time", path, plugin.TruncateRunes(s, 40))
 	}
 	return t.UTC().Format(stampLayout), nil
 }
@@ -407,7 +409,7 @@ func restoreDay(path string, s *string) (*time.Time, error) {
 	}
 	t, err := time.Parse(dateLayout, *s)
 	if err != nil || t.Format(dateLayout) != *s {
-		return nil, invalid("%s %q is not a YYYY-MM-DD date", path, truncateRunes(*s, 40))
+		return nil, invalid("%s %q is not a YYYY-MM-DD date", path, plugin.TruncateRunes(*s, 40))
 	}
 	return &t, nil
 }
@@ -531,9 +533,9 @@ func (l *Library) restoreRun(p *prepared, item *Item, r BackupRun, display bool)
 			active[k] = r.Progress[k]
 			continue
 		}
-		def, ok := progressDef(p.def, k)
+		def, ok := p.def.Progress.Track(k)
 		if !ok {
-			return runPlan{}, invalid("progress %q is not a progress of kind %q", truncateRunes(k, 40), p.def.Key)
+			return runPlan{}, invalid("progress %q is not a progress of kind %q", plugin.TruncateRunes(k, 40), p.def.Key)
 		}
 		total, bounded := progressBound(def, item)
 		if !display {
@@ -564,7 +566,7 @@ func (l *Library) restoreRun(p *prepared, item *Item, r BackupRun, display bool)
 		}
 		id := fmt.Sprintf("%s %d", n.ProgressKey, n.Unit)
 		if seen[id] {
-			return runPlan{}, invalid("the unit note on %s %d appears twice", truncateRunes(n.ProgressKey, 40), n.Unit)
+			return runPlan{}, invalid("the unit note on %s %d appears twice", plugin.TruncateRunes(n.ProgressKey, 40), n.Unit)
 		}
 		seen[id] = true
 		if n.CreatedAt, err = restoreStamp("unit note created_at", n.CreatedAt); err != nil {
@@ -584,9 +586,9 @@ func (l *Library) restoreRun(p *prepared, item *Item, r BackupRun, display bool)
 // is bounded only by the largest value the library takes. A blank note
 // (SetUnitNote deletes it) is refused.
 func checkUnitNote(kind plugin.KindDef, n BackupUnitNote) error {
-	def, ok := progressDef(kind, n.ProgressKey)
+	def, ok := kind.Progress.Track(n.ProgressKey)
 	if !ok {
-		return invalid("unit note progress %q is not a progress of kind %q", truncateRunes(n.ProgressKey, 40), kind.Key)
+		return invalid("unit note progress %q is not a progress of kind %q", plugin.TruncateRunes(n.ProgressKey, 40), kind.Key)
 	}
 	if def.Type != plugin.Count && def.Type != plugin.Pages {
 		return invalid("notes can only be added to count or pages progress, not %q", n.ProgressKey)
@@ -622,18 +624,18 @@ func restoreEvents(p *prepared, events []BackupEvent) ([]BackupEvent, error) {
 			if ev.ProgressKey == "" {
 				return nil, invalid("a progress event needs a progress key")
 			}
-			if _, ok := progressDef(p.def, ev.ProgressKey); !ok {
-				return nil, invalid("event progress %q is not a progress of kind %q", truncateRunes(ev.ProgressKey, 40), p.def.Key)
+			if _, ok := p.def.Progress.Track(ev.ProgressKey); !ok {
+				return nil, invalid("event progress %q is not a progress of kind %q", plugin.TruncateRunes(ev.ProgressKey, 40), p.def.Key)
 			}
 		case eventStatus, eventRating:
 			if ev.ProgressKey != "" {
 				return nil, invalid("a %s event must not carry a progress key", ev.Type)
 			}
 		default:
-			return nil, invalid("event type %q must be one of progress, status, rating", truncateRunes(ev.Type, 40))
+			return nil, invalid("event type %q must be one of progress, status, rating", plugin.TruncateRunes(ev.Type, 40))
 		}
 		if !validOrigin(EventOrigin(ev.Origin)) {
-			return nil, invalid("event origin %q must be one of manual, import, restore, bulk", truncateRunes(ev.Origin, 40))
+			return nil, invalid("event origin %q must be one of manual, import, restore, bulk", plugin.TruncateRunes(ev.Origin, 40))
 		}
 		stamp, err := restoreStamp("event occurred_at", ev.OccurredAt)
 		if err != nil {

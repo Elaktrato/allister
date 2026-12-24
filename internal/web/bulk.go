@@ -318,7 +318,7 @@ func (s *server) bulkSelection(w http.ResponseWriter, r *http.Request, m plugin.
 func (s *server) bulkTooMany(w http.ResponseWriter, r *http.Request, m plugin.Manifest) {
 	lq := parseListQuery(m, url.Values{})
 	lq.View = s.resolveView(r.Context(), m, "")
-	k, _ := kindDef(m, lq.Kind)
+	k, _ := m.Kind(lq.Kind)
 	bar, err := s.bulkBar(r.Context(), m, k, lq, 1, 0)
 	if err != nil {
 		s.internalError(w, r, err)
@@ -392,7 +392,7 @@ func (s *server) postBulk(w http.ResponseWriter, r *http.Request, pluginID strin
 	lq := parseListQuery(m, params)
 	lq.Tab = ""
 	lq.View = s.resolveView(ctx, m, lq.View)
-	k, _ := kindDef(m, lq.Kind)
+	k, _ := m.Kind(lq.Kind)
 	bar, err := s.bulkBar(ctx, m, k, lq, lq.Page, 0)
 	if err != nil {
 		s.internalError(w, r, err)

@@ -265,14 +265,26 @@ func uriEncode(s string, encodeSlash bool) string {
 // canonicalQuery is the query in Signature Version 4 form: encoded names
 // and values, sorted by name, then value.
 func canonicalQuery(q url.Values) string {
-	pairs := make([]string, 0, len(q))
+	// AWS sorts by encoded name, then by encoded value; sorting the joined
+	// "name=value" strings would put "a-b=" before "a=" ('-' < '=')
+	type pair struct{ k, v string }
+	pairs := make([]pair, 0, len(q))
 	for k, vs := range q {
 		for _, v := range vs {
-			pairs = append(pairs, uriEncode(k, true)+"="+uriEncode(v, true))
+			pairs = append(pairs, pair{uriEncode(k, true), uriEncode(v, true)})
 		}
 	}
-	sort.Strings(pairs)
-	return strings.Join(pairs, "&")
+	sort.Slice(pairs, func(i, j int) bool {
+		if pairs[i].k != pairs[j].k {
+			return pairs[i].k < pairs[j].k
+		}
+		return pairs[i].v < pairs[j].v
+	})
+	out := make([]string, len(pairs))
+	for i, p := range pairs {
+		out[i] = p.k + "=" + p.v
+	}
+	return strings.Join(out, "&")
 }
 
 func hmacSHA256(key []byte, data string) []byte {

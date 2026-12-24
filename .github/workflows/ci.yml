@@ -1,7 +1,8 @@
-# Lint, security advisories, tests and the image smoke test. Every check runs
-# through scripts/ci.sh with pinned tools, so `scripts/ci.sh <check>` runs the
-# same thing locally (docs/ci.md). Third-party actions are pinned by commit
-# SHA (PINS.md; internal/guard checks it).
+# Lint, security advisories, tests, the image smoke test and the image scans
+# (Trivy, ZAP). Every check runs through scripts/ci.sh with pinned tools, so
+# `scripts/ci.sh <check>` runs the same thing locally (docs/ci.md).
+# Third-party actions are pinned by commit SHA (PINS.md; internal/guard
+# checks it).
 name: CI
 
 on:
@@ -136,7 +137,7 @@ jobs:
   image:
     name: Image build, smoke test and scan
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     permissions:
       contents: read
       security-events: write # upload the Trivy SARIF to code scanning
@@ -146,6 +147,7 @@ jobs:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -167,9 +169,24 @@ jobs:
         run: scripts/ci.sh trivy-sarif "allister-ci-check:${{ github.sha }}" > .ci/trivy.sarif
       - name: Upload Trivy SARIF to code scanning
         if: hashFiles('.ci/trivy.sarif') != ''
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: .ci/trivy.sarif
           category: trivy-image
       - name: Trivy (fixable HIGH/CRITICAL fail)
         run: scripts/ci.sh trivy "allister-ci-check:${{ github.sha }}"
+      # OWASP ZAP baseline: a passive scan of the running image, in Open mode
+      # and in Accounts mode as a visitor without a session (headers,
+      # cookies, error pages, leaks). Rule levels: scripts/zap-rules.tsv. It
+      # runs even when Trivy failed, so both results show.
+      - name: ZAP baseline (Open and Accounts mode)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/ci.sh zap "allister-ci-check:${{ github.sha }}"
+      - name: Upload ZAP reports
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zap-reports
+          path: .ci/zap/
+          if-no-files-found: ignore
+          retention-days: 14

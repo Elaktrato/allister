@@ -24,8 +24,11 @@ import (
 )
 
 const (
-	// sessionCookieName names the session cookie.
-	sessionCookieName = "allister_session"
+	// sessionCookieName names the session cookie over plain http;
+	// secureSessionCookieName over https, where the __Host- prefix makes the
+	// browser refuse it from a sibling subdomain (Secure, Path=/, no Domain).
+	sessionCookieName       = "allister_session"
+	secureSessionCookieName = "__Host-allister_session"
 	// loginMaxFailures failed logins per client address within loginWindow
 	// make that address wait.
 	loginMaxFailures = 5
@@ -229,7 +232,7 @@ func hasSession(r *http.Request) bool {
 
 // session resolves the session cookie of r.
 func (s *server) session(r *http.Request) (userID int64, token string, ok bool) {
-	c, err := r.Cookie(sessionCookieName)
+	c, err := s.sessionCookieOf(r)
 	if err != nil || c.Value == "" || len(c.Value) > maxCookieLen {
 		return 0, "", false
 	}
@@ -317,9 +320,24 @@ func (p *privateWriter) Unwrap() http.ResponseWriter { return p.ResponseWriter }
 // Secure when the request came over TLS, or a trusted proxy says it did.
 func (s *server) sessionCookie(r *http.Request, value string, maxAge int) *http.Cookie {
 	return &http.Cookie{ //nolint:gosec // G124: Secure is set whenever the request came over https (TLS or a trusted proxy); plain-http LAN use needs it off
-		Name: sessionCookieName, Value: value, Path: "/", MaxAge: maxAge,
+		Name: s.sessionCookieName(r), Value: value, Path: "/", MaxAge: maxAge,
 		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.overTLS(r),
 	}
+}
+
+// sessionCookieName is the session cookie's name for r: the __Host- name
+// over https, the plain one otherwise. Only that name is read, so over https
+// a plain-named cookie planted by a sibling subdomain is never a session.
+func (s *server) sessionCookieName(r *http.Request) string {
+	if s.overTLS(r) {
+		return secureSessionCookieName
+	}
+	return sessionCookieName
+}
+
+// sessionCookieOf is r's session cookie (under the name for r).
+func (s *server) sessionCookieOf(r *http.Request) (*http.Cookie, error) {
+	return r.Cookie(s.sessionCookieName(r))
 }
 
 func (s *server) overTLS(r *http.Request) bool {
@@ -457,7 +475,7 @@ func (s *server) postLogin(w http.ResponseWriter, r *http.Request) {
 		s.throttle.Reset(addr)
 	}
 	// the session this browser presented (if any) ends: one login, one session
-	if c, err := r.Cookie(sessionCookieName); err == nil && c.Value != "" && len(c.Value) <= maxCookieLen {
+	if c, err := s.sessionCookieOf(r); err == nil && c.Value != "" && len(c.Value) <= maxCookieLen {
 		if err := s.deps.Access.DeleteSession(r.Context(), c.Value); err != nil {
 			s.internalError(w, r, err)
 			return
@@ -529,7 +547,7 @@ func (s *server) postLogout(w http.ResponseWriter, r *http.Request) {
 		redirect(w, "/")
 		return
 	}
-	if c, err := r.Cookie(sessionCookieName); err == nil && c.Value != "" {
+	if c, err := s.sessionCookieOf(r); err == nil && c.Value != "" {
 		if err := s.deps.Access.DeleteSession(r.Context(), c.Value); err != nil {
 			s.internalError(w, r, err)
 			return

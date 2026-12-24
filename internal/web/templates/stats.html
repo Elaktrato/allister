@@ -120,7 +120,7 @@
 {{define "stats_compare"}}
 <section data-kind-compare class="mb-5 rounded-lg border border-slate-800 bg-slate-900 p-4">
   <h2 class="mb-3 text-sm font-medium text-slate-400">By media kind</h2>
-  <div class="overflow-x-auto">
+  <div class="relative overflow-x-auto">
     <table class="w-full text-left text-sm">
       <thead>
         <tr class="border-b border-slate-800 text-slate-400">
@@ -170,7 +170,7 @@
 {{end}}
 
 {{define "stats_dimension_table"}}
-<div class="overflow-x-auto">
+<div class="relative overflow-x-auto">
   <table class="w-full text-left text-sm">
     <thead>
       <tr class="border-b border-slate-800 text-slate-400">
@@ -254,7 +254,7 @@
   <h2 class="mb-1 text-sm font-medium text-slate-400">Activity</h2>
   <p class="mb-3 text-xs text-slate-400">{{if .Since}}Tracked since {{.Since}}.{{else}}Activity starts with your next change.{{end}} One cell per UTC day of the last 12 months; imports and restores do not count.</p>
   {{if .Empty}}<p class="mb-3 text-sm text-slate-400">No activity in the last 12 months.</p>{{end}}
-  <div class="overflow-x-auto">
+  <div class="relative overflow-x-auto">
     <svg viewBox="0 0 {{.Width}} {{.Height}}" role="img" aria-labelledby="stats-heatmap-title stats-heatmap-desc" class="w-full text-indigo-400">
       <title id="stats-heatmap-title">Activity by day</title>
       <desc id="stats-heatmap-desc">One cell per day of the last 12 months, in weeks from Monday to Sunday; darker cells carry more activity events.</desc>

@@ -3,6 +3,7 @@ package library
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -214,5 +215,44 @@ func TestDeleteUserTagRemovesItFromEntries(t *testing.T) {
 	}
 	if got := tagNames(userTagsOf(t, e.lib)); !reflect.DeepEqual(got, []string{"kept:0"}) {
 		t.Fatalf("after removing the entry = %v", got)
+	}
+}
+
+// The entry and its tags change together or not at all.
+func TestUpdateEntryTagsIsOneChange(t *testing.T) {
+	e := newEnv(t)
+	id := addBook(t, e.lib, "ut-1", fp(100), Entry{Status: Active})
+	setTags(t, e.lib, id, "Comfort")
+	state := func() (Status, []string) {
+		t.Helper()
+		en, err := e.lib.Entry(bg, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tags, err := e.lib.EntryTags(bg, []int64{id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return en.Status, tags[id]
+	}
+	bad := Entry{ItemID: id, Status: Paused, Progress: map[string]float64{"pages": 101}}
+	if err := e.lib.UpdateEntryTags(bg, bad, nil, []string{"Other"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("progress above the total: %v", err)
+	}
+	wantInvalid(t, e.lib.UpdateEntryTags(bg, Entry{ItemID: id, Status: Paused}, nil, []string{"a\x07b"}), "control character")
+	if st, tags := state(); st != Active || !slices.Equal(tags, []string{"Comfort"}) {
+		t.Fatalf("after refusals: %s %q", st, tags)
+	}
+	if err := e.lib.UpdateEntryTags(bg, Entry{ItemID: id, Status: Paused}, nil, []string{"Other"}); err != nil {
+		t.Fatal(err)
+	}
+	if st, tags := state(); st != Paused || !slices.Equal(tags, []string{"Other"}) {
+		t.Fatalf("after the save: %s %q", st, tags)
+	}
+	if err := e.lib.UpdateEntryTags(bg, Entry{ItemID: id, Status: Paused}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, tags := state(); len(tags) != 0 {
+		t.Fatalf("cleared tags: %q", tags)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"fmt"
+	"runtime"
 	"strconv"
 	"strings"
 )
@@ -40,6 +41,18 @@ const (
 	maxPwLen   = 1024 // bytes; bounds the work an attacker can request
 )
 
+// hashSlots bounds the password hashes computed at once (each is about 600k
+// PBKDF2 rounds): the login throttle counts per address, so guesses from many
+// addresses could otherwise take every CPU. A hash waits for a free slot.
+var hashSlots = make(chan struct{}, min(max(runtime.NumCPU()/2, 1), 4))
+
+// pbkdf2Key is pbkdf2.Key in one of the hashSlots.
+func pbkdf2Key(pw string, salt []byte, iter int) ([]byte, error) {
+	hashSlots <- struct{}{}
+	defer func() { <-hashSlots }()
+	return pbkdf2.Key(sha256.New, pw, salt, iter, keyLen)
+}
+
 // HashPassword returns "pbkdf2-sha256$<iterations>$<salt b64>$<hash b64>"
 // with a fresh random salt.
 func HashPassword(pw string) (string, error) {
@@ -50,7 +63,7 @@ func HashPassword(pw string) (string, error) {
 	if _, err := rand.Read(salt); err != nil {
 		return "", fmt.Errorf("auth: salt: %w", err)
 	}
-	key, err := pbkdf2.Key(sha256.New, pw, salt, iterations, keyLen)
+	key, err := pbkdf2Key(pw, salt, iterations)
 	if err != nil {
 		return "", fmt.Errorf("auth: hash: %w", err)
 	}
@@ -81,7 +94,7 @@ func CheckPassword(encoded, pw string) bool {
 	if err != nil || len(want) != keyLen {
 		return false
 	}
-	got, err := pbkdf2.Key(sha256.New, pw, salt, n, keyLen)
+	got, err := pbkdf2Key(pw, salt, n)
 	if err != nil {
 		return false
 	}

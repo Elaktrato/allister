@@ -53,6 +53,9 @@ type Deps struct {
 	// enqueues it so the cover is downloaded. A plugin without an entry gets
 	// no job (the remote cover stays until a later sync).
 	CoverJobs map[string]func(userID, itemID int64) (kind string, payload any)
+	// SeriesCoverJob returns the job that downloads the remote cover URL a
+	// series still holds (jobs.SeriesCoverJob); nil leaves the URL as it is.
+	SeriesCoverJob func(userID int64, pluginID string, seriesID int64) (kind string, payload any)
 	// ScheduleJobs maps a plugin id to its schedule refresh job, like
 	// SyncJobs: the calendar feed enqueues refreshes without knowing the kind.
 	ScheduleJobs map[string]func(userID, itemID int64) (kind string, payload any)
@@ -286,9 +289,23 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 		}
 		deps.Appearance = appearance.NewServices(stores, nil)
 	}
-	s := &server{deps: deps, pages: parsePages(), publicPages: parsePublicPages(), cache: newDetailCache(now, cacheMaxEntries, cacheTTL),
-		recs: newRecCache(now, recCacheMaxEntries, cacheTTL), recTimeout: recTimeout, now: now, pickCap: defaultPickCap, rand: rand.IntN, maxBackupBody: maxBackupBody, backupWrite: backup.Write, restoreMu: deps.RestoreLock,
-		appearances: deps.Appearance}
+	s := &server{
+		deps:             deps,
+		pages:            parsePages(),
+		publicPages:      parsePublicPages(),
+		appearances:      deps.Appearance,
+		throttle:         deps.Throttle,
+		settingsThrottle: auth.NewThrottle(loginMaxFailures, loginWindow, now),
+		cache:            newDetailCache(now, cacheMaxEntries, cacheTTL),
+		recs:             newRecCache(now, recCacheMaxEntries, cacheTTL),
+		recTimeout:       recTimeout,
+		pickCap:          defaultPickCap,
+		restoreMu:        deps.RestoreLock,
+		maxBackupBody:    maxBackupBody,
+		backupWrite:      backup.Write,
+		now:              now,
+		rand:             rand.IntN,
+	}
 	if deps.Library != nil {
 		s.listedLookup = func(ctx context.Context, userID int64, pluginID, kind, source string, ids []string) (map[string]bool, error) {
 			return deps.Library.For(userID).ListedSourceIDs(ctx, pluginID, kind, source, ids)
@@ -297,11 +314,9 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 	if s.restoreMu == nil {
 		s.restoreMu = new(sync.Mutex)
 	}
-	s.throttle = deps.Throttle
 	if s.throttle == nil {
 		s.throttle = auth.NewThrottle(loginMaxFailures, loginWindow, nil)
 	}
-	s.settingsThrottle = auth.NewThrottle(loginMaxFailures, loginWindow, now)
 	mux := &routeMux{ServeMux: http.NewServeMux()}
 	s.mux = mux
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -318,44 +333,11 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 		mux.Handle("GET /covers/", coversHandler(deps.CoversDir))
 	}
 	mux.HandleFunc("GET /{$}", s.getHome)
-	mux.HandleFunc("GET /settings", s.getSettings)
-	mux.HandleFunc("POST /settings/time-zone", s.postTimeZone)
-	mux.HandleFunc("POST /settings/list-paging", s.postListPaging)
-	mux.HandleFunc("GET /settings/import", s.getImport)
-	mux.HandleFunc("POST /settings/import", s.postImport)
-	mux.HandleFunc("POST /settings/import/cancel", s.postImportCancel)
-	mux.HandleFunc("POST /settings/import/resume", s.postImportResume)
-	mux.HandleFunc("GET /settings/plugins", s.getPlugins)
-	mux.HandleFunc("POST /settings/plugins/{id}", s.postPlugin)
-	mux.HandleFunc("POST /settings/plugins/{source}/key", s.postSourceKey)
-	mux.HandleFunc("GET /settings/plugins/{id}", s.getPluginSettings)
-	mux.HandleFunc("POST /settings/plugins/{id}/title-language", s.postTitleLanguage)
-	mux.HandleFunc("POST /settings/plugins/{id}/home", s.postHomeSettings)
-	mux.HandleFunc("POST /settings/plugins/{id}/import/{importer}", s.postPluginImport)
-	mux.HandleFunc("POST /settings/plugins/{id}/columns", s.postColumns)
-	mux.HandleFunc("POST /settings/plugins/{id}/idle", s.postIdleDays)
-	mux.HandleFunc("POST /settings/plugins/{id}/adult", s.postHideAdult)
-	mux.HandleFunc("GET /settings/plugins/{id}/refresh", s.getPluginRefresh)
-	mux.HandleFunc("POST /settings/plugins/{id}/refresh", s.postPluginRefresh)
-	mux.HandleFunc("GET /settings/tags", s.getTags)
-	mux.HandleFunc("POST /settings/tags/{id}", s.postRenameTag)
-	mux.HandleFunc("POST /settings/tags/{id}/delete", s.postDeleteTag)
-	mux.HandleFunc("GET /settings/backup", s.getBackup)
-	mux.HandleFunc("GET /settings/backup/download", s.getBackupDownload)
-	mux.HandleFunc("POST /settings/backup/restore", s.postBackupRestore)
-	mux.HandleFunc("POST /settings/backup/restore/replace", s.postBackupReplace)
-	mux.HandleFunc("POST /settings/backup/schedule", s.postBackupSchedule)
-	mux.HandleFunc("POST /settings/backup/target", s.postBackupTarget)
-	mux.HandleFunc("POST /settings/backup/password", s.postBackupPassword)
-	mux.HandleFunc("POST /settings/backup/now", s.postBackupNow)
-	mux.HandleFunc("POST /settings/backup/cleanup", s.adminOnly(s.postBackupCleanup))
-	mux.HandleFunc("POST /settings/backup/test", s.postBackupTest)
-	mux.HandleFunc("GET /settings/notify", s.getNotify)
-	mux.HandleFunc("POST /settings/notify/target", s.postNotifyTarget)
-	mux.HandleFunc("POST /settings/notify/types", s.postNotifyTypes)
-	mux.HandleFunc("POST /settings/notify/sequels/check", s.postNotifySequelCheck)
-	mux.HandleFunc("POST /settings/notify/test", s.postNotifyTest)
-	mux.HandleFunc("POST /settings/notify/clear", s.postNotifyClear)
+	s.mountGeneral(mux)
+	s.mountImports(mux)
+	s.mountPluginSettings(mux)
+	s.mountBackup(mux)
+	s.mountNotify(mux)
 	s.mountLists(mux)
 	s.mountGoals(mux)
 	s.mountPlugins(mux)
@@ -365,7 +347,7 @@ func newServer(deps Deps, now func() time.Time) (*server, http.Handler) {
 	s.mountUsers(mux)
 	s.mountProfileSettings(mux)
 	s.mountProfiles(mux)
-	return s, securityHeaders(refuseCrossOrigin(s.guard(mux)))
+	return s, bodyDeadline(securityHeaders(refuseCrossOrigin(s.guard(s.diskGuard(mux)))))
 }
 
 // requestUser is the user the request acts for (auth.UserID, which the
@@ -608,7 +590,8 @@ func (s *server) fillMarkers(r *http.Request, out []byte) ([]byte, error) {
 // files (app.css, htmx.min.js) keep their names across versions and are
 // served without a cache header.
 func staticHandler() http.Handler {
-	fs := http.FileServerFS(staticFS)
+	// files only: a directory answers 404, never a listing or a redirect
+	fs := http.FileServer(noDirFS{http.FS(staticFS)})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, ".woff2") {
 			w = &fontWriter{ResponseWriter: w}

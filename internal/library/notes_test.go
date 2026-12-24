@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/allister/allister/internal/plugin"
 )
 
 func unitNotesOf(t *testing.T, e *env, runID int64) []UnitNote {
@@ -161,4 +163,32 @@ func TestTimelineMergesUnitNotes(t *testing.T) {
 	if got[2].Type != "status" || got[3].Type != "note" || got[3].Note.Unit != 50 || !got[3].At.Equal(got[3].Note.CreatedAt) {
 		t.Fatalf("unmatched note = %+v", got[3])
 	}
+}
+
+// A lowered total leaves the notes above it: they can be changed and
+// deleted, but no new note is taken there.
+func TestSetUnitNoteAboveALoweredTotal(t *testing.T) {
+	e := newEnv(t)
+	id := addBook(t, e.lib, "un-low", fp(100), Entry{Status: Active})
+	run := displayRunOf(t, e, id)
+	if err := e.lib.SetUnitNote(bg, run, "pages", 90, "kept"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.lib.SetItemFields(bg, id, map[string]plugin.FieldValue{"pages": {Num: fp(50)}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.lib.SetUnitNote(bg, run, "pages", 90, "changed"); err != nil {
+		t.Fatalf("edit: %v", err)
+	}
+	if got := unitNotesOf(t, e, run); len(got) != 1 || got[0].Body != "changed" {
+		t.Fatalf("after edit = %+v", got)
+	}
+	wantInvalid(t, e.lib.SetUnitNote(bg, run, "pages", 91, "new"), "above the total")
+	if err := e.lib.SetUnitNote(bg, run, "pages", 90, ""); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if got := unitNotesOf(t, e, run); len(got) != 0 {
+		t.Fatalf("after delete = %+v", got)
+	}
+	wantInvalid(t, e.lib.SetUnitNote(bg, run, "pages", 90, "again"), "above the total")
 }

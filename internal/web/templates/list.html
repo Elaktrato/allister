@@ -48,7 +48,7 @@
 {{else}}<p class="rounded border border-slate-800 bg-slate-900 p-4 text-slate-300">Nothing here yet.</p>{{end}}
 {{else}}
 {{if eq .View "cards"}}{{if .Bulk}}<p hidden data-bulk-reveal class="mb-3 text-sm text-slate-300"><label><input type="checkbox" data-bulk-page-all class="h-4 w-4 accent-indigo-500"> {{template "bulk_page_all" .}}</label></p>{{end}}{{template "list_cards" .}}{{else}}{{/* the table view */}}
-<div class="overflow-x-auto">
+<div class="relative overflow-x-auto">
   <table class="w-full text-left text-sm">
     {{/* part of the rows region, so a rows partial brings the sort state
          (aria-sort, arrows, links with the current filters) along */}}

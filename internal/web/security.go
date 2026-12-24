@@ -147,7 +147,7 @@ func (s *server) securityPageFor(r *http.Request, p securityPage) (securityPage,
 		loc = s.setFor(ctx).TimeLocation(ctx)
 	}
 	mine := ""
-	if c, err := r.Cookie(sessionCookieName); err == nil {
+	if c, err := s.sessionCookieOf(r); err == nil {
 		mine = auth.HashToken(c.Value)
 	}
 	for _, si := range list {
@@ -330,8 +330,8 @@ func (s *server) postSecurityEnable(w http.ResponseWriter, r *http.Request) {
 }
 
 // currentToken is the plain session token of the request.
-func currentToken(r *http.Request) string {
-	if c, err := r.Cookie(sessionCookieName); err == nil {
+func (s *server) currentToken(r *http.Request) string {
+	if c, err := s.sessionCookieOf(r); err == nil {
 		return c.Value
 	}
 	return ""
@@ -393,7 +393,7 @@ func (s *server) postSecurityPassword(w http.ResponseWriter, r *http.Request) {
 	if !s.checkCurrent(w, r) {
 		return
 	}
-	err := s.deps.Access.ChangePassword(r.Context(), requestUser(r.Context()), r.PostFormValue("current"), next, currentToken(r))
+	err := s.deps.Access.ChangePassword(r.Context(), requestUser(r.Context()), r.PostFormValue("current"), next, s.currentToken(r))
 	s.currentChecked(r, err)
 	switch {
 	case errors.Is(err, auth.ErrWrongPassword):
@@ -461,7 +461,7 @@ func (s *server) postSecuritySessionLogout(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	hash := strings.ToLower(r.PathValue("hash"))
-	mine := auth.HashToken(currentToken(r))
+	mine := auth.HashToken(s.currentToken(r))
 	for _, si := range list {
 		if si.Hash != hash {
 			continue
@@ -591,7 +591,7 @@ func (s *server) accountsFromPassword(w http.ResponseWriter, r *http.Request, us
 	if !s.checkCurrent(w, r) {
 		return
 	}
-	err := s.deps.Access.EnableAccounts(r.Context(), username, r.PostFormValue("current"), currentToken(r))
+	err := s.deps.Access.EnableAccounts(r.Context(), username, r.PostFormValue("current"), s.currentToken(r))
 	s.currentChecked(r, err)
 	switch {
 	case errors.Is(err, auth.ErrWrongPassword):
@@ -631,7 +631,7 @@ func (s *server) postSecurityAccountsOff(w http.ResponseWriter, r *http.Request)
 	if !s.checkCurrent(w, r) {
 		return
 	}
-	err := s.deps.Access.DisableAccounts(r.Context(), r.PostFormValue("current"), to, currentToken(r))
+	err := s.deps.Access.DisableAccounts(r.Context(), r.PostFormValue("current"), to, s.currentToken(r))
 	s.currentChecked(r, err)
 	switch {
 	case errors.Is(err, auth.ErrWrongPassword):

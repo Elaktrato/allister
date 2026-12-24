@@ -32,8 +32,9 @@ type UnitNote struct {
 // SetUnitNote stores body as the note on unit unit of track key of run
 // runID, replacing an earlier one (its creation time stays). An empty or
 // blank body deletes the note. It is refused (ErrInvalid) for a track that
-// is not a count or pages track of the item's kind, a unit below 1 or above
-// the track's total when the item has one, and a body longer than
+// is not a count or pages track of the item's kind, a unit below 1, a new
+// note above the track's total when the item has one (a note the total was
+// lowered below can still be changed and deleted), and a body longer than
 // MaxUnitNoteRunes or with control characters (tab and newline are fine).
 // A stale run id (or another user's run) is ErrNoRun.
 func (l *Library) SetUnitNote(ctx context.Context, runID int64, key string, unit int, body string) error {
@@ -66,7 +67,7 @@ func (l *Library) SetUnitNote(ctx context.Context, runID int64, key string, unit
 	if err != nil {
 		return err
 	}
-	def, ok := progressDef(kind, key)
+	def, ok := kind.Progress.Track(key)
 	if !ok {
 		return invalid("progress %q is not a progress of kind %q", key, kind.Key)
 	}
@@ -76,14 +77,21 @@ func (l *Library) SetUnitNote(ctx context.Context, runID int64, key string, unit
 	if float64(unit) > maxProgressValue {
 		return invalid("the unit %d is too large", unit)
 	}
-	if def.TotalField != "" {
+	if def.TotalField != "" && !blank {
 		var total float64
 		err := tx.QueryRowContext(ctx, `SELECT num FROM item_fields WHERE item_id = ? AND key = ? AND num IS NOT NULL ORDER BY seq LIMIT 1`,
 			itemID, def.TotalField).Scan(&total)
 		switch {
 		case err == nil:
 			if total > 0 && float64(unit) > total {
-				return invalid("the unit %d is above the total of %v", unit, total)
+				var noted bool
+				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+tableUnitNotes+` WHERE run_id = ? AND progress_key = ? AND unit = ?)`,
+					runID, key, unit).Scan(&noted); err != nil {
+					return fmt.Errorf("set unit note: %w", err)
+				}
+				if !noted {
+					return invalid("the unit %d is above the total of %v", unit, total)
+				}
 			}
 		case !errors.Is(err, sql.ErrNoRows):
 			return fmt.Errorf("set unit note: %w", err)
