@@ -134,7 +134,13 @@ vuln)
 	;;
 mutation)
 	entries=("$@")
-	[ "${#entries[@]}" -eq 0 ] && entries=("${MUTATION_PACKAGES[@]}")
+	if [ "${#entries[@]}" -eq 0 ]; then
+		# MUTATION_SKIP leaves one package out of the default list (CI runs
+		# internal/library in a job of its own)
+		for e in "${MUTATION_PACKAGES[@]}"; do
+			[ "${e%%=*}" = "${MUTATION_SKIP:-}" ] || entries+=("$e")
+		done
+	fi
 	pkgs=()
 	declare -A threshold=()
 	for e in "${entries[@]}"; do
@@ -159,7 +165,7 @@ mutation)
 	script="$build_tools; status=0"
 	for p in "${pkgs[@]}"; do
 		name=${p//\//-}
-		script="$script; start=\$(date +%s); GOFLAGS=-count=1 .ci/bin/gremlins unleash --workers $workers --timeout-coefficient 5 -o .ci/mutation/$name.json ./$p > .ci/mutation/$name.log 2>&1 || status=1; echo \"$p \$(( \$(date +%s) - start ))\" >> .ci/mutation/times.txt; tail -n 6 .ci/mutation/$name.log"
+		script="$script; start=\$(date +%s); GOFLAGS=-count=1 .ci/bin/gremlins unleash --workers $workers --timeout-coefficient 5 --test-selection --map-workers $workers -o .ci/mutation/$name.json ./$p > .ci/mutation/$name.log 2>&1 || status=1; echo \"$p \$(( \$(date +%s) - start ))\" >> .ci/mutation/times.txt; tail -n 6 .ci/mutation/$name.log"
 	done
 	set +e
 	in_go "$script; exit \$status"
