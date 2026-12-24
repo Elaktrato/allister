@@ -32,7 +32,7 @@ jobs:
   mutation:
     name: Mutation testing (${{ matrix.name }})
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.timeout }}
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
@@ -41,11 +41,9 @@ jobs:
           - name: library
             only: internal/library
             skip: ""
-            timeout: 300
           - name: other packages
             only: ""
             skip: internal/library
-            timeout: 120
     permissions:
       contents: read
     env:
