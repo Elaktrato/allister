@@ -5,11 +5,14 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/allister/allister/internal/jobs"
 	"github.com/allister/allister/internal/library"
 	"github.com/allister/allister/internal/plugin"
 	"github.com/allister/allister/internal/plugin/plugintest"
@@ -56,7 +59,7 @@ func (fe *fixtureEnv) comic(t *testing.T, id, title string) int64 {
 func bookKind(t *testing.T, fe *fixtureEnv) plugin.KindDef {
 	t.Helper()
 	m, _ := fe.reg.Manifest("book")
-	k, _ := kindDef(m, "book")
+	k, _ := m.Kind("book")
 	return k
 }
 
@@ -564,30 +567,42 @@ func TestSeriesCoverURLIsDownloaded(t *testing.T) {
 	mustNotContain(t, body, img)
 }
 
-// TestSeriesUnchangedLegacyCoverURL: a cover URL stored earlier (a restored
-// backup's cover_url) is downloaded when the dialog is saved; when it cannot
-// be fetched the unchanged value stays and the save goes through.
+// TestSeriesUnchangedLegacyCoverURL: saving the dialog with a cover URL
+// stored earlier (a restored backup's cover_url) never waits for the image:
+// the value stays, and the download is left to a background job. A refused
+// save enqueues nothing.
 func TestSeriesUnchangedLegacyCoverURL(t *testing.T) {
 	fe := newFixtureEnv(t, withSeriesData)
 	ser, _ := fe.bookSeries(t, "Saga")
-	img := imageServer(t, fe.env)
-	k := bookKind(t, fe)
-	base := seriesURL("book", ser.UID)
-	for _, c := range []struct {
-		stored string
-		local  bool
-	}{{img + "/missing.png", false}, {img + "/png/legacy", true}} {
-		if err := fe.lib.UpdateSeriesDetails(bg, ser.ID, k, library.SeriesDetails{Title: "Saga", CoverPath: c.stored}); err != nil {
-			t.Fatal(err)
-		}
-		rec := fe.do("POST", base+"/edit", url.Values{"title": {"Saga"}, "description": {"x"}, "cover_url": {c.stored}}, false)
-		if rec.Code != http.StatusSeeOther {
-			t.Fatalf("%s: %d %v", c.stored, rec.Code, alertRe.FindStringSubmatch(rec.Body.String()))
-		}
-		got := mustSeriesWeb(t, fe, ser.UID).CoverPath
-		if c.local != hashedPNG.MatchString(got) || (!c.local && got != c.stored) {
-			t.Fatalf("%s: stored %q", c.stored, got)
-		}
+	var hits atomic.Int32
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(ts.Close)
+	fe.srv.deps.HTTP = ts.Client()
+	stored := ts.URL + "/missing.png"
+	if err := fe.lib.UpdateSeriesDetails(bg, ser.ID, bookKind(t, fe), library.SeriesDetails{Title: "Saga", CoverPath: stored}); err != nil {
+		t.Fatal(err)
+	}
+	fe.jobs.got = nil
+	edit := seriesURL("book", ser.UID) + "/edit"
+	if rec := fe.do("POST", edit, url.Values{"title": {""}, "cover_url": {stored}}, false); rec.Code != http.StatusUnprocessableEntity || len(fe.jobs.got) != 0 {
+		t.Fatalf("refused save: %d, jobs %+v", rec.Code, fe.jobs.got)
+	}
+	rec := fe.do("POST", edit, url.Values{"title": {"Saga"}, "description": {"x"}, "cover_url": {stored}}, false)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("%d %v", rec.Code, alertRe.FindStringSubmatch(rec.Body.String()))
+	}
+	if n := hits.Load(); n != 0 {
+		t.Errorf("the saves asked for the image %d times", n)
+	}
+	if got := mustSeriesWeb(t, fe, ser.UID); got.CoverPath != stored || got.Description != "x" {
+		t.Fatalf("stored %+v", got)
+	}
+	want := []enqueued{{"series_cover", jobs.SeriesCoverPayload{UserID: 1, SeriesID: ser.ID, PluginID: "book"}}}
+	if !reflect.DeepEqual(fe.jobs.got, want) {
+		t.Fatalf("jobs = %+v, want %+v", fe.jobs.got, want)
 	}
 }
 
@@ -619,6 +634,16 @@ func TestPartlessSeriesPages(t *testing.T) {
 	if rec := fe.get("/"); rec.Code != http.StatusOK {
 		t.Fatalf("home: %d", rec.Code)
 	}
+	// without expected parts it reads "No parts", not "0/0"
+	if err := fe.lib.UpdateSeriesDetails(bg, ser.ID, k, library.SeriesDetails{Title: "Saga", Description: "Kept text"}); err != nil {
+		t.Fatal(err)
+	}
+	body = fe.get(base).Body.String()
+	mustContain(t, body, "<span>No parts</span>")
+	mustNotContain(t, body, "0/0")
+	tab = fe.get("/book?tab=series&view=table").Body.String()
+	mustContain(t, tab, base, "No parts")
+	mustNotContain(t, tab, "0/0")
 	// a series without own data still goes with its last part
 	bare, bareIDs := fe.bookSeries(t, "Bare")
 	fe.do("POST", seriesURL("book", bare.UID)+"/parts/"+idStr(bareIDs[0])+"/remove", url.Values{}, false)

@@ -287,7 +287,7 @@ func parseFields(k plugin.KindDef, r *http.Request, it *library.Item) (vals map[
 	}
 	sort.Strings(posted)
 	for _, key := range posted {
-		if fd, ok := fieldDef(k, key); !ok || !fd.Editable {
+		if fd, ok := k.Field(key); !ok || !fd.Editable {
 			msg = "“" + truncateRunes(key, 32) + "” is not a field of this item."
 			break
 		}
@@ -485,7 +485,7 @@ func (s *server) storeCover(fh *multipart.FileHeader) (string, error) {
 // isLocalCover reports whether a stored cover value names a file in the
 // covers directory (a plain base name, not a remote URL).
 func isLocalCover(name string) bool {
-	return name != "" && !strings.HasPrefix(name, "http://") && !strings.HasPrefix(name, "https://") &&
+	return name != "" && !covers.IsRemote(name) &&
 		!strings.ContainsAny(name, `/\:`) && !strings.Contains(name, "..") && !strings.HasPrefix(name, ".")
 }
 

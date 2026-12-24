@@ -114,7 +114,7 @@ func (sub *profileSubject) manifest(id string) (plugin.Manifest, bool) {
 // buildProfileList reads one list page of sub: the kind, status tab,
 // filters and page of lq over the owner's visible rows of m.
 func (s *server) buildProfileList(ctx context.Context, sub *profileSubject, m plugin.Manifest, lq listQuery) (profileListView, error) {
-	k, _ := kindDef(m, lq.Kind)
+	k, _ := m.Kind(lq.Kind)
 	f := lq.Filters
 	q := sub.query(ctx, m, k)
 	q.Page, q.PageSize = lq.Page, listPageSize

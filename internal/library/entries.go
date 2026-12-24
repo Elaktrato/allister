@@ -138,7 +138,7 @@ func (l *Library) ValidateEntry(kind plugin.KindDef, item *Item, e Entry) error 
 		if !slices.Contains(item.ProgressKeys, k) {
 			return invalid("progress %q is not active for this item", k)
 		}
-		def, ok := progressDef(kind, k)
+		def, ok := kind.Progress.Track(k)
 		if !ok {
 			return invalid("progress %q is not a progress of kind %q", k, kind.Key)
 		}

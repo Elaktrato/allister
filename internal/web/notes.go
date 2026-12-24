@@ -2,8 +2,8 @@ package web
 
 // The unit notes of a run: GET|POST /list/{id}/runs/{run}/notes/{key}/{unit}
 // shows and saves the note on unit {unit} (1-based) of track {key}, a count
-// or pages track of the item's kind; a unit above the item's total, another
-// track type, or a stale run is the 404 page. An empty body deletes the
+// or pages track of the item's kind; a unit above the item's total without a
+// note, another track type, or a stale run is the 404 page. An empty body deletes the
 // note. The form opens from the run's timeline and from the answer of a +1
 // ("Note on <Label> <n>" for the unit just logged).
 
@@ -32,6 +32,7 @@ type noteTarget struct {
 	*runTarget
 	def  plugin.ProgressDef
 	unit int
+	body string // the stored note, "" when there is none
 }
 
 // takesNotes reports whether a track of type t takes unit notes.
@@ -58,7 +59,7 @@ func (s *server) loadNote(w http.ResponseWriter, r *http.Request) (*noteTarget, 
 	if !ok {
 		return nil, false
 	}
-	def, ok := progressDef(t.kind, r.PathValue("key"))
+	def, ok := t.kind.Progress.Track(r.PathValue("key"))
 	raw := r.PathValue("unit")
 	var unit int
 	if isASCIIDigits(raw, maxIDDigits) {
@@ -68,13 +69,29 @@ func (s *server) loadNote(w http.ResponseWriter, r *http.Request) (*noteTarget, 
 		s.noteNotFound(w, r)
 		return nil, false
 	}
-	if def.TotalField != "" {
-		if v, ok := t.row.Item.Fields[def.TotalField]; ok && v.Num != nil && *v.Num > 0 && float64(unit) > *v.Num {
-			s.noteNotFound(w, r)
-			return nil, false
-		}
+	notes, err := s.libFor(r.Context()).UnitNotes(r.Context(), t.run.ID)
+	if err != nil {
+		s.internalError(w, r, err)
+		return nil, false
 	}
-	return &noteTarget{runTarget: t, def: def, unit: unit}, true
+	n := &noteTarget{runTarget: t, def: def, unit: unit}
+	if i := slices.IndexFunc(notes, func(n library.UnitNote) bool { return n.Key == def.Key && n.Unit == unit }); i >= 0 {
+		n.body = notes[i].Body
+	} else if aboveTotal(t.row.Item.Fields, def, unit) {
+		// only a note written before the total was lowered stays reachable
+		s.noteNotFound(w, r)
+		return nil, false
+	}
+	return n, true
+}
+
+// aboveTotal reports whether unit of track def is above the item's total.
+func aboveTotal(fields map[string]plugin.FieldValue, def plugin.ProgressDef, unit int) bool {
+	if def.TotalField == "" {
+		return false
+	}
+	v, ok := fields[def.TotalField]
+	return ok && v.Num != nil && *v.Num > 0 && float64(unit) > *v.Num
 }
 
 func (s *server) noteNotFound(w http.ResponseWriter, r *http.Request) {
@@ -105,15 +122,7 @@ func (s *server) getUnitNote(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	notes, err := s.libFor(r.Context()).UnitNotes(r.Context(), t.run.ID)
-	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	var d noteDialog
-	if i := slices.IndexFunc(notes, func(n library.UnitNote) bool { return n.Key == t.def.Key && n.Unit == t.unit }); i >= 0 {
-		d.Body = notes[i].Body
-	}
+	d := noteDialog{Body: t.body}
 	s.noteResponse(w, r, t, t.dialog(d, t.runReturn(r.URL.Query().Get("return"))), http.StatusOK)
 }
 
@@ -151,7 +160,7 @@ func (s *server) postUnitNote(w http.ResponseWriter, r *http.Request) {
 // pages track and active; "" otherwise.
 func (t *entryTarget) noteOffer(ret string) (href, label string) {
 	pk := t.kind.Progress.PrimaryKey
-	def, ok := progressDef(t.kind, pk)
+	def, ok := t.kind.Progress.Track(pk)
 	if !ok || !takesNotes(def.Type) || !slices.Contains(t.row.Item.ProgressKeys, pk) {
 		return "", ""
 	}

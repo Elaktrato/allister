@@ -57,7 +57,7 @@ The Statistics page (`/stats`, in the sidebar) sums your list by the day each en
 | Parameter | Meaning |
 |---|---|
 | `media` | `all` (empty: every enabled kind), `<plugin>/<kind>` (for example `anime/anime`), or a bare `<plugin>` when it has one kind. A single kind also unlocks its `f.<field>` filters and its unit totals. |
-| `period` | `all` (empty: all time), `year` (the current calendar year), `12m` (the last twelve calendar months, this one included) or `custom` (uses `from` and `to`). |
+| `period` | `all` (empty: all time), `year` (the current calendar year), `12m` (the last twelve calendar months, this one included) or `custom` (uses `from` and `to`). "Current" is today in your configured time zone, as on the home page and the year review. |
 | `from`, `to` | Calendar days `YYYY-MM-DD`, both inclusive, used with `custom`. A date without `period` implies `custom`. A range that starts after it ends is refused. |
 | `status` | A core status class: `planned`, `active`, `paused`, `completed` or `dropped` (empty: all). |
 | `genre`, `tag` | One or more genres or tags (repeat the parameter), for the kinds that enable them as filters. `genre_mode=all` or `tag_mode=all` requires all of them; the default is any. At most 50 distinct values. |
@@ -195,7 +195,9 @@ Allister has three access modes. **Open** (the default) needs no login: anyone w
 
 **Enabling.** Settings > Security: enter the password twice (at least 8 characters, at most 1024 bytes). A password outside that range, or two that differ, is refused with a message. Switching on logs you in at once and ends any older session (if this device's session cannot be created, the lock is switched off again and the page says so). Calendar apps need a new link from then on (see below); the page shows a notice with it. The password is stored only as a salted PBKDF2-HMAC-SHA256 hash.
 
-**Login and sessions.** Without a session, a page request is redirected to `/login?next=...` (htmx requests get a `HX-Redirect`, other requests a 401). A session lasts 90 days and slides: every use renews it. The Security page lists your devices (a label such as "Safari on iPhone", created, last used, "This device") with a log out button each, and "Log out everywhere" ends all sessions including this one. "Log out" in the sidebar ends this device's session; it also works after the session has expired.
+**Open and reachable.** In Open mode, a page opened from a public address or through a reverse proxy shows a note in the sidebar that anyone who can open it can use Allister, with a link here; pages opened from this machine or the local network do not. Every start in Open mode also logs a note.
+
+**Login and sessions.** Without a session, a page request is redirected to `/login?next=...` (htmx requests get a `HX-Redirect`, other requests a 401). A session lasts 90 days and slides: every use renews it, but never past one year after the login; then the device logs in again. Over https the cookie is `__Host-allister_session` (a sibling subdomain cannot set or replace it), over plain http `allister_session`; after upgrading to a version with this rule, https devices log in once. The Security page lists your devices (a label such as "Safari on iPhone", created, last used, "This device") with a log out button each, and "Log out everywhere" ends all sessions including this one. "Log out" in the sidebar ends this device's session; it also works after the session has expired.
 
 **Changing and disabling.** Changing the password needs the current one, keeps this device logged in and ends all other sessions. Disabling the lock needs the current password and ends all sessions; switching on again asks for a new password. Profile links keep working (see [Profiles](#profiles)).
 
@@ -510,6 +512,9 @@ Schedules are not fetched while a calendar app polls: the database answers, and 
 - When AniList answers with unusable data, the search page says "unavailable" instead of naming the cause.
 - An edited colour palette is one scheme; System's light/dark switch applies to the presets only. Contrast is checked for the listed pairs, not for every combination a page shows. Midnight keeps the original look's two known shortfalls, faint text (4.24:1 on the page, 3.75:1 on panels) and input borders (below 3:1); every other preset meets 4.5:1 for text and 3:1 for input borders.
 - The import progress bar sets its width with an inline style, the one thing on the way to a strict Content-Security-Policy without `style-src 'unsafe-inline'`.
+- Large uploads (a restore, an import, a cover or a font: any form over 1 MiB) are refused with "Allister's disk is almost full" while storing them would leave less than 512 MiB free on the data disk. A request has 5 minutes to send its body (a backup restore an hour). There are no per-user storage quotas.
+- In Accounts mode every logged-in user can open any stored cover file at `/covers/<name>` if they know its name, a hash of its content: it can only confirm that someone on this Allister has that exact image.
+- Source API keys, notification and backup secrets and calendar links are stored in plain text in the database (Allister needs them without you present), so treat the data volume as secret. Calendar, invite and profile links carry their token in the address, so a reverse proxy's access log holds them: keep those logs private, and use "New link" if one leaks. Backups in the backup folder are not encrypted (only uploaded copies are, with the backup password).
 - Only the amd64 image build has been tried. The Debian packages of the CSS build stage are not pinned, and the distroless runtime image is pinned by digest under its `latest` tag.
 
 ## Code layout

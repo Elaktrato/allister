@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -472,6 +473,29 @@ func urlProblem(label, v string, allowHTTP bool) string {
 	return ""
 }
 
+// labelled is a posted setting and the label its refusals start with.
+type labelled struct{ label, value string }
+
+// textProblems is the first textProblem of the fields.
+func textProblems(limit int, fields []labelled) string {
+	for _, f := range fields {
+		if p := textProblem(f.label, f.value, limit); p != "" {
+			return p
+		}
+	}
+	return ""
+}
+
+// urlProblems is the first urlProblem of the fields.
+func urlProblems(allowHTTP bool, fields []labelled) string {
+	for _, f := range fields {
+		if p := urlProblem(f.label, f.value, allowHTTP); p != "" {
+			return p
+		}
+	}
+	return ""
+}
+
 // readBackupSecret reads the stored backup secret field.
 func (s *server) readBackupSecret(ctx context.Context, field string) (string, error) {
 	if s.backupSecret != nil {
@@ -492,117 +516,29 @@ func (s *server) postBackupTarget(w http.ResponseWriter, r *http.Request) {
 	if !parseForm(w, r) {
 		return
 	}
-	ctx := r.Context()
-	f := r.PostForm
-	if field := f.Get("clear"); field != "" {
-		name, ok := secretNames[field]
-		if !ok {
-			s.refuseAuto(w, r, "There is no such secret.", nil)
-			return
-		}
-		cfg, err := s.setFor(ctx).BackupConfig(ctx)
-		if err != nil {
-			s.internalError(w, r, err)
-			return
-		}
-		if err := s.setFor(ctx).ClearBackupSecret(ctx, field); err != nil {
-			s.internalError(w, r, err)
-			return
-		}
-		notice := name + " was removed."
-		if t, ok := targetSecrets[cfg.Target]; ok && t.field == field {
-			notice += " Uploads stop until a new " + t.noun + " is saved."
-		}
-		s.redirectBackup(w, r, notice, "")
+	if field := r.PostForm.Get("clear"); field != "" {
+		s.clearBackupSecret(w, r, field)
 		return
 	}
-	cfg, err := s.setFor(ctx).BackupConfig(ctx)
+	ctx := r.Context()
+	saved, err := s.setFor(ctx).BackupConfig(ctx)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
-	saved := cfg
-	get := func(k string) string { return strings.TrimSpace(f.Get(k)) }
-	target := get("target")
-	if target == "none" {
-		target = ""
+	cfg, entered := readBackupTarget(saved, r.PostForm)
+	refuse := func(msg string) {
+		s.refuseAuto(w, r, msg, func(v *autoBackupView) { v.showTarget(cfg) })
 	}
-	cfg.Target = target
-	cfg.WebDAVURL, cfg.WebDAVUser = get("webdav_url"), get("webdav_user")
-	cfg.S3Endpoint, cfg.S3Region, cfg.S3Bucket = get("s3_endpoint"), get("s3_region"), get("s3_bucket")
-	cfg.S3Prefix, cfg.S3AccessKey = get("s3_prefix"), get("s3_access_key")
-	cfg.S3PathStyle, cfg.AllowHTTP = f.Get("s3_path_style") == "1", f.Get("allow_http") == "1"
-	davPass, s3Secret := get("webdav_password"), get("s3_secret_key")
-	overlay := func(v *autoBackupView) {
-		v.Target = shownText(cfg.Target)
-		v.WebDAVURL, v.WebDAVUser = shownText(cfg.WebDAVURL), shownText(cfg.WebDAVUser)
-		v.S3Endpoint, v.S3Region, v.S3Bucket = shownText(cfg.S3Endpoint), shownText(cfg.S3Region), shownText(cfg.S3Bucket)
-		v.S3Prefix, v.S3AccessKey = shownText(cfg.S3Prefix), shownText(cfg.S3AccessKey)
-		v.S3PathStyle, v.AllowHTTP = cfg.S3PathStyle, cfg.AllowHTTP
-	}
-	refuse := func(msg string) { s.refuseAuto(w, r, msg, overlay) }
-	switch target {
-	case "", settings.BackupTargetWebDAV, settings.BackupTargetS3:
-	default:
-		refuse("Please choose a backup target.")
-		return
-	}
-	for _, c := range []struct{ label, v string }{
-		{"The WebDAV folder URL", cfg.WebDAVURL}, {"The user name", cfg.WebDAVUser},
-		{"The S3 endpoint", cfg.S3Endpoint}, {"The region", cfg.S3Region}, {"The bucket", cfg.S3Bucket},
-		{"The prefix", cfg.S3Prefix}, {"The access key ID", cfg.S3AccessKey},
-	} {
-		if p := textProblem(c.label, c.v, maxBackupField); p != "" {
-			refuse(p)
-			return
-		}
-	}
-	for _, c := range []struct{ label, v string }{{"The WebDAV password", davPass}, {"The S3 secret key", s3Secret}} {
-		if p := textProblem(c.label, c.v, maxBackupSecret); p != "" {
-			refuse(p)
-			return
-		}
-	}
-	for _, c := range []struct{ label, v string }{{"The WebDAV folder URL", cfg.WebDAVURL}, {"The S3 endpoint", cfg.S3Endpoint}} {
-		if p := urlProblem(c.label, c.v, cfg.AllowHTTP); p != "" {
-			refuse(p)
-			return
-		}
-	}
-	var missing string
-	switch target {
-	case settings.BackupTargetWebDAV:
-		if cfg.WebDAVURL == "" {
-			missing = "Please enter the WebDAV folder URL."
-		}
-	case settings.BackupTargetS3:
-		switch {
-		case cfg.S3Endpoint == "":
-			missing = "Please enter the S3 endpoint."
-		case cfg.S3Bucket == "":
-			missing = "Please enter the bucket."
-		case cfg.S3AccessKey == "":
-			missing = "Please enter the access key ID."
-		}
-	}
-	entered := map[string]string{"webdav_password": davPass, "s3_secret_key": s3Secret}
-	if t, ok := targetSecrets[target]; ok && missing == "" && entered[t.field] == "" {
-		// an empty replace field keeps the stored secret, but only for the
-		// server it was entered for
-		v, err := s.readBackupSecret(ctx, t.field)
-		if err != nil {
+	problem := backupTargetProblem(cfg, entered)
+	if problem == "" {
+		if problem, err = s.backupSecretProblem(ctx, saved, cfg, entered); err != nil {
 			s.internalError(w, r, err)
 			return
 		}
-		switch {
-		case v == "":
-			missing = "Please enter the " + t.label + "."
-		case saved.Target != target || !sameServer(t.address(saved), t.address(cfg)):
-			missing = "Please enter the " + t.noun + " again for the new server."
-		}
 	}
-	if missing != "" {
-		refuse(missing)
+	if problem != "" {
+		refuse(problem)
 		return
 	}
 	// one transaction: a failed write never leaves a new server with the old
@@ -613,6 +549,116 @@ func (s *server) postBackupTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.redirectBackup(w, r, "The backup target was saved.", "")
+}
+
+// clearBackupSecret removes one stored secret of the upload targets.
+func (s *server) clearBackupSecret(w http.ResponseWriter, r *http.Request, field string) {
+	name, ok := secretNames[field]
+	if !ok {
+		s.refuseAuto(w, r, "There is no such secret.", nil)
+		return
+	}
+	ctx := r.Context()
+	cfg, err := s.setFor(ctx).BackupConfig(ctx)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if err := s.setFor(ctx).ClearBackupSecret(ctx, field); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	notice := name + " was removed."
+	if t, ok := targetSecrets[cfg.Target]; ok && t.field == field {
+		notice += " Uploads stop until a new " + t.noun + " is saved."
+	}
+	s.redirectBackup(w, r, notice, "")
+}
+
+// readBackupTarget reads the target form over the saved settings; entered
+// holds the typed secrets by field.
+func readBackupTarget(saved settings.BackupConfig, form url.Values) (cfg settings.BackupConfig, entered map[string]string) {
+	get := func(k string) string { return strings.TrimSpace(form.Get(k)) }
+	cfg = saved
+	cfg.Target = postedTarget(form)
+	cfg.WebDAVURL, cfg.WebDAVUser = get("webdav_url"), get("webdav_user")
+	cfg.S3Endpoint, cfg.S3Region, cfg.S3Bucket = get("s3_endpoint"), get("s3_region"), get("s3_bucket")
+	cfg.S3Prefix, cfg.S3AccessKey = get("s3_prefix"), get("s3_access_key")
+	cfg.S3PathStyle, cfg.AllowHTTP = form.Get("s3_path_style") == "1", form.Get("allow_http") == "1"
+	return cfg, map[string]string{"webdav_password": get("webdav_password"), "s3_secret_key": get("s3_secret_key")}
+}
+
+// postedTarget reads the field "target" of a target form: "" is none.
+func postedTarget(form url.Values) string {
+	target := strings.TrimSpace(form.Get("target"))
+	if target == "none" {
+		return ""
+	}
+	return target
+}
+
+// showTarget shows the posted target settings of a refused form.
+func (v *autoBackupView) showTarget(cfg settings.BackupConfig) {
+	v.Target = shownText(cfg.Target)
+	v.WebDAVURL, v.WebDAVUser = shownText(cfg.WebDAVURL), shownText(cfg.WebDAVUser)
+	v.S3Endpoint, v.S3Region, v.S3Bucket = shownText(cfg.S3Endpoint), shownText(cfg.S3Region), shownText(cfg.S3Bucket)
+	v.S3Prefix, v.S3AccessKey = shownText(cfg.S3Prefix), shownText(cfg.S3AccessKey)
+	v.S3PathStyle, v.AllowHTTP = cfg.S3PathStyle, cfg.AllowHTTP
+}
+
+// backupTargetProblem says why the posted target settings are refused, ""
+// when they are acceptable. The secret the target needs is
+// backupSecretProblem's.
+func backupTargetProblem(cfg settings.BackupConfig, entered map[string]string) string {
+	switch cfg.Target {
+	case "", settings.BackupTargetWebDAV, settings.BackupTargetS3:
+	default:
+		return "Please choose a backup target."
+	}
+	if p := cmp.Or(
+		textProblems(maxBackupField, []labelled{
+			{"The WebDAV folder URL", cfg.WebDAVURL}, {"The user name", cfg.WebDAVUser},
+			{"The S3 endpoint", cfg.S3Endpoint}, {"The region", cfg.S3Region}, {"The bucket", cfg.S3Bucket},
+			{"The prefix", cfg.S3Prefix}, {"The access key ID", cfg.S3AccessKey},
+		}),
+		textProblems(maxBackupSecret, []labelled{
+			{"The WebDAV password", entered["webdav_password"]}, {"The S3 secret key", entered["s3_secret_key"]},
+		}),
+		urlProblems(cfg.AllowHTTP, []labelled{{"The WebDAV folder URL", cfg.WebDAVURL}, {"The S3 endpoint", cfg.S3Endpoint}}),
+	); p != "" {
+		return p
+	}
+	switch {
+	case cfg.Target == settings.BackupTargetWebDAV && cfg.WebDAVURL == "":
+		return "Please enter the WebDAV folder URL."
+	case cfg.Target == settings.BackupTargetS3 && cfg.S3Endpoint == "":
+		return "Please enter the S3 endpoint."
+	case cfg.Target == settings.BackupTargetS3 && cfg.S3Bucket == "":
+		return "Please enter the bucket."
+	case cfg.Target == settings.BackupTargetS3 && cfg.S3AccessKey == "":
+		return "Please enter the access key ID."
+	}
+	return ""
+}
+
+// backupSecretProblem says why the secret of the chosen target is needed,
+// "" when one was entered or the stored one still fits: an empty field keeps
+// the stored secret, but only for the server it was entered for.
+func (s *server) backupSecretProblem(ctx context.Context, saved, cfg settings.BackupConfig, entered map[string]string) (string, error) {
+	t, ok := targetSecrets[cfg.Target]
+	if !ok || entered[t.field] != "" {
+		return "", nil
+	}
+	stored, err := s.readBackupSecret(ctx, t.field)
+	switch {
+	case err != nil:
+		return "", err
+	case stored == "":
+		return "Please enter the " + t.label + ".", nil
+	case saved.Target != cfg.Target || !sameServer(t.address(saved), t.address(cfg)):
+		return "Please enter the " + t.noun + " again for the new server.", nil
+	}
+	return "", nil
 }
 
 // postBackupPassword sets (password, password_confirm) or, with

@@ -113,23 +113,37 @@ func entryTx(ctx context.Context, tx *sql.Tx, userID, itemID int64) (*Entry, err
 	return loadEntry(ctx, tx, userID, itemID)
 }
 
-// insertEvent appends one event of run runID to the log, stamped with the
-// database's current time so every write in one transaction shares it.
-func insertEvent(ctx context.Context, tx *sql.Tx, itemID, runID int64, eventType, progressKey string,
-	oldNum, newNum *float64, oldText, newText string, origin EventOrigin) error {
-	if !validOrigin(origin) {
-		return invalid("unknown event origin %q", origin)
+// eventLog appends events of one run to the log, all with the same origin.
+type eventLog struct {
+	tx            *sql.Tx
+	itemID, runID int64
+	origin        EventOrigin
+}
+
+// progress records that the count of a progress key changed.
+func (l eventLog) progress(ctx context.Context, key string, from, to float64) error {
+	return l.insert(ctx, eventProgress, key, &from, &to, "", "")
+}
+
+// status records that the run's status changed.
+func (l eventLog) status(ctx context.Context, from, to Status) error {
+	return l.insert(ctx, eventStatus, "", nil, nil, from, to)
+}
+
+// rating records that the run's rating changed; nil is unrated.
+func (l eventLog) rating(ctx context.Context, from, to *int) error {
+	return l.insert(ctx, eventRating, "", ratingNum(from), ratingNum(to), "", "")
+}
+
+// insert appends one event, stamped with the database's current time so
+// every write in one transaction shares it.
+func (l eventLog) insert(ctx context.Context, eventType, progressKey string, oldNum, newNum *float64, oldText, newText Status) error {
+	if !validOrigin(l.origin) {
+		return invalid("unknown event origin %q", l.origin)
 	}
-	var oldV, newV any
-	if oldNum != nil {
-		oldV = *oldNum
-	}
-	if newNum != nil {
-		newV = *newNum
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO `+tableEntryEvents+`(item_id, run_id, occurred_at, event_type, progress_key, old_num, new_num, old_text, new_text, origin)
+	if _, err := l.tx.ExecContext(ctx, `INSERT INTO `+tableEntryEvents+`(item_id, run_id, occurred_at, event_type, progress_key, old_num, new_num, old_text, new_text, origin)
 		VALUES (?,?,`+nowSQL+`,?,?,?,?,?,?,?)`,
-		itemID, runID, eventType, progressKey, oldV, newV, oldText, newText, string(origin)); err != nil {
+		l.itemID, l.runID, eventType, progressKey, oldNum, newNum, string(oldText), string(newText), string(l.origin)); err != nil {
 		return fmt.Errorf("record entry event: %w", err)
 	}
 	return nil
@@ -144,6 +158,7 @@ func recordEvents(ctx context.Context, tx *sql.Tx, itemID int64, old *Entry, e E
 	if old == nil {
 		return nil
 	}
+	events := eventLog{tx: tx, itemID: itemID, runID: old.RunID, origin: origin}
 	keys := make([]string, 0, len(e.Progress))
 	for k := range e.Progress {
 		keys = append(keys, k)
@@ -154,17 +169,17 @@ func recordEvents(ctx context.Context, tx *sql.Tx, itemID int64, old *Entry, e E
 		if from == to {
 			continue
 		}
-		if err := insertEvent(ctx, tx, itemID, old.RunID, eventProgress, k, &from, &to, "", "", origin); err != nil {
+		if err := events.progress(ctx, k, from, to); err != nil {
 			return err
 		}
 	}
 	if old.Status != e.Status {
-		if err := insertEvent(ctx, tx, itemID, old.RunID, eventStatus, "", nil, nil, string(old.Status), string(e.Status), origin); err != nil {
+		if err := events.status(ctx, old.Status, e.Status); err != nil {
 			return err
 		}
 	}
 	if !sameRating(old.Rating, e.Rating) {
-		if err := insertEvent(ctx, tx, itemID, old.RunID, eventRating, "", ratingNum(old.Rating), ratingNum(e.Rating), "", "", origin); err != nil {
+		if err := events.rating(ctx, old.Rating, e.Rating); err != nil {
 			return err
 		}
 	}

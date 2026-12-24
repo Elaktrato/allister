@@ -415,3 +415,14 @@ func TestStoredType(t *testing.T) {
 		}
 	}
 }
+
+func TestIsRemote(t *testing.T) {
+	for s, want := range map[string]bool{
+		"https://a.test/x.jpg": true, "http://a.test/x.jpg": true, "HTTPS://a.test/x.jpg": true,
+		"": false, "abc.jpg": false, "ftp://a.test/x.jpg": false, "https.jpg": false,
+	} {
+		if got := IsRemote(s); got != want {
+			t.Errorf("IsRemote(%q) = %v, want %v", s, got, want)
+		}
+	}
+}

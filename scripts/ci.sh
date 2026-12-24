@@ -272,8 +272,11 @@ smoke)
 zap)
 	# The ZAP baseline scan: ZAP spiders the running app and reports what it
 	# sees in the answers (headers, cookies, error pages, leaks). It is
-	# passive: nothing is attacked, and the spider fills in no form (no POST
-	# that could switch a mode or delete something). Two scans of the same container: Open
+	# passive: nothing is attacked, and the spider submits no POST form (no
+	# request that could switch a mode or delete something). That needs
+	# --autooff: the Automation Framework plan zap-baseline builds otherwise
+	# has a spider job that ignores spider.postform and posts forms anyway
+	# (seen in CI: it created and deleted lists). Two scans of the same container: Open
 	# mode (every page, as the owner sees them) and Accounts mode as an
 	# anonymous visitor (the login page and what answers without a session).
 	# The level of each rule (FAIL, WARN, INFO, IGNORE) is in
@@ -301,7 +304,7 @@ zap)
 	zap_scan() {
 		local label=$1 path=$2 log=$out/zap/$1.log rc=0
 		docker run --rm --network "$net" -v "$out/zap":/zap/wrk:rw "$ZAP_IMAGE" \
-			zap-baseline.py -t "http://allister:8080$path" -c rules.tsv -m 2 -I \
+			zap-baseline.py -t "http://allister:8080$path" -c rules.tsv -m 2 -I --autooff \
 			-z '-silent -config spider.postform=false' \
 			-r "$label.html" -J "$label.json" -w "$label.md" >"$log" 2>&1 || rc=$?
 		grep -vE '^PASS: ' "$log" || true

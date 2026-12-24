@@ -144,7 +144,7 @@ func newEnvWith(t *testing.T, mk func(es enabledStores) *plugin.Registry) *env {
 	imports := importer.New(importer.Deps{DB: d, Library: library.New(d, e.reg), Registry: e.reg, Queue: e.jobs, SyncJobs: testSyncJobs()})
 	e.srv, e.h = newServer(Deps{
 		Imports:  imports,
-		Settings: e.setStore, Jobs: e.jobs, SyncJobs: testSyncJobs(), CoverJobs: testCoverJobs(), ScheduleJobs: testScheduleJobs(), RefreshJobs: jobs.RefreshJobFor, CoversDir: e.covers, DataDir: filepath.Dir(e.covers),
+		Settings: e.setStore, Jobs: e.jobs, SyncJobs: testSyncJobs(), CoverJobs: testCoverJobs(), SeriesCoverJob: jobs.SeriesCoverJob, ScheduleJobs: testScheduleJobs(), RefreshJobs: jobs.RefreshJobFor, CoversDir: e.covers, DataDir: filepath.Dir(e.covers),
 		ScheduleImport: func(userID int64, pluginID, importerID string) (string, any) {
 			return "scheduled_import", map[string]any{"user_id": userID, "plugin_id": pluginID, "importer_id": importerID}
 		},

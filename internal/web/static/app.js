@@ -315,30 +315,57 @@
   document.addEventListener("htmx:afterSwap", bulkInit);
   bulkInit();
 
-  // A spoiler (rendered notes and reviews) is hidden until clicked; Enter
-  // or Space on the focused spoiler does the same. The click that reveals a
+  // A spoiler (rendered notes and reviews, internal/textfmt) is hidden
+  // until clicked, or until Enter or Space on the focused spoiler. Hidden,
+  // it is a button named "Spoiler" whose text screen readers skip
+  // (aria-hidden) and whose links are out of the tab order. Revealing it
+  // for good turns it into plain text: no button, its text and links
+  // available, focus kept on it (tabindex -1). The click that reveals a
   // spoiler never follows a link inside it (the reader has not seen the
   // target yet); once revealed, its links work normally.
-  document.addEventListener("click", function (event) {
-    var spoiler = event.target.closest(".spoiler");
-    if (!spoiler) {
-      return;
+  function spoilerLinks(root) {
+    var links = (root || document).querySelectorAll(".spoiler:not(.revealed) a");
+    for (var i = 0; i < links.length; i++) {
+      links[i].setAttribute("tabindex", "-1");
     }
-    if (!spoiler.classList.contains("revealed")) {
+  }
+  function revealSpoiler(spoiler) {
+    spoiler.classList.add("revealed");
+    spoiler.removeAttribute("role");
+    spoiler.removeAttribute("aria-expanded");
+    spoiler.setAttribute("tabindex", "-1");
+    var hidden = spoiler.querySelectorAll("[aria-hidden]");
+    for (var i = 0; i < hidden.length; i++) {
+      hidden[i].removeAttribute("aria-hidden");
+    }
+    var label = spoiler.querySelector(".sr-only");
+    if (label) {
+      label.remove();
+    }
+    var links = spoiler.querySelectorAll("a[tabindex]");
+    for (var j = 0; j < links.length; j++) {
+      links[j].removeAttribute("tabindex");
+    }
+  }
+  spoilerLinks(document);
+  document.addEventListener("htmx:load", function (event) {
+    spoilerLinks(event.target);
+  });
+  document.addEventListener("click", function (event) {
+    var spoiler = event.target.closest(".spoiler:not(.revealed)");
+    if (spoiler) {
       event.preventDefault();
-      spoiler.classList.add("revealed");
-    } else if (!event.target.closest("a")) {
-      spoiler.classList.remove("revealed");
+      revealSpoiler(spoiler);
     }
   });
   document.addEventListener("keydown", function (event) {
     if (event.key !== "Enter" && event.key !== " ") {
       return;
     }
-    var spoiler = event.target.closest(".spoiler");
+    var spoiler = event.target.closest(".spoiler:not(.revealed)");
     if (spoiler && event.target === spoiler) {
       event.preventDefault();
-      spoiler.classList.toggle("revealed");
+      revealSpoiler(spoiler);
     }
   });
 

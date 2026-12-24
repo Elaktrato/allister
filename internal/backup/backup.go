@@ -121,6 +121,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -243,157 +244,15 @@ func Write(ctx context.Context, w io.Writer, lib *library.Library, plugins []Plu
 	// the surrounding object is written by hand so items can stream
 	// bufio errors are sticky: the Flush below reports a failed write
 	_, _ = bw.Write(head[:len(head)-1])
-	_, _ = bw.WriteString(`,"items":[`)
-	enc := json.NewEncoder(bw)
-	var names []string
-	seen := map[string]bool{}
-	// archive adds a local image file to covers/ once and reports whether
-	// it is there
-	archive := func(name string) bool {
-		if !coverFile(coversDir, name) {
-			return false
-		}
-		if !seen[name] {
-			seen[name] = true
-			names = append(names, name)
-		}
-		return true
-	}
-	first := true
-	err = lib.BackupItems(ctx, batchSize, func(bi library.BackupItem) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if bi.Cover != "" && !archive(bi.Cover) {
-			bi.Cover, bi.CoverSource, bi.CoverMissing = "", "", true
-		}
-		if bi.Banner != "" && !isRemote(bi.Banner) && !archive(bi.Banner) {
-			bi.Banner, bi.BannerMissing = "", true
-		}
-		if t := bi.Trailer; t != nil && t.Thumbnail != "" && !isRemote(t.Thumbnail) && !archive(t.Thumbnail) {
-			t.Thumbnail, t.ThumbnailMissing = "", true
-		}
-		if !first {
-			if _, err := bw.WriteString(","); err != nil {
-				return err
-			}
-		}
-		first = false
-		return enc.Encode(bi)
-	})
-	if err != nil {
+	images := &imageSet{dir: coversDir, seen: map[string]bool{}}
+	if err := writeMembers(ctx, bw, lib, images); err != nil {
 		return fmt.Errorf("backup: %w", err)
 	}
-	_, _ = bw.WriteString(`],"series":[`)
-	first = true
-	err = lib.BackupSeries(ctx, func(bs library.BackupSeries) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if bs.Cover != "" && !archive(bs.Cover) {
-			bs.Cover, bs.CoverMissing = "", true
-		}
-		if !first {
-			if _, err := bw.WriteString(","); err != nil {
-				return err
-			}
-		}
-		first = false
-		return enc.Encode(bs)
-	})
-	if err != nil {
-		return fmt.Errorf("backup: %w", err)
-	}
-	_, _ = bw.WriteString(`],"lists":[`)
-	first = true
-	err = lib.BackupLists(ctx, func(bl library.BackupList) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if !first {
-			if _, err := bw.WriteString(","); err != nil {
-				return err
-			}
-		}
-		first = false
-		return enc.Encode(bl)
-	})
-	if err != nil {
-		return fmt.Errorf("backup: %w", err)
-	}
-	_, _ = bw.WriteString(`],"aliases":[`)
-	first = true
-	err = lib.BackupAliases(ctx, func(ba library.BackupAlias) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if !first {
-			if _, err := bw.WriteString(","); err != nil {
-				return err
-			}
-		}
-		first = false
-		return enc.Encode(ba)
-	})
-	if err != nil {
-		return fmt.Errorf("backup: %w", err)
-	}
-	_, _ = bw.WriteString(`],"dismissed_duplicates":[`)
-	first = true
-	err = lib.BackupDismissedPairs(ctx, func(bp library.BackupDismissedPair) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if !first {
-			if _, err := bw.WriteString(","); err != nil {
-				return err
-			}
-		}
-		first = false
-		return enc.Encode(bp)
-	})
-	if err != nil {
-		return fmt.Errorf("backup: %w", err)
-	}
-	_, _ = bw.WriteString(`],"goals":[`)
-	first = true
-	err = lib.BackupGoals(ctx, func(bg library.BackupGoal) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if !first {
-			if _, err := bw.WriteString(","); err != nil {
-				return err
-			}
-		}
-		first = false
-		return enc.Encode(bg)
-	})
-	if err != nil {
-		return fmt.Errorf("backup: %w", err)
-	}
-	_, _ = bw.WriteString(`],"dismissed_attention":[`)
-	first = true
-	err = lib.BackupAttentionDismissals(ctx, func(bd library.BackupAttentionDismissal) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if !first {
-			if _, err := bw.WriteString(","); err != nil {
-				return err
-			}
-		}
-		first = false
-		return enc.Encode(bd)
-	})
-	if err != nil {
-		return fmt.Errorf("backup: %w", err)
-	}
-	_, _ = bw.WriteString("]}\n") // sticky, reported by Flush
+	_, _ = bw.WriteString("}\n") // sticky, reported by Flush
 	if err := bw.Flush(); err != nil {
 		return fmt.Errorf("backup: %w", err)
 	}
-	for _, name := range names {
+	for _, name := range images.names {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("backup: %w", err)
 		}
@@ -410,8 +269,103 @@ func Write(ctx context.Context, w io.Writer, lib *library.Library, plugins []Plu
 	return nil
 }
 
-func isRemote(s string) bool {
-	return strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://")
+// writeMembers writes the list members of backup.json in the order a restore
+// needs them: everything after "items" refers to the items.
+func writeMembers(ctx context.Context, bw *bufio.Writer, lib *library.Library, images *imageSet) error {
+	items := func(ctx context.Context, fn func(library.BackupItem) error) error {
+		return lib.BackupItems(ctx, batchSize, fn)
+	}
+	if err := writeList(ctx, bw, "items", items, images.addItem); err != nil {
+		return err
+	}
+	if err := writeList(ctx, bw, "series", lib.BackupSeries, images.addSeries); err != nil {
+		return err
+	}
+	if err := writeList(ctx, bw, "lists", lib.BackupLists, nil); err != nil {
+		return err
+	}
+	if err := writeList(ctx, bw, "aliases", lib.BackupAliases, nil); err != nil {
+		return err
+	}
+	if err := writeList(ctx, bw, "dismissed_duplicates", lib.BackupDismissedPairs, nil); err != nil {
+		return err
+	}
+	if err := writeList(ctx, bw, "goals", lib.BackupGoals, nil); err != nil {
+		return err
+	}
+	return writeList(ctx, bw, "dismissed_attention", lib.BackupAttentionDismissals, nil)
+}
+
+// writeList writes the member name as a JSON list of the records each
+// yields, one by one. prepare, when set, changes a record before it is
+// written.
+func writeList[T any](ctx context.Context, bw *bufio.Writer, name string, each func(context.Context, func(T) error) error, prepare func(*T)) error {
+	enc := json.NewEncoder(bw)
+	if _, err := fmt.Fprintf(bw, ",%q:[", name); err != nil {
+		return err
+	}
+	first := true
+	err := each(ctx, func(v T) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if prepare != nil {
+			prepare(&v)
+		}
+		if !first {
+			if _, err := bw.WriteString(","); err != nil {
+				return err
+			}
+		}
+		first = false
+		return enc.Encode(v)
+	})
+	if err != nil {
+		return err
+	}
+	_, err = bw.WriteString("]")
+	return err
+}
+
+// imageSet collects the local image files the archive carries in covers/,
+// each once and in the order they are first named.
+type imageSet struct {
+	dir   string
+	names []string
+	seen  map[string]bool
+}
+
+// add adds a local image file and reports whether it is there.
+func (s *imageSet) add(name string) bool {
+	if !coverFile(s.dir, name) {
+		return false
+	}
+	if !s.seen[name] {
+		s.seen[name] = true
+		s.names = append(s.names, name)
+	}
+	return true
+}
+
+// addItem adds the item's local images; one that is not there is marked
+// missing in the record.
+func (s *imageSet) addItem(bi *library.BackupItem) {
+	if bi.Cover != "" && !s.add(bi.Cover) {
+		bi.Cover, bi.CoverSource, bi.CoverMissing = "", "", true
+	}
+	if bi.Banner != "" && !covers.IsRemote(bi.Banner) && !s.add(bi.Banner) {
+		bi.Banner, bi.BannerMissing = "", true
+	}
+	if t := bi.Trailer; t != nil && t.Thumbnail != "" && !covers.IsRemote(t.Thumbnail) && !s.add(t.Thumbnail) {
+		t.Thumbnail, t.ThumbnailMissing = "", true
+	}
+}
+
+// addSeries adds the series' local cover like addItem.
+func (s *imageSet) addSeries(bs *library.BackupSeries) {
+	if bs.Cover != "" && !s.add(bs.Cover) {
+		bs.Cover, bs.CoverMissing = "", true
+	}
 }
 
 // coverFile reports whether name is an acceptable cover name with a regular
@@ -753,172 +707,27 @@ func (rs *restorer) decode(ctx context.Context, dec *json.Decoder) error {
 		}
 		return reject("%s: backup.json is not a JSON object.", notBackup)
 	}
-	var format string
-	version, haveVersion := "", false
-	header := func() error {
-		if format != Format {
-			return reject("%s.", notBackup)
-		}
-		if !haveVersion {
-			return reject("This backup has no format version; this version of Allister restores backups of format versions %d to %d.", MinFormatVersion, FormatVersion)
-		}
-		for v := MinFormatVersion; v <= FormatVersion; v++ {
-			if version == fmt.Sprint(v) {
-				rs.version = v
-				return nil
-			}
-		}
-		return reject("This backup has format version %s; this version of Allister restores only format versions %d to %d. Use a newer Allister to restore it.",
-			clip(version, 20), MinFormatVersion, FormatVersion)
-	}
-	seen := map[string]bool{}
-	// pending holds appearance and General settings members read before the header
-	// was checked
-	type member struct {
-		key string
-		raw json.RawMessage
-	}
-	var pending []member
-	flush := func() error {
-		for _, m := range pending {
-			var err error
-			switch m.key {
-			case "time_zone":
-				err = rs.restoreTimeZone(ctx, m.raw)
-			case "list_paging":
-				err = rs.restoreListPaging(ctx, m.raw)
-			default:
-				err = rs.restoreAppearance(ctx, m.raw)
-			}
-			if err != nil {
-				return err
-			}
-		}
-		pending = nil
-		return nil
-	}
+	d := &document{rs: rs, dec: dec, seen: map[string]bool{}}
 	for dec.More() {
 		tok, err := dec.Token()
 		if err != nil {
 			return rs.syntax(err)
 		}
 		key, _ := tok.(string)
-		switch key {
-		case "format", "format_version", "items", "series", "lists", "aliases", "dismissed_duplicates", "goals", "dismissed_attention", "progress_upgrades":
-			if seen[key] {
-				msg := fmt.Sprintf("backup.json has more than one %q member", key)
-				if !seen["items"] {
-					return reject("%s: %s.", notBackup, msg)
-				}
-				return rs.abort(msg) // items were restored already
-			}
-			seen[key] = true
+		if err := d.once(key); err != nil {
+			return err
 		}
-		switch key {
-		case "format":
-			var s any
-			if err := rs.member(dec, &s, seen["items"]); err != nil {
-				return err
-			}
-			format, _ = s.(string)
-		case "format_version":
-			var v any
-			if err := rs.member(dec, &v, seen["items"]); err != nil {
-				return err
-			}
-			haveVersion = true
-			if n, ok := v.(json.Number); ok {
-				version = n.String()
-			} else {
-				version = "of an unknown kind"
-			}
-		case "items":
-			// refused before any item is restored
-			if !seen["format"] || !seen["format_version"] {
-				return reject(`%s: "format" and "format_version" must come before "items".`, notBackup)
-			}
-			if err := header(); err != nil {
-				return err
-			}
-			if err := flush(); err != nil {
-				return err
-			}
-			if err := rs.items(ctx, dec); err != nil {
-				return err
-			}
-		case "series":
-			// series refer to restored items by identity: they come after "items"
-			if !seen["items"] {
-				return reject(`%s: "series" must come after "items".`, notBackup)
-			}
-			if err := rs.series(ctx, dec); err != nil {
-				return err
-			}
-		case "lists":
-			// lists refer to restored items by identity: they come after "items"
-			if !seen["items"] {
-				return reject(`%s: "lists" must come after "items".`, notBackup)
-			}
-			if err := rs.lists(ctx, dec); err != nil {
-				return err
-			}
-		case "aliases", "dismissed_duplicates", "dismissed_attention":
-			// they refer to restored items by identity: they come after "items"
-			if !seen["items"] {
-				return reject(`%s: %q must come after "items".`, notBackup, key)
-			}
-			if err := rs.merges(ctx, dec, key); err != nil {
-				return err
-			}
-		case "goals":
-			if !seen["items"] {
-				return reject(`%s: "goals" must come after "items".`, notBackup)
-			}
-			if err := rs.goals(ctx, dec); err != nil {
-				return err
-			}
-		case "progress_upgrades":
-			// it decides the keys of every restored item, so it counts only
-			// before "items"; one after them is skipped
-			var ups []library.BackupProgressUpgrade
-			if err := rs.member(dec, &ups, seen["items"]); err != nil {
-				var te *json.UnmarshalTypeError
-				if seen["items"] || !errors.As(err, &te) {
-					return err
-				}
-				return reject("%s: \"progress_upgrades\" is not a list of upgrades.", notBackup)
-			}
-			if !seen["items"] {
-				rs.upgrades = ups
-			}
-		case "appearance", "time_zone", "list_paging":
-			var raw json.RawMessage
-			if err := rs.member(dec, &raw, seen["items"]); err != nil {
-				return err
-			}
-			// applied only once the header is known to be acceptable
-			// (before "items", or at the end of an archive without them),
-			// so a refused archive stores nothing
-			pending = append(pending, member{key, raw})
-			if seen["items"] {
-				if err := flush(); err != nil {
-					return err
-				}
-			}
-		default:
-			var skip json.RawMessage
-			if err := rs.member(dec, &skip, seen["items"]); err != nil {
-				return err
-			}
+		if err := d.read(ctx, key); err != nil {
+			return err
 		}
 	}
 	if _, err := dec.Token(); err != nil { // the closing brace
 		return rs.syntax(err)
 	}
-	if err := header(); err != nil {
+	if err := d.checkHeader(); err != nil {
 		return err
 	}
-	if err := flush(); err != nil {
+	if err := d.applySettings(ctx); err != nil {
 		return err
 	}
 	if _, err := dec.Token(); err != io.EOF {
@@ -928,6 +737,190 @@ func (rs *restorer) decode(ctx context.Context, dec *json.Decoder) error {
 		}
 		return rs.syntax(err) // a read error: limits, damaged archive entry
 	}
+	return nil
+}
+
+// document is the state of reading backup.json's members in order.
+type document struct {
+	rs   *restorer
+	dec  *json.Decoder
+	seen map[string]bool // the members read so far, of those allowed once
+
+	format      string
+	version     string
+	haveVersion bool
+	// settings holds the appearance and General settings members read
+	// before the header was checked
+	settings []settingsMember
+}
+
+type settingsMember struct {
+	key string
+	raw json.RawMessage
+}
+
+// once refuses a second member of a name that may appear only once.
+func (d *document) once(key string) error {
+	switch key {
+	case "format", "format_version", "items", "series", "lists", "aliases", "dismissed_duplicates", "goals", "dismissed_attention", "progress_upgrades":
+	default:
+		return nil
+	}
+	if d.seen[key] {
+		msg := fmt.Sprintf("backup.json has more than one %q member", key)
+		if !d.seen["items"] {
+			return reject("%s: %s.", notBackup, msg)
+		}
+		return d.rs.abort(msg) // items were restored already
+	}
+	d.seen[key] = true
+	return nil
+}
+
+// read reads the value of the member key; an unknown member is skipped.
+func (d *document) read(ctx context.Context, key string) error {
+	switch key {
+	case "format":
+		var s any
+		if err := d.value(&s); err != nil {
+			return err
+		}
+		d.format, _ = s.(string)
+		return nil
+	case "format_version":
+		return d.readVersion()
+	case "items":
+		return d.readItems(ctx)
+	case "series", "lists", "aliases", "dismissed_duplicates", "dismissed_attention", "goals":
+		// they refer to restored items by identity: they come after "items"
+		if !d.seen["items"] {
+			return reject(`%s: %q must come after "items".`, notBackup, key)
+		}
+		return d.readAfterItems(ctx, key)
+	case "progress_upgrades":
+		return d.readUpgrades()
+	case "appearance", "time_zone", "list_paging":
+		return d.readSettings(ctx, key)
+	}
+	var skip json.RawMessage
+	return d.value(&skip)
+}
+
+// value decodes the next value into v (see restorer.member).
+func (d *document) value(v any) error {
+	return d.rs.member(d.dec, v, d.seen["items"])
+}
+
+func (d *document) readVersion() error {
+	var v any
+	if err := d.value(&v); err != nil {
+		return err
+	}
+	d.haveVersion = true
+	if n, ok := v.(json.Number); ok {
+		d.version = n.String()
+	} else {
+		d.version = "of an unknown kind"
+	}
+	return nil
+}
+
+// checkHeader refuses a backup of another program or of a format version
+// this one does not read, and keeps the accepted version.
+func (d *document) checkHeader() error {
+	if d.format != Format {
+		return reject("%s.", notBackup)
+	}
+	if !d.haveVersion {
+		return reject("This backup has no format version; this version of Allister restores backups of format versions %d to %d.", MinFormatVersion, FormatVersion)
+	}
+	for v := MinFormatVersion; v <= FormatVersion; v++ {
+		if d.version == strconv.Itoa(v) {
+			d.rs.version = v
+			return nil
+		}
+	}
+	return reject("This backup has format version %s; this version of Allister restores only format versions %d to %d. Use a newer Allister to restore it.",
+		clip(d.version, 20), MinFormatVersion, FormatVersion)
+}
+
+// readItems restores the items once the header is known to be acceptable.
+func (d *document) readItems(ctx context.Context) error {
+	if !d.seen["format"] || !d.seen["format_version"] {
+		return reject(`%s: "format" and "format_version" must come before "items".`, notBackup)
+	}
+	if err := d.checkHeader(); err != nil {
+		return err
+	}
+	if err := d.applySettings(ctx); err != nil {
+		return err
+	}
+	return d.rs.items(ctx, d.dec)
+}
+
+// readAfterItems restores a list that refers to the restored items.
+func (d *document) readAfterItems(ctx context.Context, key string) error {
+	switch key {
+	case "series":
+		return d.rs.series(ctx, d.dec)
+	case "lists":
+		return d.rs.lists(ctx, d.dec)
+	case "goals":
+		return d.rs.goals(ctx, d.dec)
+	}
+	return d.rs.merges(ctx, d.dec, key)
+}
+
+// readUpgrades reads the progress upgrades. They decide the keys of every
+// restored item, so they count only before "items"; after them the member
+// is skipped.
+func (d *document) readUpgrades() error {
+	var ups []library.BackupProgressUpgrade
+	if err := d.value(&ups); err != nil {
+		var te *json.UnmarshalTypeError
+		if d.seen["items"] || !errors.As(err, &te) {
+			return err
+		}
+		return reject("%s: \"progress_upgrades\" is not a list of upgrades.", notBackup)
+	}
+	if !d.seen["items"] {
+		d.rs.upgrades = ups
+	}
+	return nil
+}
+
+// readSettings reads an appearance or General settings member. It is applied
+// only once the header is known to be acceptable (before "items", or at the
+// end of an archive without them), so a refused archive stores nothing.
+func (d *document) readSettings(ctx context.Context, key string) error {
+	var raw json.RawMessage
+	if err := d.value(&raw); err != nil {
+		return err
+	}
+	d.settings = append(d.settings, settingsMember{key, raw})
+	if !d.seen["items"] {
+		return nil
+	}
+	return d.applySettings(ctx)
+}
+
+// applySettings restores the settings members read so far.
+func (d *document) applySettings(ctx context.Context) error {
+	for _, m := range d.settings {
+		var err error
+		switch m.key {
+		case "time_zone":
+			err = d.rs.restoreTimeZone(ctx, m.raw)
+		case "list_paging":
+			err = d.rs.restoreListPaging(ctx, m.raw)
+		default:
+			err = d.rs.restoreAppearance(ctx, m.raw)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	d.settings = nil
 	return nil
 }
 
@@ -954,33 +947,32 @@ func (rs *restorer) member(dec *json.Decoder, v any, afterItems bool) error {
 	return rs.syntax(err)
 }
 
-// items restores the items array; the decoder stands before '['.
-func (rs *restorer) items(ctx context.Context, dec *json.Decoder) error {
+// eachRecord reads the list member name (the decoder stands before '[') and
+// calls fn with every record and its number, counted from 1. limit caps the
+// number of records (0: no cap).
+func (rs *restorer) eachRecord(ctx context.Context, dec *json.Decoder, name string, limit int, fn func(n int, raw json.RawMessage) error) error {
 	tok, err := dec.Token()
 	if err != nil {
 		return rs.syntax(err)
 	}
 	if tok != json.Delim('[') {
-		return rs.abort("backup.json is damaged: \"items\" is not a list")
+		return rs.abort(fmt.Sprintf("backup.json is damaged: %q is not a list", name))
 	}
-	n := 0
-	for dec.More() {
+	for n := 1; dec.More(); n++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if n >= rs.lim.MaxItems {
-			return rs.abort(fmt.Sprintf("backup.json holds more than %d items", rs.lim.MaxItems))
+		if limit > 0 && n > limit {
+			return rs.abort(fmt.Sprintf("backup.json holds more than %d %s", limit, name))
 		}
 		var raw json.RawMessage
-		err := rs.decodeCapped(dec, &raw, rs.lim.MaxItemBytes, errItemTooLarge)
-		if err != nil {
+		if err := rs.decodeCapped(dec, &raw, rs.lim.MaxItemBytes, errItemTooLarge); err != nil {
 			return rs.syntax(err)
 		}
 		if int64(len(raw)) > rs.lim.MaxItemBytes {
 			return rs.abort(rs.limitMessage(errItemTooLarge))
 		}
-		n++
-		if err := rs.item(ctx, n, raw); err != nil {
+		if err := fn(n, raw); err != nil {
 			return err
 		}
 	}
@@ -988,6 +980,13 @@ func (rs *restorer) items(ctx context.Context, dec *json.Decoder) error {
 		return rs.syntax(err)
 	}
 	return nil
+}
+
+// items restores the items array; the decoder stands before '['.
+func (rs *restorer) items(ctx context.Context, dec *json.Decoder) error {
+	return rs.eachRecord(ctx, dec, "items", rs.lim.MaxItems, func(n int, raw json.RawMessage) error {
+		return rs.item(ctx, n, raw)
+	})
 }
 
 // pendingParent is a restored series whose parent is resolved after the
@@ -1046,26 +1045,7 @@ func (rs *restorer) series(ctx context.Context, dec *json.Decoder) error {
 }
 
 func (rs *restorer) seriesList(ctx context.Context, dec *json.Decoder, pending, empty *[]pendingParent) error {
-	tok, err := dec.Token()
-	if err != nil {
-		return rs.syntax(err)
-	}
-	if tok != json.Delim('[') {
-		return rs.abort("backup.json is damaged: \"series\" is not a list")
-	}
-	n := 0
-	for dec.More() {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		var raw json.RawMessage
-		if err := rs.decodeCapped(dec, &raw, rs.lim.MaxItemBytes, errItemTooLarge); err != nil {
-			return rs.syntax(err)
-		}
-		if int64(len(raw)) > rs.lim.MaxItemBytes {
-			return rs.abort(rs.limitMessage(errItemTooLarge))
-		}
-		n++
+	return rs.eachRecord(ctx, dec, "series", 0, func(n int, raw json.RawMessage) error {
 		var bs library.BackupSeries
 		var typeNote string
 		if err := json.Unmarshal(raw, &bs); err != nil {
@@ -1073,7 +1053,7 @@ func (rs *restorer) seriesList(ctx context.Context, dec *json.Decoder, pending, 
 			var te *json.UnmarshalTypeError
 			if t := bytes.TrimLeft(raw, " \t\r\n"); !errors.As(err, &te) || te.Field == "" || len(t) == 0 || t[0] != '{' {
 				rs.seriesSkipped(Row{Index: n, Reason: clip("the series cannot be read: "+err.Error(), 300)})
-				continue
+				return nil
 			}
 			typeNote = "a value cannot be read and is not restored: " + err.Error()
 		}
@@ -1083,7 +1063,7 @@ func (rs *restorer) seriesList(ctx context.Context, dec *json.Decoder, pending, 
 		case errors.Is(err, library.ErrInvalid):
 			row.Reason = clip("the series is not valid: "+strings.TrimPrefix(err.Error(), library.ErrInvalid.Error()+": "), 300)
 			rs.seriesSkipped(row)
-			continue
+			return nil
 		case errors.Is(err, errTotalTooLarge):
 			return rs.abort(rs.limitMessage(err))
 		case err != nil:
@@ -1100,7 +1080,7 @@ func (rs *restorer) seriesList(ctx context.Context, dec *json.Decoder, pending, 
 				row.Reason = "not created: it has no parts"
 				addRow(&rs.rep.Notes, &rs.rep.MoreNotes, row)
 			}
-			continue
+			return nil
 		}
 		if len(res.LeftOut) > 0 {
 			row.Reason = fmt.Sprintf("%d parts left out: %s", len(res.LeftOut), leftOutList(res.LeftOut))
@@ -1120,40 +1100,18 @@ func (rs *restorer) seriesList(ctx context.Context, dec *json.Decoder, pending, 
 		if res.Empty {
 			*empty = append(*empty, pendingParent{row: row, pluginID: bs.PluginID, uid: bs.UID})
 		}
-	}
-	if _, err := dec.Token(); err != nil {
-		return rs.syntax(err)
-	}
-	return nil
+		return nil
+	})
 }
 
 // lists restores the lists array (after all items); the decoder stands
 // before '['. One list is one transaction.
 func (rs *restorer) lists(ctx context.Context, dec *json.Decoder) error {
-	tok, err := dec.Token()
-	if err != nil {
-		return rs.syntax(err)
-	}
-	if tok != json.Delim('[') {
-		return rs.abort("backup.json is damaged: \"lists\" is not a list")
-	}
-	n := 0
-	for dec.More() {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		var raw json.RawMessage
-		if err := rs.decodeCapped(dec, &raw, rs.lim.MaxItemBytes, errItemTooLarge); err != nil {
-			return rs.syntax(err)
-		}
-		if int64(len(raw)) > rs.lim.MaxItemBytes {
-			return rs.abort(rs.limitMessage(errItemTooLarge))
-		}
-		n++
+	return rs.eachRecord(ctx, dec, "lists", 0, func(n int, raw json.RawMessage) error {
 		var bl library.BackupList
 		if err := json.Unmarshal(raw, &bl); err != nil {
 			addRow(&rs.rep.Notes, &rs.rep.MoreNotes, Row{Index: n, Reason: clip("the list cannot be read: "+err.Error(), 300)})
-			continue
+			return nil
 		}
 		row := Row{Index: n, Title: clip(bl.Name, 120)}
 		added, leftOut, err := rs.opts.Library.RestoreList(ctx, bl)
@@ -1161,7 +1119,7 @@ func (rs *restorer) lists(ctx context.Context, dec *json.Decoder) error {
 		case errors.Is(err, library.ErrInvalid):
 			row.Reason = clip("the list is not valid: "+err.Error(), 300)
 			addRow(&rs.rep.Notes, &rs.rep.MoreNotes, row)
-			continue
+			return nil
 		case err != nil:
 			return err
 		}
@@ -1172,23 +1130,13 @@ func (rs *restorer) lists(ctx context.Context, dec *json.Decoder) error {
 			row.Reason = fmt.Sprintf("%d entries left out: their items are not in the library", leftOut)
 			addRow(&rs.rep.Notes, &rs.rep.MoreNotes, row)
 		}
-	}
-	if _, err := dec.Token(); err != nil {
-		return rs.syntax(err)
-	}
-	return nil
+		return nil
+	})
 }
 
 // merges restores the aliases, dismissed_duplicates or dismissed_attention array (after all
 // items); the decoder stands before '['. One row is one transaction.
 func (rs *restorer) merges(ctx context.Context, dec *json.Decoder, key string) error {
-	tok, err := dec.Token()
-	if err != nil {
-		return rs.syntax(err)
-	}
-	if tok != json.Delim('[') {
-		return rs.abort(fmt.Sprintf("backup.json is damaged: %q is not a list", key))
-	}
 	what, added, skipped, leftOut := "alias", &rs.rep.Aliases, &rs.rep.AliasesSkipped, &rs.rep.AliasesLeftOut
 	switch key {
 	case "dismissed_duplicates":
@@ -1196,22 +1144,10 @@ func (rs *restorer) merges(ctx context.Context, dec *json.Decoder, key string) e
 	case "dismissed_attention":
 		what, added, skipped, leftOut = "dismissed problem", &rs.rep.DismissedAttention, &rs.rep.DismissedAttentionSkipped, &rs.rep.DismissedAttentionLeftOut
 	}
-	n := 0
-	for dec.More() {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		var raw json.RawMessage
-		if err := rs.decodeCapped(dec, &raw, rs.lim.MaxItemBytes, errItemTooLarge); err != nil {
-			return rs.syntax(err)
-		}
-		if int64(len(raw)) > rs.lim.MaxItemBytes {
-			return rs.abort(rs.limitMessage(errItemTooLarge))
-		}
-		n++
+	return rs.eachRecord(ctx, dec, key, 0, func(n int, raw json.RawMessage) error {
 		var outcome library.RestoreMerge
 		var row Row
-		var readErr error
+		var readErr, err error
 		switch key {
 		case "aliases":
 			var ba library.BackupAlias
@@ -1247,38 +1183,17 @@ func (rs *restorer) merges(ctx context.Context, dec *json.Decoder, key string) e
 		default:
 			*leftOut++
 		}
-	}
-	if _, err := dec.Token(); err != nil {
-		return rs.syntax(err)
-	}
-	return nil
+		return nil
+	})
 }
 
 // goals restores the goals array (after all items); the decoder stands
 // before '['. One row is one transaction.
 func (rs *restorer) goals(ctx context.Context, dec *json.Decoder) error {
-	tok, err := dec.Token()
-	if err != nil {
-		return rs.syntax(err)
-	}
-	if tok != json.Delim('[') {
-		return rs.abort(`backup.json is damaged: "goals" is not a list`)
-	}
-	n := 0
-	for dec.More() {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		var raw json.RawMessage
-		if err := rs.decodeCapped(dec, &raw, rs.lim.MaxItemBytes, errItemTooLarge); err != nil {
-			return rs.syntax(err)
-		}
-		if int64(len(raw)) > rs.lim.MaxItemBytes {
-			return rs.abort(rs.limitMessage(errItemTooLarge))
-		}
-		n++
+	return rs.eachRecord(ctx, dec, "goals", 0, func(n int, raw json.RawMessage) error {
 		var bg library.BackupGoal
 		var outcome library.RestoreMerge
+		var err error
 		readErr := json.Unmarshal(raw, &bg)
 		if readErr == nil {
 			outcome, err = rs.opts.Library.RestoreGoal(ctx, bg)
@@ -1299,11 +1214,8 @@ func (rs *restorer) goals(ctx context.Context, dec *json.Decoder) error {
 		default:
 			rs.rep.GoalsSkipped++
 		}
-	}
-	if _, err := dec.Token(); err != nil {
-		return rs.syntax(err)
-	}
-	return nil
+		return nil
+	})
 }
 
 // refRow identifies a row of the backup by an item identity (cleaned).

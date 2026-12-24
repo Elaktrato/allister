@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/allister/allister/internal/covers"
 	"github.com/allister/allister/internal/plugin"
 )
 
@@ -255,7 +256,7 @@ func (l *Library) SetCoverPathIf(ctx context.Context, itemID int64, expected, na
 		return false, err
 	}
 	origin := ""
-	if isRemoteRef(expected) && !isRemoteRef(name) {
+	if covers.IsRemote(expected) && !covers.IsRemote(name) {
 		origin = expected
 	}
 	return l.compareAndSet(ctx, "set cover path", `UPDATE items SET cover_path = ?, cover_source = ?, updated_at = `+nowSQL+`

@@ -584,3 +584,13 @@ func TestWebDAVListKeepsOnlyFilesInsideFolder(t *testing.T) {
 		t.Fatalf("List = %q, want %q", names, want)
 	}
 }
+
+// AWS Signature V4 sorts the query by encoded name, then by value; sorting
+// the joined "name=value" strings would put "a-b=" before "a=".
+func TestCanonicalQuerySortsByNameThenValue(t *testing.T) {
+	q := url.Values{"a-b": {"1"}, "a": {"z", "y"}, "list-type": {"2"}, "prefix": {"x y"}}
+	want := "a=y&a=z&a-b=1&list-type=2&prefix=x%20y"
+	if got := canonicalQuery(q); got != want {
+		t.Fatalf("canonicalQuery = %q, want %q", got, want)
+	}
+}

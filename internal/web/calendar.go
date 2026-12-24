@@ -59,7 +59,7 @@ func (s *server) getCalendar(w http.ResponseWriter, r *http.Request) {
 		if !ok || !sourceSchedules(m, row.Source) {
 			continue
 		}
-		k, ok := kindDef(m, row.Kind)
+		k, ok := m.Kind(row.Kind)
 		if !ok {
 			continue
 		}

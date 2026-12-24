@@ -88,15 +88,6 @@ func validPathID(s string) bool {
 	return strings.IndexFunc(s, unicode.IsControl) < 0
 }
 
-func kindDef(m plugin.Manifest, key string) (plugin.KindDef, bool) {
-	for _, k := range m.Kinds {
-		if k.Key == key {
-			return k, true
-		}
-	}
-	return plugin.KindDef{}, false
-}
-
 func sourceInfo(m plugin.Manifest, id string) (plugin.SourceInfo, bool) {
 	for _, si := range m.Sources {
 		if si.ID == id {
@@ -106,7 +97,7 @@ func sourceInfo(m plugin.Manifest, id string) (plugin.SourceInfo, bool) {
 	return plugin.SourceInfo{}, false
 }
 
-func hasKind(m plugin.Manifest, key string) bool { _, ok := kindDef(m, key); return ok }
+func hasKind(m plugin.Manifest, key string) bool { _, ok := m.Kind(key); return ok }
 
 func hasSource(m plugin.Manifest, id string) bool { _, ok := sourceInfo(m, id); return ok }
 
@@ -126,6 +117,29 @@ func itemURL(m plugin.Manifest, source, id, kind string) string {
 		u += "?kind=" + url.QueryEscape(kind)
 	}
 	return u
+}
+
+// keepQuery adds to target the parameters of q that target does not set
+// itself (a redirect to another URL of the same item keeps ?notice=, ?dialog=
+// and the like; target's own ?kind= wins).
+func keepQuery(target string, q url.Values) string {
+	path, raw, _ := strings.Cut(target, "?")
+	own, err := url.ParseQuery(raw)
+	if err != nil {
+		return target
+	}
+	added := false
+	for k, vs := range q {
+		if _, set := own[k]; set {
+			continue
+		}
+		own[k] = vs
+		added = true
+	}
+	if !added {
+		return target
+	}
+	return path + "?" + own.Encode()
 }
 
 // updatedURL is the overview plus ?updated=N, keeping a ?kind= parameter.
@@ -211,12 +225,12 @@ func (s *server) showItem(w http.ResponseWriter, r *http.Request, ref itemRef, x
 		return
 	}
 	if x.CanonicalRedirect && li.saved == nil && li.canonicalID != "" {
-		http.Redirect(w, r, itemURL(m, ref.Source, li.canonicalID, ref.Kind), http.StatusFound)
+		http.Redirect(w, r, keepQuery(itemURL(m, ref.Source, li.canonicalID, ref.Kind), r.URL.Query()), http.StatusFound)
 		return
 	}
 	if it := li.saved; x.CanonicalRedirect && it != nil && (it.Source != ref.Source || it.SourceID != ref.ID) {
 		// an alias of a merged item: the survivor's own URL
-		http.Redirect(w, r, itemURL(m, it.Source, it.SourceID, it.Kind), http.StatusFound)
+		http.Redirect(w, r, keepQuery(itemURL(m, it.Source, it.SourceID, it.Kind), r.URL.Query()), http.StatusFound)
 		return
 	}
 	v, err := s.itemView(r.Context(), li)
@@ -415,7 +429,7 @@ func (s *server) findSaved(ctx context.Context, m plugin.Manifest, ref itemRef) 
 	var found *library.Item
 	var fk plugin.KindDef
 	for i := range items {
-		k, ok := kindDef(m, items[i].Kind)
+		k, ok := m.Kind(items[i].Kind)
 		if !ok || (ref.Kind != "" && k.Key != ref.Kind) {
 			continue
 		}
@@ -467,7 +481,7 @@ func (s *server) loadLive(ctx context.Context, m plugin.Manifest, ref itemRef, u
 		}
 		kindKey = m.Kinds[0].Key
 	}
-	k, _ := kindDef(m, kindKey)
+	k, _ := m.Kind(kindKey)
 	key := liveKey(m.ID, ref.Source, kindKey, ref.ID)
 	c, hit := cachedDetail{}, false
 	if useCache {

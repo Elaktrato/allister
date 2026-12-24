@@ -222,12 +222,11 @@ func (l *Library) kindDef(pluginID, kind string) (plugin.KindDef, error) {
 	if !ok {
 		return plugin.KindDef{}, invalid("unknown plugin %q", pluginID)
 	}
-	for _, k := range m.Kinds {
-		if k.Key == kind {
-			return k, nil
-		}
+	k, ok := m.Kind(kind)
+	if !ok {
+		return plugin.KindDef{}, invalid("plugin %q has no kind %q", pluginID, kind)
 	}
-	return plugin.KindDef{}, invalid("plugin %q has no kind %q", pluginID, kind)
+	return k, nil
 }
 
 // setOne runs an UPDATE of one item/person row and maps "no row" to ErrNoEntry.

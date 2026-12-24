@@ -250,10 +250,11 @@ func TestStatsPagePeriodFilter(t *testing.T) {
 	mustContain(t, b, `<option value="custom" selected>`, `name="from" value="2025-02-01"`, `name="to" value="2025-12-15"`)
 }
 
-// TestStatsPagePeriodBoundsUseUTCDays: the year and last-12-months bounds are
-// UTC calendar days, like the finished dates and the heatmap, even when the
-// host clock's local date is already in the next year.
-func TestStatsPagePeriodBoundsUseUTCDays(t *testing.T) {
+// TestStatsPagePeriodBoundsUseTheConfiguredZone: the year and
+// last-12-months presets are the calendar ranges of today in the configured
+// time zone, like home, goals and the year review: at 23:30 UTC on
+// 31 December it is already the next year in Berlin.
+func TestStatsPagePeriodBoundsUseTheConfiguredZone(t *testing.T) {
 	e := newStatsEnv(t)
 	finished := func(id string, y int, m time.Month, d int) {
 		a := animeMedia(id, "Show "+id)
@@ -264,33 +265,42 @@ func TestStatsPagePeriodBoundsUseUTCDays(t *testing.T) {
 	finished("jun", 2025, 6, 15)
 	finished("dec", 2025, 12, 31)
 	finished("next", 2026, 1, 1)
-	// 00:30 CET on 2026-01-01 is 2025-12-31 in UTC: the bounds follow UTC
-	local := time.Date(2026, 1, 1, 0, 30, 0, 0, time.FixedZone("CET", 2*60*60))
-	e.now = &local
-
-	// the page selects the UTC year 2025 and leaves the 2026 entry out
-	year := e.get("/stats?media=anime/anime&period=year").Body.String()
-	if got := statValue(t, year, "entries"); got != "3" {
-		t.Errorf("this year entries = %q, want 3 (UTC 2025)", got)
-	}
-
+	now := time.Date(2025, 12, 31, 23, 30, 0, 0, time.UTC)
+	e.now = &now
 	scope := e.srv.statsScope(ownerCtx())
-	for period, want := range map[string][2]string{
+	check := func(zone string, entries string, bounds map[string][2]string) {
+		t.Helper()
+		if err := e.set.SetTimeZone(context.Background(), zone); err != nil {
+			t.Fatal(err)
+		}
+		year := e.get("/stats?media=anime/anime&period=year").Body.String()
+		if got := statValue(t, year, "entries"); got != entries {
+			t.Errorf("%s: this year entries = %q, want %s", zone, got, entries)
+		}
+		for period, want := range bounds {
+			q := e.srv.parseStatsQuery(asOwner(httptestRequest("/stats?period="+period)), *e.now, scope)
+			if q.From == nil || q.To == nil {
+				t.Fatalf("%s %s bounds = %v..%v", zone, period, q.From, q.To)
+			}
+			if got := fmtDay(q.From); got != want[0] {
+				t.Errorf("%s %s from = %q, want %q", zone, period, got, want[0])
+			}
+			if got := fmtDay(q.To); got != want[1] {
+				t.Errorf("%s %s to = %q, want %q", zone, period, got, want[1])
+			}
+		}
+	}
+	// in UTC it is still 2025
+	check("UTC", "3", map[string][2]string{
 		"year": {"2025-01-01", "2025-12-31"},
 		// the first day of the month 11 months ago through the month's last day
 		"12m": {"2025-01-01", "2025-12-31"},
-	} {
-		q := e.srv.parseStatsQuery(asOwner(httptestRequest("/stats?period="+period)), *e.now, scope)
-		if q.From == nil || q.To == nil {
-			t.Fatalf("%s bounds = %v..%v", period, q.From, q.To)
-		}
-		if got := fmtDay(q.From); got != want[0] {
-			t.Errorf("%s from = %q, want %q", period, got, want[0])
-		}
-		if got := fmtDay(q.To); got != want[1] {
-			t.Errorf("%s to = %q, want %q", period, got, want[1])
-		}
-	}
+	})
+	// in Berlin it is 00:30 on 1 January 2026
+	check("Europe/Berlin", "1", map[string][2]string{
+		"year": {"2026-01-01", "2026-12-31"},
+		"12m":  {"2025-02-01", "2026-01-31"},
+	})
 }
 
 func TestStatsPageStatusFilter(t *testing.T) {

@@ -56,6 +56,50 @@ func (p *problems) add(path, format string, args ...any) {
 	p.list = append(p.list, fmt.Errorf("%s: %s", path, fmt.Sprintf(format, args...)))
 }
 
+// line checks a text of at most limit characters on a single line (empty is
+// fine) and reports whether it passed.
+func (p *problems) line(path, s string, limit int) bool {
+	switch {
+	case !singleLine(s):
+		p.add(path, "must be a single line without control characters")
+	case utf8.RuneCountInString(s) > limit:
+		p.add(path, "longer than %d characters", limit)
+	default:
+		return true
+	}
+	return false
+}
+
+// requiredLine is line for a text that must not be empty.
+func (p *problems) requiredLine(path, s string, limit int) {
+	if s == "" {
+		p.add(path, "required")
+		return
+	}
+	p.line(path, s, limit)
+}
+
+// required reports an empty text.
+func (p *problems) required(path, s string) {
+	if s == "" {
+		p.add(path, "required")
+	}
+}
+
+// field checks that name is one of the fields and has the type want.
+func (p *problems) field(path, name string, fields map[string]FieldType, want FieldType) {
+	switch t, ok := fields[name]; {
+	case !ok:
+		p.add(path, "no field %q", name)
+	case t != want:
+		p.add(path, "field %q is not a %s field", name, want)
+	}
+}
+
+func singleLine(s string) bool {
+	return utf8.ValidString(s) && strings.IndexFunc(s, isControl) < 0
+}
+
 // Validate checks a manifest against the contract. It returns one error that
 // lists every problem found (joined by newlines), each prefixed with its path,
 // for example `kinds[0].fields[2].key: duplicate "year"`. It returns nil when
@@ -71,133 +115,115 @@ func Validate(m Manifest) error {
 	case reservedIDs[m.ID]:
 		p.add("id", "%q is reserved by the core", m.ID)
 	}
-	if m.Name == "" {
-		p.add("name", "required")
-	}
+	p.required("name", m.Name)
 	if m.Icon != "" && !iconRe.MatchString(m.Icon) {
 		p.add("icon", "%q is not an icon name (lower-case letters, digits and _, 1 to 40 characters)", m.Icon)
 	}
 	if len(m.Kinds) == 0 {
 		p.add("kinds", "at least one kind required")
 	}
-	seenKind := map[string]bool{}
+	kinds := map[string]bool{}
 	for i, k := range m.Kinds {
 		path := fmt.Sprintf("kinds[%d]", i)
 		if !idRe.MatchString(k.Key) {
 			p.add(path+".key", "%q is not a valid slug", k.Key)
-		} else if seenKind[k.Key] {
+		} else if kinds[k.Key] {
 			p.add(path+".key", "duplicate %q", k.Key)
 		}
-		seenKind[k.Key] = true
+		kinds[k.Key] = true
 		validateKind(&p, path, k)
 		validateSeriesLink(&p, path, k, m.Kinds)
 	}
-
 	sources := map[string]bool{}
 	for i, s := range m.Sources {
-		path := fmt.Sprintf("sources[%d]", i)
-		checkID(&p, path+".id", s.ID, sources)
-		if reservedSourceIDs[s.ID] {
-			p.add(path+".id", "%q is reserved by the core", s.ID)
-		}
-		if s.Name == "" {
-			p.add(path+".name", "required")
-		}
-		if s.RequestsPerMinute <= 0 {
-			p.add(path+".requests_per_minute", "must be positive")
-		}
-		for j, pat := range s.URLPatterns {
-			if err := checkURLPattern(pat); err != nil {
-				p.add(fmt.Sprintf("%s.url_patterns[%d]", path, j), "%v", err)
-			}
-		}
-		sourceKinds := map[string]bool{}
-		for j, kind := range s.Kinds {
-			kp := fmt.Sprintf("%s.kinds[%d]", path, j)
-			if !seenKind[kind] {
-				p.add(kp, "unknown kind %q", kind)
-			} else if sourceKinds[kind] {
-				p.add(kp, "duplicate %q", kind)
-			}
-			sourceKinds[kind] = true
-		}
-		switch l := s.KeyLabel; {
-		case !utf8.ValidString(l) || strings.IndexFunc(l, isControl) >= 0:
-			p.add(path+".key_label", "must be a single line without control characters")
-		case utf8.RuneCountInString(l) > maxKeyLabelRunes:
-			p.add(path+".key_label", "longer than %d characters", maxKeyLabelRunes)
-		}
-		switch h := s.KeyHelp; {
-		case !utf8.ValidString(h) || strings.IndexFunc(h, isControl) >= 0:
-			p.add(path+".key_help", "must be a single line without control characters")
-		case utf8.RuneCountInString(h) > maxKeyHelpRunes:
-			p.add(path+".key_help", "longer than %d characters", maxKeyHelpRunes)
-		case h != "" && s.KeyLabel == "":
-			p.add(path+".key_help", "requires key_label")
-		}
-		validateKeyFields(&p, path+".key_fields", s.KeyLabel, s.KeyFields)
-		if s.KeyOptional && s.KeyLabel == "" && len(s.KeyFields) == 0 {
-			p.add(path+".key_optional", "key_optional needs a key")
-		}
+		validateSource(&p, fmt.Sprintf("sources[%d]", i), s, sources, kinds)
 	}
 	importers := map[string]bool{}
 	for i, im := range m.Importers {
-		path := fmt.Sprintf("importers[%d]", i)
-		checkID(&p, path+".id", im.ID, importers)
-		if im.Name == "" {
-			p.add(path+".name", "required")
-		}
-		switch l := im.ExternalIDLabel; {
-		case !utf8.ValidString(l) || strings.IndexFunc(l, isControl) >= 0:
-			p.add(path+".external_id_label", "must be a single line without control characters")
-		case utf8.RuneCountInString(l) > maxIDLabelRunes:
-			p.add(path+".external_id_label", "longer than %d characters", maxIDLabelRunes)
-		}
-		switch n := im.UnmatchedNote; {
-		case !utf8.ValidString(n) || strings.IndexFunc(n, isControl) >= 0:
-			p.add(path+".unmatched_note", "must be a single line without control characters")
-		case utf8.RuneCountInString(n) > maxUnmatchedNoteRunes:
-			p.add(path+".unmatched_note", "longer than %d characters", maxUnmatchedNoteRunes)
-		}
-		if im.IdlePause && im.AccountLabel == "" {
-			p.add(path+".idle_pause", "requires account_label")
-		}
-		if im.ResolveVia == "" {
-			if im.ResolveByTitle {
-				p.add(path+".resolve_by_title", "resolve_by_title needs resolve_via")
-			}
-			if len(im.ResolveViaFallback) > 0 {
-				p.add(path+".resolve_via_fallback", "requires resolve_via")
-			}
-		} else {
-			validateResolveViaSource(&p, path+".resolve_via", path+".external_id_type", im.ResolveVia, im.ExternalIDType, im.ResolveByTitle, m.Sources)
-			seen := map[string]bool{im.ResolveVia: true}
-			for j, id := range im.ResolveViaFallback {
-				fp := fmt.Sprintf("%s.resolve_via_fallback[%d]", path, j)
-				if seen[id] {
-					p.add(fp, "duplicate source %q", id)
-					continue
-				}
-				seen[id] = true
-				validateResolveViaSource(&p, fp, fp+".external_id_type", id, im.ExternalIDType, im.ResolveByTitle, m.Sources)
-			}
-		}
+		validateImporter(&p, fmt.Sprintf("importers[%d]", i), im, importers, m.Sources)
 	}
 	exporters := map[string]bool{}
 	for i, ex := range m.Exporters {
-		path := fmt.Sprintf("exporters[%d]", i)
-		checkID(&p, path+".id", ex.ID, exporters)
-		if ex.Name == "" {
-			p.add(path+".name", "required")
-		}
-		if ex.Extension == "" {
-			p.add(path+".extension", "required")
-		}
-		if ex.MIME == "" {
-			p.add(path+".mime", "required")
-		}
+		validateExporter(&p, fmt.Sprintf("exporters[%d]", i), ex, exporters)
 	}
 	return errors.Join(p.list...)
+}
+
+// validateSource checks one source: a unique id, its name, pace and URL
+// patterns, the kinds it serves (of the manifest's kinds) and its key texts.
+func validateSource(p *problems, path string, s SourceInfo, seen, kinds map[string]bool) {
+	checkID(p, path+".id", s.ID, seen)
+	if reservedSourceIDs[s.ID] {
+		p.add(path+".id", "%q is reserved by the core", s.ID)
+	}
+	p.required(path+".name", s.Name)
+	if s.RequestsPerMinute <= 0 {
+		p.add(path+".requests_per_minute", "must be positive")
+	}
+	for j, pat := range s.URLPatterns {
+		if err := checkURLPattern(pat); err != nil {
+			p.add(fmt.Sprintf("%s.url_patterns[%d]", path, j), "%v", err)
+		}
+	}
+	sourceKinds := map[string]bool{}
+	for j, kind := range s.Kinds {
+		kp := fmt.Sprintf("%s.kinds[%d]", path, j)
+		if !kinds[kind] {
+			p.add(kp, "unknown kind %q", kind)
+		} else if sourceKinds[kind] {
+			p.add(kp, "duplicate %q", kind)
+		}
+		sourceKinds[kind] = true
+	}
+	p.line(path+".key_label", s.KeyLabel, maxKeyLabelRunes)
+	if p.line(path+".key_help", s.KeyHelp, maxKeyHelpRunes) && s.KeyHelp != "" && s.KeyLabel == "" {
+		p.add(path+".key_help", "requires key_label")
+	}
+	validateKeyFields(p, path+".key_fields", s.KeyLabel, s.KeyFields)
+	if s.KeyOptional && s.KeyLabel == "" && len(s.KeyFields) == 0 {
+		p.add(path+".key_optional", "key_optional needs a key")
+	}
+}
+
+// validateImporter checks one importer: a unique id, its texts and the
+// sources it resolves rows with.
+func validateImporter(p *problems, path string, im ImporterInfo, ids map[string]bool, sources []SourceInfo) {
+	checkID(p, path+".id", im.ID, ids)
+	p.required(path+".name", im.Name)
+	p.line(path+".external_id_label", im.ExternalIDLabel, maxIDLabelRunes)
+	p.line(path+".unmatched_note", im.UnmatchedNote, maxUnmatchedNoteRunes)
+	if im.IdlePause && im.AccountLabel == "" {
+		p.add(path+".idle_pause", "requires account_label")
+	}
+	if im.ResolveVia == "" {
+		if im.ResolveByTitle {
+			p.add(path+".resolve_by_title", "resolve_by_title needs resolve_via")
+		}
+		if len(im.ResolveViaFallback) > 0 {
+			p.add(path+".resolve_via_fallback", "requires resolve_via")
+		}
+	} else {
+		validateResolveViaSource(p, path+".resolve_via", path+".external_id_type", im.ResolveVia, im.ExternalIDType, im.ResolveByTitle, sources)
+		seen := map[string]bool{im.ResolveVia: true}
+		for j, id := range im.ResolveViaFallback {
+			fp := fmt.Sprintf("%s.resolve_via_fallback[%d]", path, j)
+			if seen[id] {
+				p.add(fp, "duplicate source %q", id)
+				continue
+			}
+			seen[id] = true
+			validateResolveViaSource(p, fp, fp+".external_id_type", id, im.ExternalIDType, im.ResolveByTitle, sources)
+		}
+	}
+}
+
+// validateExporter checks one exporter: a unique id, its name and its file
+// type.
+func validateExporter(p *problems, path string, ex ExporterInfo, ids map[string]bool) {
+	checkID(p, path+".id", ex.ID, ids)
+	p.required(path+".name", ex.Name)
+	p.required(path+".extension", ex.Extension)
+	p.required(path+".mime", ex.MIME)
 }
 
 // validateKeyFields checks a source's named credential fields: they need a
@@ -226,14 +252,7 @@ func validateKeyFields(p *problems, path, groupLabel string, fields []KeyField) 
 		default:
 			seen[f.Name] = true
 		}
-		switch l := f.Label; {
-		case !utf8.ValidString(l) || strings.IndexFunc(l, isControl) >= 0:
-			p.add(fp+".label", "must be a single line without control characters")
-		case l == "":
-			p.add(fp+".label", "required")
-		case utf8.RuneCountInString(l) > maxKeyFieldLabelRunes:
-			p.add(fp+".label", "longer than %d characters", maxKeyFieldLabelRunes)
-		}
+		p.requiredLine(fp+".label", f.Label, maxKeyFieldLabelRunes)
 	}
 }
 
@@ -281,40 +300,9 @@ func checkID(p *problems, path, id string, seen map[string]bool) {
 }
 
 func validateKind(p *problems, path string, k KindDef) {
-	if k.Label == "" {
-		p.add(path+".label", "required")
-	}
-	if k.LabelPlural == "" {
-		p.add(path+".label_plural", "required")
-	}
-	if len(k.TitleLanguages) == 0 {
-		p.add(path+".title_languages", "at least one language required")
-	}
-	seenLang := map[string]bool{}
-	for i, l := range k.TitleLanguages {
-		switch {
-		case l == AltTitleLang:
-			p.add(fmt.Sprintf("%s.title_languages[%d]", path, i), "%q is reserved for alternative titles", l)
-		case l == "":
-			p.add(fmt.Sprintf("%s.title_languages[%d]", path, i), "empty language")
-		case seenLang[l]:
-			p.add(fmt.Sprintf("%s.title_languages[%d]", path, i), "duplicate %q", l)
-		}
-		seenLang[l] = true
-	}
-	seenFallback := map[string]bool{}
-	for i, l := range k.TitleFallback {
-		at := fmt.Sprintf("%s.title_fallback[%d]", path, i)
-		switch {
-		case l == AltTitleLang:
-			p.add(at, "%q is reserved for alternative titles", l)
-		case !slices.Contains(k.TitleLanguages, l) || l == "":
-			p.add(at, "%q is not one of the title languages", l)
-		case seenFallback[l]:
-			p.add(at, "duplicate %q", l)
-		}
-		seenFallback[l] = true
-	}
+	p.required(path+".label", k.Label)
+	p.required(path+".label_plural", k.LabelPlural)
+	validateTitleLanguages(p, path, k)
 	for _, t := range []struct {
 		name string
 		def  TermDef
@@ -362,25 +350,12 @@ func validateKind(p *problems, path string, k KindDef) {
 		if h.TitleField == "" && h.PositionField == "" && h.ReleaseField == "" {
 			p.add(hp, "name at least one field")
 		}
-		if h.TitleField != "" {
-			if t, ok := fields[h.TitleField]; !ok {
-				p.add(hp+".title_field", "no field %q", h.TitleField)
-			} else if t != FieldText {
-				p.add(hp+".title_field", "field %q is not a text field", h.TitleField)
-			}
-		}
-		if h.PositionField != "" {
-			if t, ok := fields[h.PositionField]; !ok {
-				p.add(hp+".position_field", "no field %q", h.PositionField)
-			} else if t != FieldNumber {
-				p.add(hp+".position_field", "field %q is not a number field", h.PositionField)
-			}
-		}
-		if h.ReleaseField != "" {
-			if t, ok := fields[h.ReleaseField]; !ok {
-				p.add(hp+".release_field", "no field %q", h.ReleaseField)
-			} else if t != FieldDate {
-				p.add(hp+".release_field", "field %q is not a date field", h.ReleaseField)
+		for _, f := range []struct {
+			key, name string
+			want      FieldType
+		}{{"title_field", h.TitleField, FieldText}, {"position_field", h.PositionField, FieldNumber}, {"release_field", h.ReleaseField, FieldDate}} {
+			if f.name != "" {
+				p.field(hp+"."+f.key, f.name, fields, f.want)
 			}
 		}
 	}
@@ -410,6 +385,39 @@ func validateKind(p *problems, path string, k KindDef) {
 	}
 }
 
+// validateTitleLanguages checks a kind's title languages and their fallback
+// order: known, unique and never the reserved alternative titles.
+func validateTitleLanguages(p *problems, path string, k KindDef) {
+	if len(k.TitleLanguages) == 0 {
+		p.add(path+".title_languages", "at least one language required")
+	}
+	seenLang := map[string]bool{}
+	for i, l := range k.TitleLanguages {
+		switch {
+		case l == AltTitleLang:
+			p.add(fmt.Sprintf("%s.title_languages[%d]", path, i), "%q is reserved for alternative titles", l)
+		case l == "":
+			p.add(fmt.Sprintf("%s.title_languages[%d]", path, i), "empty language")
+		case seenLang[l]:
+			p.add(fmt.Sprintf("%s.title_languages[%d]", path, i), "duplicate %q", l)
+		}
+		seenLang[l] = true
+	}
+	seenFallback := map[string]bool{}
+	for i, l := range k.TitleFallback {
+		at := fmt.Sprintf("%s.title_fallback[%d]", path, i)
+		switch {
+		case l == AltTitleLang:
+			p.add(at, "%q is reserved for alternative titles", l)
+		case !slices.Contains(k.TitleLanguages, l) || l == "":
+			p.add(at, "%q is not one of the title languages", l)
+		case seenFallback[l]:
+			p.add(at, "duplicate %q", l)
+		}
+		seenFallback[l] = true
+	}
+}
+
 // columnHides are the allowed ColumnDef.Hide values.
 var columnHides = []string{"", "sm", "md", "lg"}
 
@@ -434,7 +442,7 @@ func validateColumns(p *problems, path string, cols []ColumnDef, fields map[stri
 		}
 		seen[c.Key] = true
 		switch l := c.Label; {
-		case !utf8.ValidString(l) || strings.IndexFunc(l, isControl) >= 0:
+		case !singleLine(l):
 			p.add(cp+".label", "must be a single line without control characters")
 		case l != "" && strings.TrimSpace(l) == "":
 			p.add(cp+".label", "must not be blank (leave it empty for the default heading)")
@@ -457,9 +465,7 @@ func validateProgress(p *problems, path string, ps ProgressSpec, fields map[stri
 			p.add(dp+".key", "duplicate %q", d.Key)
 		}
 		types[d.Key] = d.Type
-		if d.Label == "" {
-			p.add(dp+".label", "required")
-		}
+		p.required(dp+".label", d.Label)
 		if !ValidProgressType(d.Type) {
 			p.add(dp+".type", "unknown progress type %q (allowed: count, pages, percent, duration)", d.Type)
 		}
@@ -602,14 +608,6 @@ func validateUpgrades(p *problems, path string, ps ProgressSpec) {
 // and one of the three valid shapes over existing number fields.
 func validateLength(p *problems, path string, defs []LengthDef, fields map[string]FieldType) {
 	seen := map[string]bool{}
-	number := func(at, name string) {
-		switch t, ok := fields[name]; {
-		case !ok:
-			p.add(at, "no field %q", name)
-		case t != FieldNumber:
-			p.add(at, "field %q is not a number field", name)
-		}
-	}
 	for i, d := range defs {
 		dp := fmt.Sprintf("%s[%d]", path, i)
 		if !keyRe.MatchString(d.Key) {
@@ -620,9 +618,7 @@ func validateLength(p *problems, path string, defs []LengthDef, fields map[strin
 			}
 			seen[d.Key] = true
 		}
-		if d.Label == "" {
-			p.add(dp+".label", "required")
-		}
+		p.required(dp+".label", d.Label)
 		switch {
 		case d.Field != "" && (d.UnitsField != "" || d.PerUnitField != ""):
 			p.add(dp, "field cannot be combined with units_field or per_unit_field")
@@ -632,13 +628,13 @@ func validateLength(p *problems, path string, defs []LengthDef, fields map[strin
 			p.add(dp+".per_unit_field", "needs units_field")
 		}
 		if d.Field != "" {
-			number(dp+".field", d.Field)
+			p.field(dp+".field", d.Field, fields, FieldNumber)
 		}
 		if d.UnitsField != "" {
-			number(dp+".units_field", d.UnitsField)
+			p.field(dp+".units_field", d.UnitsField, fields, FieldNumber)
 		}
 		if d.PerUnitField != "" {
-			number(dp+".per_unit_field", d.PerUnitField)
+			p.field(dp+".per_unit_field", d.PerUnitField, fields, FieldNumber)
 		}
 	}
 }
@@ -670,28 +666,9 @@ func validateStats(p *problems, path string, k KindDef) {
 			p.add(at, "%q must be %s, not %s", key, what, t)
 		}
 	}
-	checkNumberField := func(at, name string) {
-		ft, ok := fields[name]
-		switch {
-		case !ok:
-			p.add(at, "no field %q", name)
-		case ft != FieldNumber:
-			p.add(at, "field %q is not a number field", name)
-		}
-	}
-	checkLabel := func(at, label string) {
-		switch {
-		case label == "":
-			p.add(at, "required")
-		case !utf8.ValidString(label) || strings.IndexFunc(label, isControl) >= 0:
-			p.add(at, "must be a single line without control characters")
-		case utf8.RuneCountInString(label) > maxStatsLabelRunes:
-			p.add(at, "longer than %d characters", maxStatsLabelRunes)
-		}
-	}
 	if t := s.Time; t != nil {
 		tp := path + ".time"
-		checkLabel(tp+".label", t.Label)
+		p.requiredLine(tp+".label", t.Label, maxStatsLabelRunes)
 		if t.DurationKey == "" && t.CompletedField == "" && (t.UnitsKey == "" || t.PerUnitField == "") {
 			p.add(tp, "needs duration_key, completed_field, or units_key with per_unit_field")
 		}
@@ -699,7 +676,7 @@ func validateStats(p *problems, path string, k KindDef) {
 			checkProgress(tp+".duration_key", t.DurationKey, "a duration progress", Duration)
 		}
 		if t.CompletedField != "" {
-			checkNumberField(tp+".completed_field", t.CompletedField)
+			p.field(tp+".completed_field", t.CompletedField, fields, FieldNumber)
 		}
 		switch {
 		case t.UnitsKey != "" && t.PerUnitField == "":
@@ -711,7 +688,7 @@ func validateStats(p *problems, path string, k KindDef) {
 			checkProgress(tp+".units_key", t.UnitsKey, "a count or pages progress", Count, Pages)
 		}
 		if t.PerUnitField != "" {
-			checkNumberField(tp+".per_unit_field", t.PerUnitField)
+			p.field(tp+".per_unit_field", t.PerUnitField, fields, FieldNumber)
 		}
 	}
 	if u := s.Units; u != nil {
@@ -721,7 +698,7 @@ func validateStats(p *problems, path string, k KindDef) {
 		} else {
 			checkProgress(up+".key", u.Key, "a count or pages progress", Count, Pages)
 		}
-		checkLabel(up+".label_plural", u.LabelPlural)
+		p.requiredLine(up+".label_plural", u.LabelPlural, maxStatsLabelRunes)
 	}
 }
 
@@ -758,9 +735,7 @@ func validateFieldList(p *problems, path string, list []FieldDef, reserved []str
 			p.add(fp+".key", "%q is reserved", f.Key)
 		}
 		fields[f.Key] = f.Type
-		if f.Label == "" {
-			p.add(fp+".label", "required")
-		}
+		p.required(fp+".label", f.Label)
 		if !validFieldType(f.Type) {
 			p.add(fp+".type", "unknown field type %q", f.Type)
 		}
@@ -777,10 +752,8 @@ func validateFieldList(p *problems, path string, list []FieldDef, reserved []str
 			switch {
 			case f.Type != FieldNumber:
 				p.add(fp+".unit", "only number fields take a unit")
-			case !utf8.ValidString(f.Unit) || strings.IndexFunc(f.Unit, isControl) >= 0:
-				p.add(fp+".unit", "must be a single line without control characters")
-			case utf8.RuneCountInString(f.Unit) > maxUnitRunes:
-				p.add(fp+".unit", "longer than %d characters", maxUnitRunes)
+			default:
+				p.line(fp+".unit", f.Unit, maxUnitRunes)
 			}
 		}
 		if f.Min != nil && !finite(*f.Min) {
@@ -853,13 +826,6 @@ func validateRepeat(p *problems, path string, r *RepeatDef) {
 		return
 	}
 	for _, f := range []struct{ name, v string }{{"action", r.Action}, {"marker", r.Marker}} {
-		switch {
-		case f.v == "":
-			p.add(path+"."+f.name, "required")
-		case !utf8.ValidString(f.v) || strings.IndexFunc(f.v, isControl) >= 0:
-			p.add(path+"."+f.name, "must be a single line without control characters")
-		case utf8.RuneCountInString(f.v) > maxRepeatLabelRunes:
-			p.add(path+"."+f.name, "longer than %d characters", maxRepeatLabelRunes)
-		}
+		p.requiredLine(path+"."+f.name, f.v, maxRepeatLabelRunes)
 	}
 }

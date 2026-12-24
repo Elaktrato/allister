@@ -35,7 +35,7 @@ func profileColumns() []listColumn {
 // stored cover path into the URL the page uses (covers.Src, or the public
 // /p/ route).
 func profileRow(m plugin.Manifest, row library.Row, cover func(path string) string) rowView {
-	k, ok := kindDef(m, row.Item.Kind)
+	k, ok := m.Kind(row.Item.Kind)
 	if !ok {
 		k = m.Kinds[0]
 	}

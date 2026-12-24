@@ -49,7 +49,7 @@ func duplicatesURL(pluginID string) string {
 func duplicateReason(m plugin.Manifest, k plugin.KindDef, reason string) string {
 	typ, ok := strings.CutPrefix(reason, "id:")
 	if !ok {
-		if _, has := fieldDef(k, "year"); has {
+		if _, has := k.Field("year"); has {
 			return "same title and year"
 		}
 		return "same title"
@@ -76,7 +76,7 @@ func (s *server) duplicateSideOf(r *http.Request, m plugin.Manifest, id int64) (
 	if it == nil {
 		return duplicateSide{}, plugin.KindDef{}, errItemGone
 	}
-	k, ok := kindDef(m, it.Kind)
+	k, ok := m.Kind(it.Kind)
 	if !ok {
 		k = m.Kinds[0]
 	}
