@@ -18,6 +18,9 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 
 ### Fixed
 
+- **Notes above a lowered total.** A note on an episode, chapter or page stays editable and deletable after the total was lowered below it; it used to answer "Not found". The timeline no longer offers "Add note" on such a unit.
+- **Own tags are saved together with the entry.** When the Edit dialog refuses a save (for example starting a show again that is still airing), the tags typed in it are no longer saved anyway.
+- **Saving a series no longer waits for a restored cover URL.** A series cover that a backup restored as a URL was downloaded on every save of the series, for up to 20 seconds when the site did not answer. The save is now immediate and the cover is downloaded in the background.
 - A custom list opened or searched at the moment it is deleted now answers "Not found" instead of an internal error (found by the ZAP scan).
 - **Manga from AniList: "Update from source" works again, and new manga get their staff.** AniList staff came without their person id, so saving a manga's credits failed with "credit person needs a person id": "Update from source" was refused, and the background sync after adding a manga failed before storing the staff. Staff now carry their AniList id; a staff entry without one is left out. Manga added before this fix have no staff credits yet: an "Update from source" adds them.
 

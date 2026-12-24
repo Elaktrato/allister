@@ -55,23 +55,9 @@ func userTagName(raw string) (string, string, error) {
 // is written when a name is refused (ErrInvalid); an item without an entry
 // is ErrNoEntry.
 func (l *Library) SetEntryTags(ctx context.Context, itemID int64, names []string) error {
-	type tagName struct{ name, key string }
-	var want []tagName
-	for _, raw := range names {
-		if strings.TrimSpace(raw) == "" && utf8.ValidString(raw) {
-			continue
-		}
-		name, key, err := userTagName(raw)
-		if err != nil {
-			return err
-		}
-		if slices.ContainsFunc(want, func(t tagName) bool { return t.key == key }) {
-			continue
-		}
-		if len(want) == maxEntryTags {
-			return invalid("more than %d tags", maxEntryTags)
-		}
-		want = append(want, tagName{name, key})
+	want, err := entryTagNames(names)
+	if err != nil {
+		return err
 	}
 	tx, err := l.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -81,21 +67,58 @@ func (l *Library) SetEntryTags(ctx context.Context, itemID int64, names []string
 	if err := hasEntry(ctx, tx, l.userID, itemID); err != nil {
 		return err
 	}
+	if err := writeEntryTags(ctx, tx, l.userID, itemID, want); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("set tags: %w", err)
+	}
+	return nil
+}
+
+// CheckEntryTags reports (ErrInvalid) whether SetEntryTags would refuse names.
+func CheckEntryTags(names []string) error {
+	_, err := entryTagNames(names)
+	return err
+}
+
+// entryTagNames validates the own tag names of one entry (see SetEntryTags).
+func entryTagNames(names []string) ([]tagName, error) {
+	var want []tagName
+	for _, raw := range names {
+		if strings.TrimSpace(raw) == "" && utf8.ValidString(raw) {
+			continue
+		}
+		name, key, err := userTagName(raw)
+		if err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(want, func(t tagName) bool { return t.key == key }) {
+			continue
+		}
+		if len(want) == maxEntryTags {
+			return nil, invalid("more than %d tags", maxEntryTags)
+		}
+		want = append(want, tagName{name, key})
+	}
+	return want, nil
+}
+
+// writeEntryTags replaces the own tags of the item's entry with want. The
+// caller has verified the item's ownership.
+func writeEntryTags(ctx context.Context, tx *sql.Tx, userID, itemID int64, want []tagName) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM entry_user_tags WHERE item_id = ?`, itemID); err != nil {
 		return fmt.Errorf("set tags: %w", err)
 	}
 	for _, t := range want {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO user_tags(user_id, name, name_key, created_at) VALUES (?, ?, ?, `+nowSQL+`)
-			ON CONFLICT(user_id, name_key) DO NOTHING`, l.userID, t.name, t.key); err != nil {
+			ON CONFLICT(user_id, name_key) DO NOTHING`, userID, t.name, t.key); err != nil {
 			return fmt.Errorf("set tags: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO entry_user_tags(item_id, tag_id)
-			SELECT ?, id FROM user_tags WHERE user_id = ? AND name_key = ?`, itemID, l.userID, t.key); err != nil {
+			SELECT ?, id FROM user_tags WHERE user_id = ? AND name_key = ?`, itemID, userID, t.key); err != nil {
 			return fmt.Errorf("set tags: %w", err)
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("set tags: %w", err)
 	}
 	return nil
 }

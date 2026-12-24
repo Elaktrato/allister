@@ -95,6 +95,7 @@ type planEvent struct {
 	ev  BackupEvent
 }
 
+// tagName is a validated own tag name with its key.
 type tagName struct{ name, key string }
 
 // RestoreItem MERGES one backup item into the library: it never overwrites

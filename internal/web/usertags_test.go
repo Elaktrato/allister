@@ -266,3 +266,48 @@ func TestOwnTagLinkIgnoresHomeStatusAndKeepsKind(t *testing.T) {
 		t.Fatalf("%s lists %q", href, got)
 	}
 }
+
+// The tags and the entry are saved together: a save the library refuses
+// (starting an airing show again) changes neither, and a refused tag name
+// starts no new run.
+func TestRefusedEntrySaveKeepsOwnTags(t *testing.T) {
+	e := newFixtureEnv(t, repeatLabels)
+	id := completedShow(t, e.env, "1", "Airing Show")
+	e.setTags(t, id, "Comfort")
+	e.airing(t, id, *day(2999, 1, 1))
+	form := url.Values{"status": {"active"}, "run_choice": {"new"}, "user_tag": {"Other"}}
+	before := dump(t, e.env)
+	rec := e.do("POST", "/list/"+idStr(id)+"/edit", form, true)
+	if rec.Code != 422 {
+		t.Fatalf("still airing: %d", rec.Code)
+	}
+	mustContain(t, rec.Body.String(), `name="user_tag" value="Other"`)
+	if got := e.tagsOf(t, id); !reflect.DeepEqual(got, []string{"Comfort"}) {
+		t.Errorf("tags after a refused save = %q", got)
+	}
+	if dump(t, e.env) != before {
+		t.Error("a refused save changed the database")
+	}
+}
+
+// A new run takes the posted tags; a refused tag name starts none.
+func TestStartAgainSavesOwnTags(t *testing.T) {
+	e := newFixtureEnv(t, repeatLabels)
+	id := completedShow(t, e.env, "1", "Show")
+	e.setTags(t, id, "Comfort")
+	form := url.Values{"status": {"active"}, "run_choice": {"new"}, "user_tag": {strings.Repeat("x", library.MaxUserTagRunes+1)}}
+	before := dump(t, e.env)
+	if rec := e.do("POST", "/list/"+idStr(id)+"/edit", form, true); rec.Code != 422 {
+		t.Fatalf("long name: %d", rec.Code)
+	}
+	if dump(t, e.env) != before {
+		t.Fatal("a refused tag changed the database")
+	}
+	form["user_tag"] = []string{"Other"}
+	if rec := e.do("POST", "/list/"+idStr(id)+"/edit", form, true); rec.Code != 204 {
+		t.Fatalf("save: %d", rec.Code)
+	}
+	if got := e.tagsOf(t, id); !reflect.DeepEqual(got, []string{"Other"}) || len(e.runsOf(t, id)) != 2 {
+		t.Fatalf("tags = %q, %d runs", got, len(e.runsOf(t, id)))
+	}
+}
