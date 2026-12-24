@@ -8,7 +8,9 @@ package web
 // details field rendering (itemform.go).
 
 import (
+	"context"
 	"errors"
+	"log"
 	"net/http"
 	"slices"
 	"strconv"
@@ -353,17 +355,14 @@ func (s *server) postSeriesEdit(w http.ResponseWriter, r *http.Request, m plugin
 			return
 		}
 		stored, det.CoverPath = name, name
-	} else if coverURL != "" && s.deps.CoversDir != "" {
-		// the image is downloaded into the cover store, never hot-linked;
-		// an older stored URL left unchanged stays when it cannot be fetched
+	} else if coverURL != "" && coverURL != ser.CoverPath {
+		// the image is downloaded into the cover store, never hot-linked
 		name, err := covers.Download(ctx, s.deps.HTTP, s.deps.CoversDir, coverURL)
-		switch {
-		case err == nil:
-			stored, det.CoverPath = name, name
-		case coverURL != ser.CoverPath:
+		if err != nil {
 			s.seriesFail(w, r, m, k, ser, d, msgCoverDownload)
 			return
 		}
+		stored, det.CoverPath = name, name
 	}
 	switch err := s.libFor(ctx).UpdateSeriesDetails(ctx, ser.ID, k, det); {
 	case errors.Is(err, library.ErrInvalid):
@@ -382,7 +381,24 @@ func (s *server) postSeriesEdit(w http.ResponseWriter, r *http.Request, m plugin
 	if old := ser.CoverPath; old != det.CoverPath {
 		s.cleanupCover(ctx, old)
 	}
+	if covers.IsRemote(det.CoverPath) {
+		// an older stored URL left unchanged: the save does not wait for it
+		s.enqueueSeriesCover(ctx, m.ID, ser.ID)
+	}
 	s.done(w, r, seriesURL(m.ID, ser.UID))
+}
+
+// enqueueSeriesCover enqueues the download of the remote cover URL a series
+// still holds (Deps.SeriesCoverJob). A failure is logged and ignored: the
+// URL stays until the next save.
+func (s *server) enqueueSeriesCover(ctx context.Context, pluginID string, seriesID int64) {
+	if s.deps.SeriesCoverJob == nil || s.deps.Jobs == nil || s.deps.CoversDir == "" {
+		return
+	}
+	kind, payload := s.deps.SeriesCoverJob(requestUser(ctx), pluginID, seriesID)
+	if err := s.deps.Jobs.Enqueue(ctx, kind, payload); err != nil {
+		log.Printf("enqueue cover of series %d: %v", seriesID, err)
+	}
 }
 
 const msgCoverDownload = "Could not download the cover from that URL: it must give a JPEG, PNG, WebP, GIF or AVIF image smaller than 2 MiB."

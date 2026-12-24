@@ -175,7 +175,7 @@ func (s *server) readRunChoice(e *entryEdit, r *http.Request) error {
 func (s *server) checkEdit(ctx context.Context, e *entryEdit) (msg string) {
 	if e.pastRun && e.choice == "correct" {
 		// a forged answer the question never offered: refused before
-		// anything (tags included) is written
+		// anything is written
 		return "This is an earlier run behind a dropped repeat: it can only be completed or dropped. Start it again instead."
 	}
 	for _, key := range e.cleared {
@@ -186,7 +186,15 @@ func (s *server) checkEdit(ctx context.Context, e *entryEdit) (msg string) {
 	if e.startsNew() {
 		e.entry = newRunEntry(e.row.Entry, e.entry, e.today)
 	}
-	return s.validateAgainstItem(ctx, e.kind, progressContext{Keys: e.keys, Fields: e.row.Item.Fields}, e.entry)
+	if msg := s.validateAgainstItem(ctx, e.kind, progressContext{Keys: e.keys, Fields: e.row.Item.Fields}, e.entry); msg != "" {
+		return msg
+	}
+	if e.tagsPosted {
+		if err := library.CheckEntryTags(e.tags); err != nil {
+			return invalidMessage(err)
+		}
+	}
+	return ""
 }
 
 // askRunChoice shows the dialog again with the run question; nothing is
@@ -207,22 +215,24 @@ func (s *server) askRunChoice(w http.ResponseWriter, r *http.Request, e *entryEd
 // written; otherwise msg is a user-facing refusal for the dialog.
 func (s *server) saveEdit(w http.ResponseWriter, r *http.Request, e *entryEdit) (msg string, answered bool) {
 	ctx := r.Context()
-	if e.tagsPosted {
-		// every other part is valid: a refused name is the last refusal,
-		// and nothing has been written yet
-		if err := s.libFor(ctx).SetEntryTags(ctx, e.row.Item.ID, e.tags); err != nil {
-			return s.saveRefused(w, r, err)
-		}
-	}
 	e.entry.ItemID = e.row.Item.ID
 	if e.startsNew() {
-		return s.startAgainWith(w, r, e.entry, e.change, e.today, e.ret)
+		return s.startAgainWith(w, r, e)
 	}
-	if err := s.libFor(ctx).UpdateEntry(ctx, e.entry, e.change); err != nil {
+	if err := s.writeEdit(ctx, e); err != nil {
 		return s.saveRefused(w, r, err)
 	}
 	s.done(w, r, e.ret)
 	return "", true
+}
+
+// writeEdit writes the entry with its own tags, when the form posted them,
+// in one transaction.
+func (s *server) writeEdit(ctx context.Context, e *entryEdit) error {
+	if e.tagsPosted {
+		return s.libFor(ctx).UpdateEntryTags(ctx, e.entry, e.change, e.tags)
+	}
+	return s.libFor(ctx).UpdateEntry(ctx, e.entry, e.change)
 }
 
 // saveRefused handles a failed write of the dialog: a refusal of the library

@@ -182,7 +182,7 @@ func newScopeFixture(t *testing.T, e *env) *scopeFixture {
 		t.Fatal(err)
 	}
 	f.series = s.ID
-	if err := l.UpdateSeriesDetails(bg, f.series, f.kind, SeriesDetails{Title: "Saga", Description: "own data", LinkedItemID: f.other,
+	if err := l.UpdateSeriesDetails(bg, f.series, f.kind, SeriesDetails{Title: "Saga", CoverPath: "https://img.example/saga.jpg", Description: "own data", LinkedItemID: f.other,
 		Fields: map[string]plugin.FieldValue{"publisher": {Text: "Acme"}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -296,6 +296,9 @@ var scopeCases = map[string]func(f *scopeFixture, u *Library) error{
 		return u.SetActiveProgress(bg, f.book, []string{"percent"})
 	},
 	"ClearProgress": func(f *scopeFixture, u *Library) error { return u.ClearProgress(bg, f.other, "pages") },
+	"UpdateEntryTags": func(f *scopeFixture, u *Library) error {
+		return u.UpdateEntryTags(bg, Entry{ItemID: f.other, Status: Dropped}, nil, []string{"mine"})
+	},
 	"UpdateEntry": func(f *scopeFixture, u *Library) error {
 		return u.UpdateEntry(bg, Entry{ItemID: f.other, Status: Dropped}, []string{"percent"})
 	},
@@ -404,7 +407,7 @@ var scopeCases = map[string]func(f *scopeFixture, u *Library) error{
 // silentCases may answer a foreign id with nil (a documented no-op or an
 // empty read); every other case must answer not-found.
 var silentCases = map[string]bool{
-	"Item": true, "Entry": true, "RemoveEntry": true, "SetCoverPathIf": true, "SetBannerPath": true, "SetTrailerThumb": true,
+	"Item": true, "Entry": true, "RemoveEntry": true, "SetCoverPathIf": true, "SetSeriesCoverIf": true, "SetBannerPath": true, "SetTrailerThumb": true,
 	"SetPersonImagePathIf": true, "Credits": true, "Person": true, "ItemPeople": true, "StoredProgress": true, "StillAiring": true,
 	"Runs": true, "UnitNotes": true, "UndismissAttention": true, "AttentionOf": true, "ApplyImport": true, "AddToList": true,
 	"Row": true, "Timeline": true, "Appearances": true, "StopRefreshRun": true, "RefreshRunByID": true,

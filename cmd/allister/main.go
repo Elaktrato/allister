@@ -245,6 +245,7 @@ func (a *app) registerJobs(ctx context.Context) {
 		CoversDir: a.coversDir,
 	}
 	a.queue.Register(jobs.KindSyncItem, jobs.SyncItem(syncDeps))
+	a.queue.Register(jobs.KindSeriesCover, jobs.SeriesCover(syncDeps))
 	// the bulk "Update from source" run; images it fills in are downloaded
 	// by the plugin's cover-only sync
 	a.queue.Register(jobs.KindRefreshItem, jobs.RefreshItem(syncDeps, func(ctx context.Context, userID int64, pluginID string, itemID int64) error {
@@ -368,6 +369,8 @@ func (a *app) webDeps() web.Deps {
 		SyncJobs: a.syncJobs,
 		// "Update from source" downloads a taken cover through these
 		CoverJobs: coverJobs(a.registry),
+		// saving a series downloads a cover URL it still holds through this
+		SeriesCoverJob: jobs.SeriesCoverJob,
 		// the calendar feed enqueues schedule refreshes through these
 		ScheduleJobs: scheduleJobs(a.registry),
 		// the plugin settings' bulk "Update from source" enqueues these

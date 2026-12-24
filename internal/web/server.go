@@ -53,6 +53,9 @@ type Deps struct {
 	// enqueues it so the cover is downloaded. A plugin without an entry gets
 	// no job (the remote cover stays until a later sync).
 	CoverJobs map[string]func(userID, itemID int64) (kind string, payload any)
+	// SeriesCoverJob returns the job that downloads the remote cover URL a
+	// series still holds (jobs.SeriesCoverJob); nil leaves the URL as it is.
+	SeriesCoverJob func(userID int64, pluginID string, seriesID int64) (kind string, payload any)
 	// ScheduleJobs maps a plugin id to its schedule refresh job, like
 	// SyncJobs: the calendar feed enqueues refreshes without knowing the kind.
 	ScheduleJobs map[string]func(userID, itemID int64) (kind string, payload any)

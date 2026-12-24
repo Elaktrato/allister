@@ -114,6 +114,18 @@ func (l *Library) UpdateSeriesDetails(ctx context.Context, id int64, kind plugin
 	return nil
 }
 
+// SetSeriesCoverIf replaces the series' cover with name only while it still
+// holds expected (compare-and-set, like SetCoverPathIf), so a background
+// download never overwrites a cover changed meanwhile. It reports whether the
+// cover was set; an unknown series or another current value is false, nil.
+func (l *Library) SetSeriesCoverIf(ctx context.Context, id int64, expected, name string) (bool, error) {
+	if err := checkImageRef("cover", name); err != nil {
+		return false, err
+	}
+	return l.compareAndSet(ctx, "set series cover", `UPDATE series SET cover_path = ?, updated_at = `+nowSQL+`
+		WHERE id = ? AND user_id = ? AND cover_path = ?`, name, id, l.userID, expected)
+}
+
 // writeSeriesValues stores d (prepared by prepareSeriesDetails, with its
 // field rows) as the values and fields of user userID's series; updated_at
 // is left alone. The caller has verified the series' ownership.

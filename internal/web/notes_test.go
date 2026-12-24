@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/allister/allister/internal/library"
+	"github.com/allister/allister/internal/plugin"
 	"github.com/allister/allister/internal/plugins/anilist"
 )
 
@@ -293,5 +294,49 @@ func TestTextFormsStoreLFLineBreaks(t *testing.T) {
 	}
 	if en := e.entryOf(t, manual); en.Notes != stored {
 		t.Fatalf("manual stored CRs: %t (%d runes)", strings.Contains(en.Notes, "\r"), len([]rune(en.Notes)))
+	}
+}
+
+// A note on a unit the total no longer reaches (lowered since) can still be
+// opened, edited and deleted; a unit above the total without a note takes no
+// new one, and the timeline does not offer one there.
+func TestUnitNoteAboveALoweredTotal(t *testing.T) {
+	e := newFixtureEnv(t)
+	ctx := context.Background()
+	id, run := noteShow(t, e.env, "9")
+	base := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	seedRunEvent(t, e.env, id, run.ID, base, "progress", "episode", num(9), num(10), "", "", "manual")
+	seedRunEvent(t, e.env, id, run.ID, base.Add(time.Hour), "progress", "episode", num(10), num(11), "", "", "manual")
+	if err := e.lib.SetUnitNote(ctx, run.ID, "episode", 10, "kept"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.lib.SetItemFields(ctx, id, map[string]plugin.FieldValue{"episodes": {Num: num(8)}}); err != nil {
+		t.Fatal(err)
+	}
+	u := noteURLOf(id, run, "episode", 10)
+	b := e.do("GET", runTimelineURL(id, run), nil, true).Body.String()
+	mustContain(t, b, `href="`+u+`?return=`)
+	mustNotContain(t, b, noteURLOf(id, run, "episode", 11))
+
+	rec := e.do("GET", u, nil, true)
+	if rec.Code != 200 {
+		t.Fatalf("open: %d", rec.Code)
+	}
+	mustContain(t, rec.Body.String(), "Note on Episode 10", "kept")
+	if rec := e.do("POST", u, url.Values{"body": {"changed"}}, true); rec.Code != 204 {
+		t.Fatalf("edit: %d %s", rec.Code, rec.Body.String())
+	}
+	if notes, err := e.lib.UnitNotes(ctx, run.ID); err != nil || len(notes) != 1 || notes[0].Body != "changed" {
+		t.Fatalf("after edit: %+v, %v", notes, err)
+	}
+	if rec := e.do("POST", u, url.Values{"body": {""}}, true); rec.Code != 204 {
+		t.Fatalf("delete: %d %s", rec.Code, rec.Body.String())
+	}
+	if notes, err := e.lib.UnitNotes(ctx, run.ID); err != nil || len(notes) != 0 {
+		t.Fatalf("after delete: %+v, %v", notes, err)
+	}
+	// gone: the unit takes no new note
+	if rec := e.do("POST", u, url.Values{"body": {"new"}}, true); rec.Code != 404 {
+		t.Fatalf("new note above the total: %d", rec.Code)
 	}
 }

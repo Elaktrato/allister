@@ -365,6 +365,25 @@ func (l *Library) ClearProgress(ctx context.Context, itemID int64, keys ...strin
 // It returns ErrNoEntry when the item or its entry does not exist; it never
 // creates an entry.
 func (l *Library) UpdateEntry(ctx context.Context, e Entry, activeKeys []string) error {
+	return l.updateEntry(ctx, e, activeKeys, nil)
+}
+
+// UpdateEntryTags is UpdateEntry that also replaces the entry's own tags
+// with tags (like SetEntryTags) in the same transaction: on any error
+// neither the entry nor its tags change.
+func (l *Library) UpdateEntryTags(ctx context.Context, e Entry, activeKeys, tags []string) error {
+	want, err := entryTagNames(tags)
+	if err != nil {
+		return err
+	}
+	return l.updateEntry(ctx, e, activeKeys, func(tx *sql.Tx) error {
+		return writeEntryTags(ctx, tx, l.userID, e.ItemID, want)
+	})
+}
+
+// updateEntry is UpdateEntry; also, when not nil, writes more in the same
+// transaction.
+func (l *Library) updateEntry(ctx context.Context, e Entry, activeKeys []string, also func(tx *sql.Tx) error) error {
 	tx, err := l.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("update entry: %w", err)
@@ -414,6 +433,11 @@ func (l *Library) UpdateEntry(ctx context.Context, e Entry, activeKeys []string)
 	}
 	if err := recordEvents(ctx, tx, e.ItemID, old, e, OriginManual); err != nil {
 		return err
+	}
+	if also != nil {
+		if err := also(tx); err != nil {
+			return err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("update entry: %w", err)

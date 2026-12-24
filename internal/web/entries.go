@@ -409,14 +409,14 @@ func newRunEntry(old library.Entry, e library.Entry, today time.Time) library.En
 	return e
 }
 
-// startAgainWith starts the entry again (a new run, today) and writes e to
-// it. answered reports that the response is written; otherwise msg is a
+// startAgainWith starts the entry again (a new run, today) and writes the
+// edit e to it. answered reports that the response is written; otherwise msg is a
 // user-facing refusal for the dialog. e was validated against the item
 // first, so the update after the start only fails on a race (another tab);
 // then the new run is deleted again.
-func (s *server) startAgainWith(w http.ResponseWriter, r *http.Request, e library.Entry, change []string, today time.Time, ret string) (msg string, answered bool) {
+func (s *server) startAgainWith(w http.ResponseWriter, r *http.Request, e *entryEdit) (msg string, answered bool) {
 	ctx := r.Context()
-	run, err := s.libFor(ctx).StartRun(ctx, e.ItemID, today)
+	run, err := s.libFor(ctx).StartRun(ctx, e.entry.ItemID, e.today)
 	switch {
 	case errors.Is(err, library.ErrNoEntry):
 		s.entryNotFound(w, r)
@@ -427,7 +427,7 @@ func (s *server) startAgainWith(w http.ResponseWriter, r *http.Request, e librar
 		s.internalError(w, r, err)
 		return "", true
 	}
-	if uerr := s.libFor(ctx).UpdateEntry(ctx, e, change); uerr != nil {
+	if uerr := s.writeEdit(ctx, e); uerr != nil {
 		if derr := s.libFor(ctx).DeleteRun(ctx, run.ID); derr != nil {
 			s.internalError(w, r, errors.Join(uerr, derr))
 			return "", true
@@ -438,6 +438,6 @@ func (s *server) startAgainWith(w http.ResponseWriter, r *http.Request, e librar
 		s.internalError(w, r, uerr)
 		return "", true
 	}
-	s.done(w, r, ret)
+	s.done(w, r, e.ret)
 	return "", true
 }

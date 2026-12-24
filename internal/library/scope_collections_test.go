@@ -68,6 +68,10 @@ var collectionCases = map[string]func(f *scopeFixture, u *Library) error{
 		m, err := u.SeriesOfItems(bg, []int64{f.book})
 		return leakIf(len(m) > 0, err)
 	},
+	"SetSeriesCoverIf": func(f *scopeFixture, u *Library) error {
+		ok, err := u.SetSeriesCoverIf(bg, f.series, f.seriesVal.CoverPath, "local.jpg")
+		return leakIf(ok, err)
+	},
 	"UpdateSeriesDetails": func(f *scopeFixture, u *Library) error {
 		return u.UpdateSeriesDetails(bg, f.series, f.kind, SeriesDetails{Title: "Taken"})
 	},
