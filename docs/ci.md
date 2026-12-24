@@ -54,7 +54,7 @@ docker run --rm -v "$PWD":/src -w /src -e CGO_ENABLED=1 <the golang image of scr
 
 [gremlins](https://github.com/go-gremlins/gremlins) changes the code in small ways (a `<` becomes `<=`, a `+` becomes `-`, a condition is negated, ...) and runs the tests against each change. A mutant the tests notice is *killed*, one they miss *lived*; code no test covers is *not covered* and not run at all (gremlins is coverage-guided). **Efficacy** is killed / (killed + lived). Mutation testing finds tests that run code without really checking it, which line coverage cannot show.
 
-gremlins was chosen over go-mutesting (the avito-tech fork) because it is coverage-guided (no time spent on uncovered code), runs mutants in parallel with per-mutant timeouts derived from the measured test time, has efficacy and coverage thresholds as exit codes, and writes a JSON report; both projects had their last release around the end of 2025. It is pinned in `tools/go.mod` (v0.6.0).
+gremlins was chosen over go-mutesting (the avito-tech fork) because it is coverage-guided (no time spent on uncovered code), runs mutants in parallel with per-mutant timeouts derived from the measured test time, has efficacy and coverage thresholds as exit codes, and writes a JSON report; both projects had their last release around the end of 2025. It is pinned in `tools/go.mod` (v0.8.0).
 
 Two details of the setup: gremlins v0.6.0 does not fail on its own `--threshold-efficacy` flag (the value is never read back as a number), so `scripts/ci.sh` checks each package's efficacy from the JSON report itself; and mutants run with `GOFLAGS=-count=1`, because a cached baseline test run makes gremlins' per-mutant timeouts far too short (most mutants then "time out" and the efficacy looks perfect).
 
