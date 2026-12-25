@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/allister/allister/internal/library"
+	"github.com/allister/allister/internal/numfmt"
 	"github.com/allister/allister/internal/plugin"
 	"github.com/allister/allister/internal/stats"
 )
@@ -851,9 +852,9 @@ func statsCompareRow(q statsQuery, kr stats.KindReport, label string) statsKindR
 		Rating: "–",
 	}
 	if kr.TimeLabel != "" {
-		row.Time = fmtSpan(kr.TimeSeconds)
+		row.Time = numfmt.Span(kr.TimeSeconds)
 		if kr.TimeEntries > 0 {
-			row.AvgTime = fmtSpan(kr.TimeSeconds / float64(kr.TimeEntries))
+			row.AvgTime = numfmt.Span(kr.TimeSeconds / float64(kr.TimeEntries))
 		}
 	}
 	if kr.UnitLabel != "" {
@@ -921,11 +922,11 @@ func statsCards(t stats.Totals, hasTime, hasUnits bool) []statCard {
 		if label == "" {
 			label = "Time"
 		}
-		cards = append(cards, statCard{Key: "time", Label: label, Value: fmtSpan(t.TimeSeconds),
+		cards = append(cards, statCard{Key: "time", Label: label, Value: numfmt.Span(t.TimeSeconds),
 			Detail: "across " + statsCount(t.TimeEntries, "entry", "entries") + " with time"})
 		if t.TimeEntries > 0 {
 			cards = append(cards, statCard{Key: "avg-time", Label: "Average time",
-				Value:  fmtSpan(t.TimeSeconds / float64(t.TimeEntries)),
+				Value:  numfmt.Span(t.TimeSeconds / float64(t.TimeEntries)),
 				Detail: "over " + statsCount(t.TimeEntries, "entry", "entries") + " with time"})
 		}
 	}
@@ -1006,7 +1007,7 @@ func statsDimensionView(key, label string, values []stats.Dimension, hasTime, ha
 	for i, d := range values {
 		row := dimensionRow{Value: d.Value, Entries: strconv.Itoa(d.Entries), Rating: "–"}
 		if hasTime {
-			row.Time = fmtSpan(d.TimeSeconds)
+			row.Time = numfmt.Span(d.TimeSeconds)
 		}
 		if hasUnits {
 			row.Units = fmtNum(d.Units)
@@ -1022,26 +1023,6 @@ func statsDimensionView(key, label string, values []stats.Dimension, hasTime, ha
 	}
 	v.MoreCount = len(v.More.Rows)
 	return v
-}
-
-// fmtSpan formats seconds as "12h 30m" (minutes rounded down; a positive
-// remainder under a minute as "<1m").
-func fmtSpan(seconds float64) string {
-	if !(seconds > 0) {
-		return "0m"
-	}
-	mins := int64(seconds) / 60
-	if mins == 0 {
-		return "<1m"
-	}
-	h, m := mins/60, mins%60
-	switch {
-	case h == 0:
-		return strconv.FormatInt(m, 10) + "m"
-	case m == 0:
-		return strconv.FormatInt(h, 10) + "h"
-	}
-	return strconv.FormatInt(h, 10) + "h " + strconv.FormatInt(m, 10) + "m"
 }
 
 // statsCount returns "1 entry" or "3 entries": n with its plural noun.

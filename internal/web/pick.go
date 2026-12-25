@@ -10,7 +10,6 @@ package web
 
 import (
 	"errors"
-	"fmt"
 	"log"
 	"math"
 	"net/http"
@@ -21,6 +20,7 @@ import (
 
 	"github.com/allister/allister/internal/covers"
 	"github.com/allister/allister/internal/library"
+	"github.com/allister/allister/internal/numfmt"
 	"github.com/allister/allister/internal/plugin"
 )
 
@@ -157,20 +157,13 @@ func lengthUnit(k plugin.KindDef, m plugin.LengthDef) string {
 	return "units"
 }
 
-// lengthText formats a length of measure m: hours and minutes, or the number
+// lengthText formats a length of measure m: days, hours and minutes, or the number
 // with the unit.
 func lengthText(k plugin.KindDef, m plugin.LengthDef, v float64) string {
 	if !m.InMinutes() {
 		return fmtNum(v) + " " + lengthUnit(k, m)
 	}
-	mins := int64(math.Round(v))
-	if mins < 60 {
-		return strconv.FormatInt(mins, 10) + " min"
-	}
-	if mins%60 == 0 {
-		return fmt.Sprintf("%dh", mins/60)
-	}
-	return fmt.Sprintf("%dh %dm", mins/60, mins%60)
+	return numfmt.Span(math.Round(v) * 60)
 }
 
 // lengthBar is the length controls of the filter panel.
