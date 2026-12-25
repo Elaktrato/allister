@@ -17,7 +17,7 @@ func TestBooksManifest(t *testing.T) {
 	if m.ID != PluginID || m.Name != "Books" || m.DefaultEnabled || m.Icon != "auto_stories" {
 		t.Fatalf("manifest = %+v", m)
 	}
-	if len(m.Kinds) != 2 || m.Kinds[0].Key != KindBook || m.Kinds[1].Key != KindSeries {
+	if len(m.Kinds) != 3 || m.Kinds[0].Key != KindBook || m.Kinds[1].Key != KindSeries {
 		t.Fatalf("kinds = %+v", m.Kinds)
 	}
 	book := m.Kinds[0]
@@ -107,7 +107,7 @@ func TestBooksManifest(t *testing.T) {
 		t.Fatalf("series progress = %+v", series.Progress)
 	}
 
-	if len(m.Sources) != 3 {
+	if len(m.Sources) != 6 {
 		t.Fatalf("sources = %+v", m.Sources)
 	}
 	for id, wantKinds := range map[string][]string{
@@ -222,9 +222,9 @@ func TestGoogleBooksKeyIsOptional(t *testing.T) {
 	t.Fatal("no google books source")
 }
 
-func TestManifestDeclaresNoLength(t *testing.T) {
+func TestReadKindsDeclareNoLength(t *testing.T) {
 	for _, k := range New(Options{}).Manifest().Kinds {
-		if len(k.Length) != 0 {
+		if k.Key != KindAudiobook && len(k.Length) != 0 {
 			t.Fatalf("%s length = %+v", k.Key, k.Length)
 		}
 	}

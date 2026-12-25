@@ -17,6 +17,8 @@ type Options struct {
 	OpenLibraryURL string
 	GoogleBooksURL string
 	AniListURL     string
+	// AudibleURL replaces the API address of every Audible store.
+	AudibleURL string
 	// GoogleBooksKey resolves the optional API key per request; nil or an
 	// empty answer means no key.
 	GoogleBooksKey func(context.Context) (string, error)
@@ -41,7 +43,7 @@ func New(opts Options) plugin.Plugin {
 		anilistURL = anilist.DefaultURL
 	}
 	ac := anilist.New(anilistURL, hc)
-	return &booksPlugin{
+	p := &booksPlugin{
 		sources: map[string]plugin.Source{
 			SourceOpenLibrary: &openLibrarySource{c: newOpenLibraryClient(opts.OpenLibraryURL, hc)},
 			SourceGoogleBooks: &googleBooksSource{c: newGoogleBooksClient(opts.GoogleBooksURL, opts.GoogleBooksKey, hc)},
@@ -55,6 +57,10 @@ func New(opts Options) plugin.Plugin {
 		},
 		exporter: jsonexport.New(exportFormat),
 	}
+	for _, store := range audibleStores {
+		p.sources[store.source] = newAudibleSource(store, opts.AudibleURL, hc)
+	}
+	return p
 }
 
 func (p *booksPlugin) Manifest() plugin.Manifest { return manifest() }

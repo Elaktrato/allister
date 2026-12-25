@@ -11,12 +11,16 @@ import (
 const (
 	PluginID = "book"
 
-	KindBook   = "book"
-	KindSeries = "series"
+	KindBook      = "book"
+	KindSeries    = "series"
+	KindAudiobook = "audiobook"
 
 	SourceOpenLibrary = "openlibrary"
 	SourceGoogleBooks = "googlebooks"
 	SourceAniList     = "anilist"
+	SourceAudible     = "audible"
+	SourceAudibleUK   = "audible-uk"
+	SourceAudibleDE   = "audible-de"
 	ImporterGoodreads = "goodreads-csv"
 	ImporterAniList   = "anilist-account"
 	ImporterYamtrack  = "yamtrack-novel"
@@ -24,6 +28,12 @@ const (
 	ImporterYamtrackBook = "yamtrack-book"
 	ExporterJSON         = "json"
 	exportFormat         = "allister.book.export"
+)
+
+// Upper bounds of audiobook fields that the source mapping checks too.
+const (
+	maxAudiobookMinutes = 100000
+	maxSeriesNumber     = 10000
 )
 
 func num(f float64) *float64 { return &f }
@@ -35,8 +45,12 @@ var (
 	seriesStatuses = plugin.StatusLabels{
 		Planned: "Plan to read", Active: "Reading", Paused: "On hold", Completed: "Completed", Dropped: "Dropped",
 	}
-	titleLanguages = []string{"en", "de", "ja", "ja-latn"}
-	titleFallback  = []string{"en", "de", "ja-latn"}
+	audiobookStatuses = plugin.StatusLabels{
+		Planned: "Want to listen", Active: "Listening", Paused: "Paused", Completed: "Finished", Dropped: "Dropped",
+	}
+	audiobookVersions = []string{"unabridged", "abridged"}
+	titleLanguages    = []string{"en", "de", "ja", "ja-latn"}
+	titleFallback     = []string{"en", "de", "ja-latn"}
 )
 
 func manifest() plugin.Manifest {
@@ -50,8 +64,9 @@ func manifest() plugin.Manifest {
 		Kinds: []plugin.KindDef{
 			bookKind(),
 			seriesKind(),
+			audiobookKind(),
 		},
-		Sources: []plugin.SourceInfo{
+		Sources: append([]plugin.SourceInfo{
 			{
 				ID:                SourceOpenLibrary,
 				Name:              "Open Library",
@@ -84,7 +99,7 @@ func manifest() plugin.Manifest {
 				LinkLabel:         "View on AniList",
 				URLPatterns:       []string{"anilist.co/manga/{id}"},
 			},
-		},
+		}, audibleSourceInfos()...),
 		Importers: []plugin.ImporterInfo{
 			{
 				ID:                 ImporterGoodreads,
@@ -265,6 +280,87 @@ func seriesKind() plugin.KindDef {
 			{Key: "chapters", Hide: "md"},
 			{Key: "published_on", Hide: "lg"},
 			{Key: "release_status", Hide: "lg"},
+		},
+	}
+}
+
+// audibleSourceInfos declares one source per Audible store.
+func audibleSourceInfos() []plugin.SourceInfo {
+	out := make([]plugin.SourceInfo, 0, len(audibleStores))
+	for _, store := range audibleStores {
+		out = append(out, plugin.SourceInfo{
+			ID:                store.source,
+			Name:              store.name,
+			RequestsPerMinute: 30,
+			ExternalIDTypes:   []string{"asin"},
+			SupportsLookup:    true,
+			Kinds:             []string{KindAudiobook},
+			LinkLabel:         "View on " + store.name,
+		})
+	}
+	return out
+}
+
+func audiobookKind() plugin.KindDef {
+	return plugin.KindDef{
+		Key:         KindAudiobook,
+		Label:       "Audiobook",
+		LabelPlural: "Audiobooks",
+		SeriesHint:  &plugin.SeriesHintDef{TitleField: "series", PositionField: "series_number", ReleaseField: "published_on"},
+		Fields: []plugin.FieldDef{
+			{Key: "author", Label: "Author", Type: plugin.FieldText, Show: true, Editable: true, Filterable: true},
+			{Key: "narrator", Label: "Narrator", Type: plugin.FieldList, Show: true, Editable: true, Filterable: true},
+			{Key: "length", Label: "Length", Type: plugin.FieldNumber, Unit: "min", Min: num(1), Max: num(maxAudiobookMinutes), Show: true, Editable: true, Sortable: true},
+			// a store lists both versions under the same title
+			{Key: "version", Label: "Version", Type: plugin.FieldEnum, EnumValues: slices.Clone(audiobookVersions), Show: true, Editable: true, Filterable: true},
+			{Key: "year", Label: "Year", Type: plugin.FieldNumber, Min: num(1000), Max: num(2100), Show: true, Editable: true, Filterable: true, Sortable: true},
+			{Key: "publisher", Label: "Publisher", Type: plugin.FieldText, Show: true, Editable: true, Filterable: true},
+			{Key: "series", Label: "Series", Type: plugin.FieldText, Show: true, Editable: true, Filterable: true},
+			{Key: "series_number", Label: "Series number", Type: plugin.FieldNumber, Min: num(1), Max: num(maxSeriesNumber), Editable: true, Sortable: true},
+			{Key: "synopsis", Label: "Synopsis", Type: plugin.FieldText, Editable: true},
+			{Key: "published_on", Label: "Published", Type: plugin.FieldDate, Show: true, Editable: true},
+		},
+		Genres:   plugin.TermDef{Enabled: true, Label: "Genres", Editable: true, Filterable: true},
+		Tags:     plugin.TermDef{Enabled: true, Label: "Tags", Editable: true, Filterable: true},
+		Repeat:   &plugin.RepeatDef{Action: "Listen again", Marker: "Listening again"},
+		Length:   []plugin.LengthDef{{Key: "length", Label: "Length", Field: "length"}},
+		Statuses: audiobookStatuses,
+		Progress: plugin.ProgressSpec{
+			Eligible: []plugin.ProgressDef{
+				{Key: "listened", Type: plugin.Duration, Label: "Listened"},
+				{Key: "percent", Type: plugin.Percent, Label: "Percent"},
+			},
+			Defaults:     []string{"listened"},
+			Combinations: [][]string{{"listened"}, {"percent"}},
+		},
+		Stats: &plugin.StatsDef{
+			Time: &plugin.StatsTimeDef{Label: "Listening", DurationKey: "listened", CompletedField: "length"},
+		},
+		Sections: []plugin.SectionDef{
+			{Type: plugin.SectionInfo, Label: "Details"},
+			{Type: plugin.SectionText, Field: "synopsis", Label: "Summary"},
+			{Type: plugin.SectionTitles, Label: "Titles"},
+			{Type: plugin.SectionPeople, Label: "Authors & narrators", Roles: []string{"author", "narrator", "translator"}},
+			{Type: plugin.SectionGenres, Label: "Genres"},
+			{Type: plugin.SectionTags, Label: "Tags"},
+			{Type: plugin.SectionLinks, Label: "Links"},
+		},
+		TitleLanguages: titleLanguages,
+		TitleFallback:  titleFallback,
+		Columns: []plugin.ColumnDef{
+			{Key: "author", Default: true},
+			{Key: "narrator", Default: true, Hide: "md"},
+			{Key: "length", Default: true, Hide: "md"},
+			{Key: plugin.ColumnProgress, Default: true},
+			{Key: plugin.ColumnRating, Label: "Score", Default: true},
+			{Key: plugin.ColumnStatus, Default: true},
+			{Key: plugin.ColumnUpdated, Default: true, Hide: "lg"},
+			{Key: "year", Hide: "md"},
+			{Key: "series", Hide: "md"},
+			{Key: "version", Hide: "lg"},
+			{Key: "publisher", Hide: "lg"},
+			{Key: "published_on", Hide: "lg"},
+			{Key: "series_number", Hide: "lg"},
 		},
 	}
 }

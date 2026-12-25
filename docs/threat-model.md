@@ -6,7 +6,7 @@ Findings are numbered **T1** and up, with a rough severity: **High** (another us
 
 ## What Allister is, for this model
 
-A self-hosted Go web app (htmx pages, no JSON API) with one SQLite file, a covers folder, a fonts folder and a backup folder under `DATA_DIR` / `BACKUP_DIR`. It runs as a single process in a distroless container, usually on a home server or NAS, sometimes behind a reverse proxy and sometimes reachable from the internet. It calls out to public metadata APIs (AniList, MyAnimeList, TMDB, TVmaze, Open Library, Google Books, IGDB/Twitch, Steam), downloads cover images, and pushes to user-chosen notification and backup targets.
+A self-hosted Go web app (htmx pages, no JSON API) with one SQLite file, a covers folder, a fonts folder and a backup folder under `DATA_DIR` / `BACKUP_DIR`. It runs as a single process in a distroless container, usually on a home server or NAS, sometimes behind a reverse proxy and sometimes reachable from the internet. It calls out to public metadata APIs (AniList, MyAnimeList, TMDB, TVmaze, Open Library, Google Books, Audible, IGDB/Twitch, Steam), downloads cover images, and pushes to user-chosen notification and backup targets.
 
 There are three access modes (`docs/usage.md`, Settings > Security):
 
