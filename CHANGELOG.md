@@ -8,7 +8,11 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 
 ### Added
 
-- **Audiobooks.** The books plugin has a third kind, Audiobooks, with its own tab, narrators, length, version (unabridged or abridged) and series. Track the time you listened (`3:20:00`) or a percentage; the Statistics page counts it as Listening, a finished audiobook with its full length. Search the US, UK or German Audible store by title, author or narrator, without an account or key, or add audiobooks by hand. The Audible catalogue is unofficial and may change without notice. Existing books are unchanged. Details: `docs/usage.md`.
+- **Audiobooks.** The books plugin has a third kind, Audiobooks, with its own tab, narrators, length, version (unabridged or abridged) and series. Track the time you listened (`3:20:00`) or a percentage; the Statistics page counts it as Listening, a finished audiobook with its full length. Search the US, UK, German or Japanese Audible store by title, author or narrator, without an account or key, or add audiobooks by hand. The Audible catalogue is unofficial and may change without notice. Existing books are unchanged. Details: `docs/usage.md`.
+
+### Changed
+
+- **Lengths read as hours and days.** Runtimes, audiobook lengths, time-to-beat estimates and the time totals of Statistics and the year in review show `16h 57m` or `42d 3h` instead of minutes or a large number of hours. Forms still take minutes, and an hours goal stays in hours.
 
 ## v0.8.0 - 2026-12-24
 

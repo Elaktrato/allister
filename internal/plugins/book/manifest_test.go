@@ -107,7 +107,7 @@ func TestBooksManifest(t *testing.T) {
 		t.Fatalf("series progress = %+v", series.Progress)
 	}
 
-	if len(m.Sources) != 6 {
+	if len(m.Sources) != 7 {
 		t.Fatalf("sources = %+v", m.Sources)
 	}
 	for id, wantKinds := range map[string][]string{

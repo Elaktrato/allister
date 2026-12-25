@@ -125,6 +125,32 @@ func TestAudibleGermanStore(t *testing.T) {
 	}
 }
 
+// The Japanese store puts a contributor's role in brackets.
+func TestAudibleJapaneseStore(t *testing.T) {
+	s, _ := audibleTest(t, SourceAudibleJP, 200, `{"product":{"asin":"B07XLSPZVD","title":"三体","language":"japanese",
+		"authors":[{"name":"劉 慈欣 (著)"},{"name":"立原 透耶［監修］"},{"name":"大森 望"},{"name":"ワン チャイ［訳］"},{"name":"柴田 元幸（編訳）"},{"name":"梅澤乃奈【訳】"},{"name":"Somebody (Jr.)"}],
+		"narrators":[{"name":"祐仙 勇"}],"runtime_length_min":1051,"release_date":"2019-10-18"}}`)
+	d, err := s.Details(context.Background(), KindAudiobook, "B07XLSPZVD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Titles[0] != (plugin.Title{Lang: "ja", Text: "三体"}) || d.Fields["author"].Text != "劉 慈欣" || d.ExternalURL != "https://www.audible.co.jp/pd/B07XLSPZVD" {
+		t.Errorf("data = %+v", d)
+	}
+	people, err := s.People(context.Background(), KindAudiobook, "B07XLSPZVD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range people {
+		got = append(got, c.Role+":"+c.Person.Name)
+	}
+	if want := []string{"author:劉 慈欣", "author:大森 望", "author:Somebody (Jr.)", "narrator:祐仙 勇",
+		"translator:ワン チャイ", "translator:柴田 元幸", "translator:梅澤乃奈"}; !slices.Equal(got, want) {
+		t.Errorf("credits = %v", got)
+	}
+}
+
 // Ids that are all digits lose their leading zeros when typed into the match
 // dialog; an ASIN always has ten characters.
 func TestAudibleIDs(t *testing.T) {
@@ -173,7 +199,7 @@ func TestAudibleErrors(t *testing.T) {
 }
 
 func TestAudibleSeriesNumber(t *testing.T) {
-	for in, want := range map[string]float64{"4": 4, "2.5": 2.5, "0": 0, "": 0, "1-3": 0, "NaN": 0, "Inf": 0, "20000": 0} {
+	for in, want := range map[string]float64{"4": 4, "2.5": 2.5, "0": 0, "": 0, "1-3": 0, "3巻": 3, "第12巻": 12, "第3部 上": 0, "上": 0, "NaN": 0, "Inf": 0, "20000": 0} {
 		if got := audibleSeriesNumber(in); got != want {
 			t.Errorf("%q = %v, want %v", in, got, want)
 		}
@@ -202,7 +228,7 @@ func TestAudiobookKind(t *testing.T) {
 			t.Errorf("field %q missing", key)
 		}
 	}
-	for _, id := range []string{SourceAudible, SourceAudibleUK, SourceAudibleDE} {
+	for _, id := range []string{SourceAudible, SourceAudibleUK, SourceAudibleDE, SourceAudibleJP} {
 		if si, ok := sourceInfo(m, id); !ok || !slices.Equal(si.Kinds, []string{KindAudiobook}) || !slices.Equal(si.ExternalIDTypes, []string{"asin"}) || !si.SupportsLookup {
 			t.Errorf("source %s = %+v", id, si)
 		}

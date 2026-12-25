@@ -30,12 +30,13 @@ and it can change without notice. Manual entries work without it.
 - Statistics: "Listening"; a completed audiobook counts its length, an
   unfinished one its listened time, never more than the length. "Pick one"
   can filter by length.
-- Sources: Audible (audible.com), Audible UK and Audible Germany, one source
+- Sources: Audible (audible.com), Audible UK, Audible Germany
+  and Audible Japan (added at the owner's request), one source
   per store because the catalogues, ids and languages differ. Search covers
   title, author and narrator. No credential, 30 requests per minute.
 - Mapping: the top categories become genres, the deeper ones tags. The
   subtitle is left out (it mostly repeats the series). A contributor credited
-  as "Name - Translator" is a translator, not an author.
+  as "Name - Translator" or "Name (翻訳)" is a translator, not an author.
 - The store answers an unknown id with 200 and a product without a title:
   that is "not found".
 

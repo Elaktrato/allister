@@ -21,6 +21,7 @@ const (
 	SourceAudible     = "audible"
 	SourceAudibleUK   = "audible-uk"
 	SourceAudibleDE   = "audible-de"
+	SourceAudibleJP   = "audible-jp"
 	ImporterGoodreads = "goodreads-csv"
 	ImporterAniList   = "anilist-account"
 	ImporterYamtrack  = "yamtrack-novel"

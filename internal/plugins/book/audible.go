@@ -33,6 +33,7 @@ var audibleStores = []audibleStore{
 	{SourceAudible, "Audible", "audible.com"},
 	{SourceAudibleUK, "Audible UK", "audible.co.uk"},
 	{SourceAudibleDE, "Audible Germany", "audible.de"},
+	{SourceAudibleJP, "Audible Japan", "audible.co.jp"},
 }
 
 // audibleSource reads the public catalogue of one store. The API is
@@ -289,27 +290,58 @@ func audibleID(s string) string {
 }
 
 // audibleAuthors splits the store's author list, which also names other
-// contributors as "Name - Role", into authors and translators. Other roles
-// (editors, forewords) are left out.
+// contributors, into authors and translators. Other roles (editors,
+// supervisors, forewords) are left out.
 func audibleAuthors(names []audibleName) (authors, translators []string) {
 	for _, n := range names {
-		name := plugin.SingleLine(n.Name, maxNameRunes)
-		role := ""
-		for _, sep := range []string{" — ", " – ", " - "} {
-			if before, after, ok := strings.Cut(name, sep); ok {
-				name, role = strings.TrimSpace(before), strings.ToLower(strings.TrimSpace(after))
-				break
-			}
-		}
+		name, role := audibleRole(plugin.SingleLine(n.Name, maxNameRunes))
 		switch {
 		case name == "":
-		case role == "":
+		case role == roleAuthor:
 			authors = append(authors, name)
-		case strings.HasPrefix(role, "translat"), strings.HasPrefix(role, "übersetz"):
+		case role == roleTranslator:
 			translators = append(translators, name)
 		}
 	}
 	return authors, translators
+}
+
+const (
+	roleAuthor     = "author"
+	roleTranslator = "translator"
+	roleOther      = "other"
+)
+
+var (
+	// "Name - Translator" (the western stores)
+	dashRole = regexp.MustCompile(`^(.+?) [-–—] (.+)$`)
+	// "Name (翻訳)", "Name［訳］", "Name【訳】" (the Japanese store)
+	bracketRole = regexp.MustCompile(`^(.+?)\s*[(（\[［【]([^)）\]］】]+)[)）\]］】]$`)
+	otherRole   = regexp.MustCompile(`監修|監督|編|解説|脚本|絵|イラスト|ノベライズ`)
+)
+
+// audibleRole separates a contributor's name from the role written after it.
+// A name without one is an author, and so is one whose brackets hold no known
+// role: they belong to the name.
+func audibleRole(s string) (name, role string) {
+	if m := dashRole.FindStringSubmatch(s); m != nil {
+		r := strings.ToLower(m[2])
+		if strings.HasPrefix(r, "translat") || strings.HasPrefix(r, "übersetz") {
+			return m[1], roleTranslator
+		}
+		return m[1], roleOther
+	}
+	if m := bracketRole.FindStringSubmatch(s); m != nil {
+		switch r := strings.TrimSpace(m[2]); {
+		case strings.Contains(r, "訳"):
+			return m[1], roleTranslator
+		case r == "著", r == "著者", r == "作", r == "原作", r == "原著":
+			return m[1], roleAuthor
+		case otherRole.MatchString(r):
+			return m[1], roleOther
+		}
+	}
+	return s, roleAuthor
 }
 
 func audibleNarrators(names []audibleName) []string {
@@ -330,10 +362,14 @@ func audiblePersonID(name string) string {
 	return fmt.Sprintf("aud-%x", sum[:8])
 }
 
-// audibleSeriesNumber reads a position such as "4" or "2.5"; ranges ("1-3")
+// audibleSeriesNumber reads a position such as "4", "2.5" or "第3巻"; ranges ("1-3")
 // and positions outside the field's bounds give 0, meaning none.
 func audibleSeriesNumber(s string) float64 {
-	n, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	s = strings.TrimSpace(s)
+	if volume, ok := strings.CutSuffix(s, "巻"); ok {
+		s = strings.TrimPrefix(volume, "第")
+	}
+	n, err := strconv.ParseFloat(s, 64)
 	if err != nil || !(n >= 1 && n <= maxSeriesNumber) {
 		return 0
 	}
