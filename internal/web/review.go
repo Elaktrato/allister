@@ -20,6 +20,7 @@ import (
 
 	"github.com/allister/allister/internal/covers"
 	"github.com/allister/allister/internal/library"
+	"github.com/allister/allister/internal/numfmt"
 	"github.com/allister/allister/internal/plugin"
 	"github.com/allister/allister/internal/stats"
 )
@@ -262,7 +263,7 @@ func reviewRowOf(ky stats.KindYear, m plugin.Manifest, k plugin.KindDef, byItem 
 	t := reviewTotal{Finished: ky.Finished, FinishedLabel: strings.ToLower(reviewKindPlural(k)) + " finished"}
 	if k.Stats != nil && k.Stats.Time != nil {
 		t.HasTime = true
-		t.Time = fmtSpan(ky.Totals.TimeSeconds)
+		t.Time = numfmt.Span(ky.Totals.TimeSeconds)
 		t.TimeLabel = ky.Totals.TimeLabel
 		if t.TimeLabel == "" {
 			t.TimeLabel = "Time"
@@ -288,7 +289,7 @@ func reviewRowOf(ky stats.KindYear, m plugin.Manifest, k plugin.KindDef, byItem 
 		for _, rt := range ky.TopGenres {
 			b := genreBar{Name: rt.Name, Rank: rt.Rank, Pct: min(100, int(rt.Share*100+0.5))}
 			if g.ByTime {
-				b.Detail = fmtSpan(rt.Seconds)
+				b.Detail = numfmt.Span(rt.Seconds)
 			} else {
 				b.Detail = strconv.Itoa(rt.Count) + " finished"
 			}

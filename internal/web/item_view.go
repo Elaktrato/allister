@@ -17,6 +17,7 @@ import (
 
 	"github.com/allister/allister/internal/covers"
 	"github.com/allister/allister/internal/library"
+	"github.com/allister/allister/internal/numfmt"
 	"github.com/allister/allister/internal/plugin"
 )
 
@@ -366,7 +367,7 @@ func entrySummary(k plugin.KindDef, it *library.Item, e *library.Entry) *entryVi
 	return v
 }
 
-func fmtNum(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
+func fmtNum(f float64) string { return numfmt.Number(f) }
 
 // maxShownSeconds caps a displayed duration at 999:59:59.
 const maxShownSeconds = 999*3600 + 59*60 + 59
@@ -446,15 +447,12 @@ func sourceLink(m plugin.Manifest, d plugin.ItemData) (extLink, bool) {
 }
 
 // fieldText formats a field value by its type (a number with its unit,
-// "37 eps"); href is set for an https url.
+// "37 eps", minutes as "2h 16m"); href is set for an https url.
 func fieldText(fd plugin.FieldDef, v plugin.FieldValue) (text, href string) {
 	switch fd.Type {
 	case plugin.FieldNumber:
 		if v.Num != nil {
-			text = fmtNum(*v.Num)
-			if fd.Unit != "" {
-				text += " " + fd.Unit
-			}
+			text = numfmt.WithUnit(*v.Num, fd.Unit)
 		}
 	case plugin.FieldDate:
 		if v.Date != nil {

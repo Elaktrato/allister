@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/allister/allister/internal/numfmt"
 	"github.com/allister/allister/internal/stats"
 )
 
@@ -61,7 +62,7 @@ type monthChart struct {
 // reviewMonthValue formats a month's value: time, or finished entries.
 func reviewMonthValue(v float64, unit string) string {
 	if unit == stats.MonthsTime {
-		return fmtSpan(v)
+		return numfmt.Span(v)
 	}
 	return strconv.FormatInt(int64(v), 10) + " finished"
 }
@@ -188,7 +189,7 @@ func perWeek(seconds float64, year int, now time.Time) string {
 		days = now.YearDay()
 	}
 	weeks := max(1, days/7)
-	return "about " + fmtSpan(seconds/float64(weeks)) + " a week"
+	return "about " + numfmt.Span(seconds/float64(weeks)) + " a week"
 }
 
 // shareBar is one plugin of the comparison's time bars: Pct is its share of
@@ -212,7 +213,7 @@ func buildShareBars(times []stats.PluginTime, name func(string) string) []shareB
 	}
 	out := make([]shareBar, 0, len(times))
 	for i, pt := range times {
-		out = append(out, shareBar{Name: name(pt.PluginID), Value: fmtSpan(pt.Seconds),
+		out = append(out, shareBar{Name: name(pt.PluginID), Value: numfmt.Span(pt.Seconds),
 			Pct:   int(math.Round(pt.Seconds * 100 / total)),
 			Width: int(math.Round(pt.Seconds * 100 / peak)), Hue: i % reviewHueCount})
 	}

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/allister/allister/internal/library"
+	"github.com/allister/allister/internal/numfmt"
 	"github.com/allister/allister/internal/stats"
 )
 
@@ -223,14 +224,14 @@ func (s *server) goalInputs(ctx context.Context, goals []library.Goal) ([]stats.
 }
 
 // goalProgressText is "<progress> of <target>" in the statistics page's
-// formats: hours as its time ("1h 12m of 2h", whole minutes rounded down, so a
+// formats: hours as a time without days, like the target ("30h 12m of 50h", whole minutes rounded down, so a
 // goal never looks reached before it is), units as its unit numbers and the
 // counts as whole numbers.
 func goalProgressText(g library.Goal, p float64) string {
 	target := strconv.Itoa(g.Target)
 	switch g.Metric {
 	case library.GoalHours:
-		return fmtSpan(p*3600) + " of " + target + "h"
+		return numfmt.Hours(p*3600) + " of " + target + "h"
 	case library.GoalUnits:
 		return fmtNum(p) + " of " + target
 	}

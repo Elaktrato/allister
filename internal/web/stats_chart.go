@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/allister/allister/internal/numfmt"
 	"github.com/allister/allister/internal/stats"
 )
 
@@ -91,8 +92,8 @@ func buildTimeChart(buckets []stats.Bucket) *timeChartView {
 	}
 	offset := chartLeftPad + (slots-len(buckets))*chartSlot/2
 	v := &timeChartView{
-		MaxLabel: buckets[maxAt].Label + " (" + fmtSpan(peak) + ")",
-		Total:    fmtSpan(total),
+		MaxLabel: buckets[maxAt].Label + " (" + numfmt.Span(peak) + ")",
+		Total:    numfmt.Span(total),
 		Width:    chartLeftPad*2 + slots*chartSlot,
 		Height:   chartHeight,
 	}
@@ -115,13 +116,13 @@ func buildTimeChart(buckets []stats.Bucket) *timeChartView {
 			X:     offset + i*chartSlot + (chartSlot-chartBarWidth)/2,
 			Y:     chartBaseline - height,
 			Width: chartBarWidth, Height: height,
-			Title: b.Label + ": " + fmtSpan(b.Seconds),
+			Title: b.Label + ": " + numfmt.Span(b.Seconds),
 		}
 		v.Bars = append(v.Bars, bar)
 		if i%labelStep == 0 {
 			v.Labels = append(v.Labels, chartLabel{X: bar.X + bar.Width/2, Y: chartLabelY, Text: b.Label})
 		}
-		v.Table = append(v.Table, bucketRow{Label: b.Label, Value: fmtSpan(b.Seconds)})
+		v.Table = append(v.Table, bucketRow{Label: b.Label, Value: numfmt.Span(b.Seconds)})
 	}
 	return v
 }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/allister/allister/internal/jobs"
 	"github.com/allister/allister/internal/library"
+	"github.com/allister/allister/internal/numfmt"
 	"github.com/allister/allister/internal/plugin"
 	"github.com/allister/allister/internal/settings"
 )
@@ -497,11 +498,7 @@ func sequelFieldText(fd plugin.FieldDef, v plugin.FieldValue) string {
 		if v.Num == nil {
 			return ""
 		}
-		s := strconv.FormatFloat(*v.Num, 'f', -1, 64)
-		if fd.Unit != "" {
-			s += " " + fd.Unit
-		}
-		return s
+		return numfmt.WithUnit(*v.Num, fd.Unit)
 	case plugin.FieldDate:
 		if v.Date == nil {
 			return ""

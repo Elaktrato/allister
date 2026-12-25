@@ -132,7 +132,7 @@ type FieldDef struct {
 | `Filterable` | The field gets a filter in the list's filter bar and a URL parameter `f.<key>`. Enum: a select, which matches exactly (several values match any of them). Number and date: a from/to range (`f.<key>.from`, `f.<key>.to`, canonical `f.<key>=a..b`). List: matches any of the given values. Text and URL: case-insensitive "contains" (ASCII case folding). |
 | `Sortable` | The field is offered as a sort (`sort=<key>`) for number, date, text, enum and URL fields, and its column heading sorts while the column is shown. On a list field the flag is accepted but has no effect: no sort is offered. |
 | `Required` | A manual entry must have a value. In Edit details the field is required only when the item already has a value stored, so a source that lacks the field never blocks other edits. A backup restore refuses a manual item that is missing one. Items saved from a source may lack it. |
-| `Unit` | A short label (at most 20 characters, single line, no control characters) shown after a number ("37 eps"). Number fields only. |
+| `Unit` | A short label (at most 20 characters, single line, no control characters) shown after a number ("37 eps"). Number fields only. The unit `min` marks a length: whole minutes are shown as days, hours and minutes ("2h 16m", "1d 2h"), while forms keep the plain number of minutes. |
 
 Stored values are typed (a number column, a date column, text, list rows), so ranges and sorts compare correctly. Text values are limited to 20,000 characters, titles to 300, and list fields to 1,000 values. A field's type must not change between versions of a plugin, because existing rows keep their stored type.
 

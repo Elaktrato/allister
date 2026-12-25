@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/allister/allister/internal/importer"
+	"github.com/allister/allister/internal/numfmt"
 	"github.com/allister/allister/internal/plugin"
 )
 
@@ -109,7 +110,7 @@ func formatETA(d time.Duration) string {
 	case mins < 90:
 		return fmt.Sprintf("about %d min", mins)
 	}
-	return fmt.Sprintf("about %.1f h", d.Hours())
+	return "about " + numfmt.Span(float64(mins)*60)
 }
 
 // unmatchedNote explains the unmatched list with the names of the import's
