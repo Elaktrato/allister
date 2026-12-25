@@ -4,7 +4,9 @@ All notable changes to Allister. Versions follow [semantic versioning](https://s
 
 How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - YYYY-MM-DD` section on `main`, run `scripts/release-check.sh vX.Y.Z`, then push an annotated tag (`git tag -a vX.Y.Z -m "Allister vX.Y.Z"`, `git push origin vX.Y.Z`). The Release workflow publishes the image and the GitHub release; its notes list every commit since the previous tag, grouped by Conventional Commit prefix. Details: [docs/ci.md](docs/ci.md#releases).
 
-## Unreleased
+## v0.9.0 - 2026-12-25
+
+Audiobooks, and lengths that read as hours and days. No migrations; the backup format stays 7.
 
 ### Added
 
@@ -13,6 +15,11 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 ### Changed
 
 - **Lengths read as hours and days.** Runtimes, audiobook lengths, time-to-beat estimates and the time totals of Statistics and the year in review show `16h 57m` or `42d 3h` instead of minutes or a large number of hours. Forms still take minutes, and an hours goal stays in hours.
+
+### Upgrading
+
+- **Nothing to do.** Allister starts on the v0.8.0 database as it is, without a migration. Coming from v0.7.0 or older, read the v0.8.0 notes below first.
+- **Going back to v0.8.0** works on the same database: your audiobooks are hidden there and show again after the next upgrade.
 
 ## v0.8.0 - 2026-12-24
 
