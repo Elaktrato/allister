@@ -1,0 +1,18 @@
+{{/* The colour rotation and card glows shared by the year in review and the
+     goals. A page that uses review_glow includes glow_defs once. */}}
+{{/* the glows behind the cards: one radial gradient per hue of the rotation;
+     the stops take currentColor from the gradient's theme class */}}
+{{define "glow_defs"}}<svg aria-hidden="true" focusable="false" class="absolute h-0 w-0 overflow-hidden">
+  <defs>
+    <radialGradient id="review-glow-0" cx="1" cy="0" r="1.1" class="text-indigo-400"><stop offset="0" stop-color="currentColor" stop-opacity="0.32"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></radialGradient>
+    <radialGradient id="review-glow-1" cx="1" cy="0" r="1.1" class="text-emerald-400"><stop offset="0" stop-color="currentColor" stop-opacity="0.28"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></radialGradient>
+    <radialGradient id="review-glow-2" cx="1" cy="0" r="1.1" class="text-sky-300"><stop offset="0" stop-color="currentColor" stop-opacity="0.28"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></radialGradient>
+    <radialGradient id="review-glow-3" cx="1" cy="0" r="1.1" class="text-amber-300"><stop offset="0" stop-color="currentColor" stop-opacity="0.26"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></radialGradient>
+  </defs>
+</svg>{{end}}
+
+{{/* a colour of the rotation as a theme class (Hue 0-3) */}}
+{{define "review_hue"}}{{if eq . 1}}text-emerald-400{{else if eq . 2}}text-sky-300{{else if eq . 3}}text-amber-300{{else}}text-indigo-400{{end}}{{end}}
+
+{{/* the glow of a card (the hue's gradient), behind its content */}}
+{{define "review_glow"}}<svg aria-hidden="true" focusable="false" viewBox="0 0 100 100" preserveAspectRatio="none" class="pointer-events-none absolute inset-0 h-full w-full"><rect width="100" height="100" fill="url(#review-glow-{{.}})"/></svg>{{end}}

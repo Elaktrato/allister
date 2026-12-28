@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/allister/allister/internal/library"
 	"github.com/allister/allister/internal/plugin"
 	"github.com/allister/allister/internal/plugin/plugintest"
 )
@@ -203,6 +204,10 @@ func TestIconNamesExistInThePinnedFont(t *testing.T) {
 		"Href":      "only compared against literals (settings vs the rest)",
 		"Sort":      "only compared against literals (ascending or descending)",
 		"DirIcon":   "the two arrow icons, literal values in filters.go (must-find list)",
+		"Goal":      "a goal's scope icon (goalScopeLook) and whether it is reached, both checked below",
+		"Reached":   "only a condition (goal_tiles)",
+		"List":      "only a condition (the goals page's clock)",
+		"Closed":    "only a condition (the goals page's clock)",
 	}
 	for field, file := range dataFields {
 		if covered[field] == "" {
@@ -213,6 +218,16 @@ func TestIconNamesExistInThePinnedFont(t *testing.T) {
 		m := p.Manifest()
 		if m.Icon != "" && !names[m.Icon] {
 			t.Errorf("plugin %s: icon %q is not in the pinned font", m.ID, m.Icon)
+		}
+	}
+	goalIcons := []string{"all_inclusive"} // goalScopeLook's literal
+	for _, metric := range []string{library.GoalFinished, library.GoalHours, library.GoalUnits, library.GoalBacklog} {
+		_, icon, _, _ := goalMetricTile(metric)
+		goalIcons = append(goalIcons, icon)
+	}
+	for _, name := range append(goalIcons, "flag") { // and the sidebar's Goals row
+		if !names[name] {
+			t.Errorf("goal icon %q is not in the pinned font", name)
 		}
 	}
 	// the name list is test data only: never embedded or served

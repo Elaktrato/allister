@@ -109,3 +109,34 @@ func TestGoalBacklog(t *testing.T) {
 	check("m", 1, 1, true)
 	check("", 3, 3, true)
 }
+
+// TestGoalEntries: the entries behind a goal's number, newest finish first
+// and each item once.
+func TestGoalEntries(t *testing.T) {
+	in := reviewInputs()
+	for _, metric := range []string{library.GoalFinished, library.GoalBacklog} {
+		g := goal("", metric, 1)
+		n, _ := stats.GoalProgress(g, in, 2025, time.UTC)
+		if rows := stats.GoalEntries(g, in, 2025, nil); float64(len(rows)) != n {
+			t.Errorf("%s: %d entries for %v", metric, len(rows), n)
+		}
+	}
+	for _, metric := range []string{library.GoalFinished, library.GoalHours, library.GoalUnits} {
+		seen := map[int64]bool{}
+		var last time.Time
+		rows := stats.GoalEntries(goal("", metric, 1), in, 2025, time.UTC)
+		if len(rows) == 0 {
+			t.Errorf("%s: no entries", metric)
+		}
+		for i, r := range rows {
+			on := *r.Entry.FinishedOn
+			if on.Year() != 2025 || seen[r.Item.ID] || (i > 0 && on.After(last)) {
+				t.Errorf("%s: entry %d (item %d, %s) out of place", metric, i, r.Item.ID, on)
+			}
+			seen[r.Item.ID], last = true, on
+		}
+	}
+	if rows := stats.GoalEntries(goal("other", library.GoalFinished, 1), in, 2025, time.UTC); len(rows) != 0 {
+		t.Errorf("another scope: %d entries", len(rows))
+	}
+}

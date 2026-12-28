@@ -198,7 +198,7 @@ type navItem struct {
 }
 
 // navView is the sidebar: one row per enabled plugin, the Lists group (the
-// overview, each custom list and "New list"), Statistics, Calendar and
+// overview, each custom list and "New list"), Statistics, Goals, Calendar and
 // Settings at the bottom.
 type navView struct {
 	Home     navItem // the home page; Label "" while no plugin is enabled
@@ -207,6 +207,7 @@ type navView struct {
 	MyLists  []navItem
 	NewList  navItem
 	Stats    navItem
+	Goals    navItem
 	Calendar navItem
 	Settings navItem
 	// LogOut offers the Log out button: password mode with a session.
@@ -222,7 +223,7 @@ func (v navView) Current() string {
 	rows := append([]navItem{v.Home}, v.Items...)
 	rows = append(rows, v.Lists)
 	rows = append(rows, v.MyLists...)
-	rows = append(rows, v.Stats, v.Calendar, v.Settings)
+	rows = append(rows, v.Stats, v.Goals, v.Calendar, v.Settings)
 	for _, r := range rows {
 		if r.Active {
 			return r.Label
@@ -278,6 +279,7 @@ func (s *server) navItems(r *http.Request) navView {
 		v.MyLists = append(v.MyLists, navItem{Label: ls.Name, Href: href, Icon: "list", Active: underPrefix(r.URL.Path, href), Sub: true})
 	}
 	v.Stats = navItem{Label: "Statistics", Href: "/stats", Icon: "bar_chart", Active: underPrefix(r.URL.Path, "/stats")}
+	v.Goals = navItem{Label: "Goals", Href: "/goals", Icon: "flag", Active: underPrefix(r.URL.Path, "/goals")}
 	v.Calendar = navItem{Label: "Calendar", Href: "/calendar", Active: underPrefix(r.URL.Path, "/calendar")}
 	v.Settings = navItem{Label: "Settings", Href: "/settings", Active: underPrefix(r.URL.Path, "/settings")}
 	v.LogOut = hasSession(r)

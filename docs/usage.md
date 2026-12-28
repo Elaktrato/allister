@@ -150,7 +150,7 @@ The SVG file loads nothing: the bundled Inter font and the covers stored locally
 
 ## Goals
 
-`/goals` lists the goals of one year (`?year=`, default the current year) with a progress bar each, and holds the form to add one. `?edit={id}` fills the form with that goal. A goal is a whole target (1 to 1,000,000) for one calendar year, an optional label (up to 80 characters) and a **scope** and **metric**:
+**Goals** in the menu (`/goals`) shows the goals of one year (`?year=`, default the current year, or the next one while only that has goals) as cards: a progress ring with a notch for today, whether you are ahead of, on or behind an even pace through the year (less than one whole entry, unit or hour off is on pace), what is left, and the covers of up to five entries that counted last. Below is the form to add one: pick what it is about, what counts and the target; with JavaScript it suggests targets and says what the target means per week or month. `?edit={id}` fills the form with that goal. Goals can be set for the current year or later: a year that is over keeps its goals on show, and they can be deleted but no longer changed or moved. A goal is a whole target (1 to 1,000,000) for one calendar year, an optional label (up to 80 characters) and a **scope** and **metric**:
 
 | Metric | Counts | Offered for |
 |---|---|---|
@@ -161,7 +161,7 @@ The SVG file loads nothing: the bundled Inter font and the covers stored locally
 
 The scope is everything or one enabled plugin. Progress uses the Statistics page's rules for the year, so a goal's number equals what Statistics shows for that period. **Backlog**: only the first run of an entry counts (a repeat run never does, the entry was completed before), the entry must have been added before 1 January of the year (in your time zone) and its first run must not have been started before 1 January. The added time is the earlier of when the entry and its item were added to the library, so entries from before runs existed count from when they first appeared; imported entries count from their import date. Several goals with the same year, scope and metric are allowed. A goal without a label is titled by its target and metric, with the plugin's unit labels as it writes them (its singular for a target of 1). Editing a goal whose scope no longer offers its metric keeps that choice selected, marked "(not available)", so saving never changes it silently; the save is refused until another one is chosen. A goal of a plugin that is disabled or no longer installed is kept (and backed up) but hidden everywhere until the plugin is back.
 
-The home page shows the current year's goals (hidden when there are none) with a link to `/goals`, and the Statistics page shows the goals of the selected year when the period is exactly one calendar year (only the selected plugin's when one is selected), with a link to edit them. A goal reached shows as done. A library over the statistics row cap lists the goals without progress.
+The home page shows the same year's goals at the top (hidden when there are none) with a link to `/goals`, and the Statistics page shows the goals of the selected year when the period is exactly one calendar year (only the selected plugin's when one is selected), with a link to edit them. A goal reached shows as done. A library over the statistics row cap lists the goals without progress.
 
 ## Series
 
@@ -465,8 +465,8 @@ The universal backup includes your settings and your uploaded fonts. A restore s
 | `/stats` | The Statistics page with its filters (see [Statistics](#statistics)) |
 | `GET /review/{year}` | The year in review (see [Year in review](#year-in-review)); a future year is a 404 |
 | `GET /review/{year}/share/{name}.svg` | A share card as a self-contained SVG (`all`, a plugin id, or `<plugin>.<kind>`; `scheme=light` for the System preset's light palette; see [Share cards](#share-cards)) |
-| `GET /goals` | The goals of `year` (default the current year) with the goal form; `edit=<id>` fills the form (see [Goals](#goals)) |
-| `POST /goals` | Create a goal, or with `id` replace one: `year`, `what` (`<metric>:<plugin>`, an empty plugin for everything), `target`, `label`. Answers 303 to the goal's year, or 422 with the form again |
+| `GET /goals` | The goals of `year` (default the current year, or the next while only that has goals) with the goal form; `edit=<id>` fills the form (a goal of a past year answers 303 to its year; see [Goals](#goals)) |
+| `POST /goals` | Create a goal, or with `id` replace one: `year` (the current one or later), `scope` (a plugin, empty for everything) with `metric.<scope>`, or both as `what` (`<metric>:<plugin>`), `target`, `label`. Answers 303 to the goal's year, or 422 with the form again |
 | `POST /goals/{id}/delete` | Delete a goal, then 303 to its year |
 | `/version` | The build's version as JSON: `version` (tag or `dev`), `commit`, `date` (build time) and `go` |
 

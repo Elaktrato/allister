@@ -10,6 +10,12 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 
 - **The calendar link is on the calendar page.** "Subscribe in a calendar app" shows the link for Thunderbird and other calendar apps with a Copy button, in every access mode. Until now it was only on Settings > Security, and Open mode did not show it at all.
 
+### Changed
+
+- **Goals have their own menu entry** next to Statistics and Settings, and a new look: a card per goal with a progress ring, whether you are ahead of or behind pace, what is left and the covers of what counted last. Setting one is a matter of picking tiles, with suggested targets.
+- **Goals on the home page** moved to the top, as rings. Goals set for next year show there and under Goals before the year starts, while the current year has none.
+- **Goals of past years are closed.** Goals can be set for the current year or later; those of a year that is over stay visible and can be deleted, but no longer changed.
+
 ## v0.9.0 - 2026-12-25
 
 Audiobooks, and lengths that read as hours and days. No migrations; the backup format stays 7.

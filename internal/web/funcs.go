@@ -43,6 +43,8 @@ var templateFuncs = template.FuncMap{
 	"fold": foldText,
 	// widthClass is a bar's width class (w-pct-0 to w-pct-100).
 	"widthClass": widthClass,
+	// goalCard pairs a goal with its list's year (goal_ring, goal_card).
+	"goalCard": func(g goalView, l goalList) goalCard { return goalCard{Goal: g, Mark: l.Clock.Mark, Closed: l.Closed} },
 }
 
 func langLabel(tag string) string {
