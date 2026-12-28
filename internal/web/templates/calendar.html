@@ -1,7 +1,25 @@
 {{define "title"}}Calendar - Allister{{end}}
 {{define "content"}}
 <h1 class="mb-5 text-3xl font-semibold">Calendar</h1>
+{{template "calendar_feed" .}}
 {{template "calendar_grid" .}}
+{{end}}
+
+{{/* the link for calendar apps, outside the grid so its swaps keep it open;
+     hx-history="false": the link can be private, and htmx keeps its page
+     snapshots in localStorage */}}
+{{define "calendar_feed"}}
+<details class="group mb-5 text-sm" hx-history="false">
+  <summary class="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-md border border-slate-700 px-2.5 py-1 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 group-open:bg-slate-800 [&::-webkit-details-marker]:hidden">Subscribe in a calendar app</summary>
+  <div class="mt-3 max-w-2xl rounded-lg border border-slate-800 bg-slate-900 p-4">
+    <p class="mb-3 text-slate-300">Add this link in Thunderbird or any other calendar app that subscribes to a calendar by its address. The device must be able to reach Allister at this address.</p>
+    <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
+      <input id="calendar-link" type="text" readonly value="{{.FeedURL}}" aria-label="Calendar link" class="w-full min-w-0 rounded-md border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-slate-200 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+      <button type="button" data-copy="calendar-link" data-copied-label="Copied" class="shrink-0 rounded-md border border-slate-700 px-3 py-2 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Copy</button>
+    </div>
+    {{if .FeedPrivate}}<p class="mt-3 text-slate-400">Anyone who has this link can read your release calendar, so keep it private. You can replace it in <a href="/settings/security#calendar" class="text-indigo-300 hover:underline">Settings &gt; Security</a>.</p>{{end}}
+  </div>
+</details>
 {{end}}
 
 {{/* the month or week grid; htmx links and the plugin select replace this
