@@ -44,12 +44,12 @@ func TestSidebarOneRowPerEnabledPluginWithIcons(t *testing.T) {
 	e := newEnvWith(t, withPlugins(book, plugintest.TVPlugin()))
 	body := e.get("/settings").Body.String()
 	nav := mainNav(t, body)
-	if strings.Count(nav, "<a ") != 9 {
-		t.Fatalf("want Home, 3 plugin rows, Lists, New list, Statistics, Calendar and Settings: %s", nav)
+	if strings.Count(nav, "<a ") != 10 {
+		t.Fatalf("want Home, 3 plugin rows, Lists, New list, Statistics, Goals, Calendar and Settings: %s", nav)
 	}
-	// manifest (registration) order, the Lists group, Statistics, Calendar and Settings last
+	// manifest (registration) order, the Lists group, Statistics, Goals, Calendar and Settings last
 	last := -1
-	for _, href := range []string{"/", "/anime", "/book", "/tv", "/lists", "/lists#new-list", "/stats", "/calendar", "/settings"} {
+	for _, href := range []string{"/", "/anime", "/book", "/tv", "/lists", "/lists#new-list", "/stats", "/goals", "/calendar", "/settings"} {
 		i := strings.Index(nav, `href="`+href+`"`)
 		if i < last {
 			t.Errorf("%s out of order in %s", href, nav)
@@ -59,7 +59,7 @@ func TestSidebarOneRowPerEnabledPluginWithIcons(t *testing.T) {
 	for _, r := range []struct{ href, icon, label string }{
 		{"/", "home", "Home"}, {"/anime", "live_tv", "Anime"}, {"/book", "menu_book", "Books"}, {"/tv", "category", "Shows"},
 		{"/lists", "list_alt", "Lists"}, {"/lists#new-list", "playlist_add", "New list"},
-		{"/stats", "bar_chart", "Statistics"}, {"/calendar", "calendar_month", "Calendar"}, {"/settings", "settings", "Settings"},
+		{"/stats", "bar_chart", "Statistics"}, {"/goals", "flag", "Goals"}, {"/calendar", "calendar_month", "Calendar"}, {"/settings", "settings", "Settings"},
 	} {
 		row := navRow(t, nav, r.href)
 		mustIcon(t, row, r.icon)
@@ -102,7 +102,7 @@ func TestAriaCurrentExactlyOncePerPage(t *testing.T) {
 		{"/anime", "/anime"}, {"/anime?status=active", "/anime"}, {"/anime?q=death&f.type=TV", "/anime"},
 		{"/anime/anilist/1535", "/anime"}, {"/anime/search", "/anime"}, {"/book", "/book"},
 		{"/list/" + idStr(id) + "/edit", "/anime"}, {e.personPath(t, "c1"), "/anime"},
-		{"/stats", "/stats"},
+		{"/stats", "/stats"}, {"/goals", "/goals"},
 		{"/settings", "/settings"}, {"/settings/plugins", "/settings"}, {"/settings/backup", "/settings"},
 	} {
 		rec := e.get(p.path)

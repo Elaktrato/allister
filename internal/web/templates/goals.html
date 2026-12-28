@@ -1,40 +1,110 @@
-{{/* The goals page: one year's goals with their progress, and the form that
-     adds a goal or edits one (?edit=). */}}
+{{/* The goals page: one year's goals as cards with progress rings, and the
+     form that adds a goal or edits one (?edit=). A year that is over has no
+     form. */}}
 {{define "title"}}Goals {{.Year}} - Allister{{end}}
 {{define "content"}}
-<div class="max-w-3xl space-y-6">
-  <div>
-    <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-      <h1 class="text-3xl font-semibold">Goals {{.Year}}</h1>
-      <span class="ml-auto flex gap-3 text-sm">
-        {{with .PrevURL}}<a href="{{.}}" class="text-indigo-300 hover:underline">Previous year</a>{{end}}
-        {{with .NextURL}}<a href="{{.}}" class="text-indigo-300 hover:underline">Next year</a>{{end}}
-        <a href="/stats" class="text-indigo-300 hover:underline">Statistics</a>
-      </span>
-    </div>
-    <p class="mt-1 text-sm text-slate-400">A target for one calendar year. Progress uses the same rules as the statistics page: entries count in the year they were finished. The backlog counts entries added before 1 January whose first run was finished in the year and not started before 1 January.</p>
+{{template "glow_defs"}}
+<div class="max-w-6xl space-y-6">
+  <div class="flex flex-wrap items-center gap-x-4 gap-y-3">
+    <h1 class="text-3xl font-semibold">Goals {{.Year}}</h1>
+    <nav aria-label="Years" class="flex items-center gap-1 text-sm">
+      {{with .PrevURL}}<a href="{{.}}" title="Previous year" class="flex h-9 w-9 items-center justify-center rounded-md border border-slate-700 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon" aria-hidden="true">chevron_left</span><span class="sr-only">Previous year</span></a>{{end}}
+      {{with .NextURL}}<a href="{{.}}" title="Next year" class="flex h-9 w-9 items-center justify-center rounded-md border border-slate-700 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon" aria-hidden="true">chevron_right</span><span class="sr-only">Next year</span></a>{{end}}
+    </nav>
+    {{if and .List.Goals (not .List.Closed)}}<a href="#goal-form" class="ml-auto flex items-center gap-1.5 rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium hover:bg-indigo-500"><span class="icon text-[1.1rem]" aria-hidden="true">add</span>New goal</a>{{end}}
   </div>
-  {{if .List.Goals}}{{template "goal_list" .List}}{{else}}<p class="text-sm text-slate-400">No goals for {{.Year}} yet.</p>{{end}}
-  <section id="goal-form" aria-labelledby="goal-form-title" class="space-y-2">
-    <h2 id="goal-form-title" class="text-lg font-semibold">{{if .EditID}}Edit goal{{else}}New goal{{end}}</h2>
-    {{if .Error}}<div class="rounded border border-amber-700 bg-amber-950 p-3 text-amber-200" role="alert"><p>{{.Error}}</p></div>{{end}}
-    <form method="post" action="/goals" class="flex flex-wrap items-end gap-4 rounded-lg border border-slate-800 bg-slate-900 p-4 text-sm">
-      {{if .EditID}}<input type="hidden" name="id" value="{{.EditID}}">{{end}}
-      <label class="flex flex-col gap-1"><span class="text-slate-400">Year</span>
-        <input type="number" name="year" value="{{.FormYear}}" min="1" max="9999" step="1" required class="w-24 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
-      <label class="flex flex-col gap-1"><span class="text-slate-400">Goal</span>
-        <select name="what" required class="rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
-          {{range .Groups}}<optgroup label="{{.Label}}">{{range .Choices}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</optgroup>{{end}}
-        </select></label>
-      <label class="flex flex-col gap-1"><span class="text-slate-400">Target</span>
-        <input type="number" name="target" value="{{.Target}}" min="1" max="1000000" step="1" required class="w-28 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
-      <label class="flex min-w-0 flex-1 flex-col gap-1"><span class="text-slate-400">Label (optional)</span>
-        <input type="text" name="label" value="{{.FormLabel}}" maxlength="80" autocomplete="off" class="rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
-      <span class="flex items-center gap-3">
-        <button type="submit" class="rounded bg-indigo-600 px-4 py-2 font-medium hover:bg-indigo-500">{{if .EditID}}Save{{else}}Add goal{{end}}</button>
-        {{if .EditID}}<a href="{{.CancelURL}}" class="text-indigo-300 hover:underline">Cancel</a>{{end}}
-      </span>
-    </form>
+
+  {{if .List.Goals}}
+  {{if .List.TooMany}}{{template "goal_too_many"}}{{else}}
+  <section aria-label="The year so far" class="relative overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:p-6">
+    {{template "review_glow" 0}}
+    <div class="relative flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+      <p class="flex flex-wrap items-baseline gap-x-2"><span class="text-4xl font-bold tracking-tight text-white" data-goals-reached>{{if not .List.Clock.Upcoming}}{{.List.Reached}} of {{end}}{{len .List.Goals}}</span><span class="text-slate-300">{{if eq (len .List.Goals) 1}}goal{{else}}goals{{end}} {{if .List.Clock.Upcoming}}set for {{.Year}}{{else}}reached{{end}}</span></p>
+      <p class="flex items-center gap-1.5 text-sm text-slate-300"><span class="icon text-[1.1rem] text-indigo-400" aria-hidden="true">{{if .List.Closed}}event_available{{else}}hourglass_top{{end}}</span>{{.List.Clock.Text}}</p>
+    </div>
+    {{if not .List.Clock.Upcoming}}
+    <div class="relative mt-4" aria-hidden="true">
+      <div class="h-2.5 overflow-hidden rounded-full bg-slate-800"><div class="h-full {{widthClass .List.Pct}} rounded-full bg-indigo-500"></div></div>
+    </div>
+    <p class="relative mt-2 text-sm text-slate-400">{{.List.Pct}}% of the way on average{{if ge .List.Clock.Mark 0}}, with {{.List.Clock.Mark}}% of the year gone. The notch on each ring marks today{{end}}.</p>
+    {{end}}
   </section>
+  {{end}}
+  <ul class="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
+    {{range .List.Goals}}{{template "goal_card" (goalCard . $.List)}}{{end}}
+  </ul>
+  {{else}}
+  <section class="relative overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 p-6 text-center sm:p-8">
+    {{template "review_glow" 0}}
+    <span class="icon relative text-[3rem] text-indigo-400" aria-hidden="true">flag</span>
+    <p class="relative mt-2 text-xl font-semibold text-slate-100">No goals for {{.Year}} yet.</p>
+    <p class="relative mt-1 text-sm text-slate-400">{{if .List.Closed}}{{.Year}} is over, so goals can no longer be set for it.{{else}}Pick one below and watch its ring fill up as you finish things.{{end}}</p>
+  </section>
+  {{end}}
+
+  {{if .List.Closed}}
+  {{if .List.Goals}}<p class="text-sm text-slate-400">{{.Year}} is over, so its goals can no longer be changed.</p>{{end}}
+  {{else}}{{template "goal_form" .}}{{end}}
+
+  <details class="text-sm text-slate-400">
+    <summary class="cursor-pointer hover:text-slate-100">How goals are counted</summary>
+    <p class="mt-2 max-w-3xl">Progress uses the same rules as <a href="/stats" class="text-indigo-300 underline">Statistics</a>: entries count in the year they were finished. The backlog counts entries added before 1 January whose first run was finished in the year and not started before 1 January.</p>
+  </details>
 </div>
+{{end}}
+
+{{/* The form: year, scope tiles, the metric tiles of the chosen scope (each
+     scope has its own radio group; input.css shows the chosen one's), the
+     target with suggestions (app.js) and a name. */}}
+{{define "goal_form"}}
+<section id="goal-form" aria-labelledby="goal-form-title" class="scroll-mt-20">
+  <form method="post" action="/goals" data-goal-form class="space-y-6 rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:p-6">
+    <div class="flex flex-wrap items-center gap-3">
+      <h2 id="goal-form-title" class="text-xl font-semibold">{{if .EditID}}Edit goal{{else}}New goal{{end}}</h2>
+      <fieldset class="ml-auto">
+        <legend class="sr-only">Year</legend>
+        <div class="flex gap-1 rounded-lg bg-slate-950 p-1 text-sm">
+          {{range .Years}}<label class="cursor-pointer"><input type="radio" name="year" value="{{.Year}}" data-days="{{.Days}}"{{if .Selected}} checked{{end}} class="peer sr-only"><span class="block rounded-md px-3 py-1.5 font-medium text-slate-400 peer-checked:bg-slate-800 peer-checked:text-slate-100 peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-500">{{.Year}}</span></label>{{end}}
+        </div>
+      </fieldset>
+    </div>
+    {{if .EditID}}<input type="hidden" name="id" value="{{.EditID}}">{{end}}
+    {{if .Error}}<div class="rounded border border-amber-700 bg-amber-950 p-3 text-amber-200" role="alert"><p>{{.Error}}</p></div>{{end}}
+    <fieldset>
+      <legend class="mb-2 text-sm font-medium text-slate-300">What is it about?</legend>
+      <div class="goal-scopes grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+        {{range .Groups}}{{$group := .}}
+        <div class="goal-scope" data-scope="{{.PluginID}}">
+          <label class="goal-tile flex cursor-pointer items-center gap-3 rounded-xl border border-slate-700 bg-slate-950 p-3 hover:border-slate-600"><input type="radio" name="scope" value="{{.PluginID}}"{{if .Selected}} checked{{end}} class="sr-only"><span class="icon text-[1.5rem] {{template "review_hue" .Hue}}" aria-hidden="true">{{.Icon}}</span><span class="min-w-0 truncate font-medium text-slate-100">{{.Label}}</span></label>
+          <fieldset class="goal-metrics mt-4">
+            <legend class="mb-2 text-sm font-medium text-slate-300">What should count?<span class="sr-only"> ({{.Label}})</span></legend>
+            <div class="grid gap-2 sm:grid-cols-2">
+              {{range .Choices}}<label class="goal-tile flex cursor-pointer items-start gap-3 rounded-xl border border-slate-700 bg-slate-950 p-3 hover:border-slate-600"><input type="radio" name="metric.{{$group.PluginID}}" value="{{.Value}}" data-picks="{{.Picks}}" data-unit="{{.Unit}}"{{if .Selected}} checked{{end}} class="sr-only"><span class="icon mt-0.5 text-slate-400" aria-hidden="true">{{.Icon}}</span><span class="min-w-0"><span class="block font-medium text-slate-100">{{.Label}}</span><span class="block text-sm text-slate-400">{{.Hint}}</span></span></label>
+              {{end}}
+            </div>
+          </fieldset>
+        </div>
+        {{end}}
+      </div>
+    </fieldset>
+    <div class="grid gap-6 md:grid-cols-2">
+      <div>
+        <label for="goal-target" class="mb-2 block text-sm font-medium text-slate-300">How many?</label>
+        <div class="flex flex-wrap items-center gap-2">
+          <input id="goal-target" type="number" name="target" value="{{.Target}}" min="1" max="1000000" step="1" required inputmode="numeric" class="w-32 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-2xl font-bold tabular-nums focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+          <span data-goal-picks hidden><span class="flex flex-wrap gap-2"><button type="button" data-goal-pick class="rounded-full border border-slate-700 px-3 py-1.5 text-sm tabular-nums text-slate-300 hover:border-slate-600 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"></button><button type="button" data-goal-pick class="rounded-full border border-slate-700 px-3 py-1.5 text-sm tabular-nums text-slate-300 hover:border-slate-600 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"></button><button type="button" data-goal-pick class="rounded-full border border-slate-700 px-3 py-1.5 text-sm tabular-nums text-slate-300 hover:border-slate-600 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"></button><button type="button" data-goal-pick class="rounded-full border border-slate-700 px-3 py-1.5 text-sm tabular-nums text-slate-300 hover:border-slate-600 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"></button><button type="button" data-goal-pick class="rounded-full border border-slate-700 px-3 py-1.5 text-sm tabular-nums text-slate-300 hover:border-slate-600 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"></button></span></span>
+        </div>
+        <p data-goal-hint aria-live="polite" class="mt-2 min-h-5 text-sm text-indigo-300"></p>
+      </div>
+      <div>
+        <label for="goal-label" class="mb-2 block text-sm font-medium text-slate-300">Name it (optional)</label>
+        <input id="goal-label" type="text" name="label" value="{{.FormLabel}}" maxlength="80" autocomplete="off" class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+      </div>
+    </div>
+    <div class="flex items-center gap-4">
+      <button type="submit" class="rounded-md bg-indigo-600 px-5 py-2.5 font-medium hover:bg-indigo-500">{{if .EditID}}Save goal{{else}}Add goal{{end}}</button>
+      {{if .EditID}}<a href="{{.CancelURL}}" class="text-indigo-300 hover:underline">Cancel</a>{{end}}
+    </div>
+  </form>
+</section>
 {{end}}

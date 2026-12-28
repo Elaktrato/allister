@@ -122,6 +122,43 @@
     }
   }
 
+  /* The goal form (goals.html): each scope holds its tile and its metric
+     tiles. Only the chosen scope's metrics show, below all scope tiles and
+     across the whole width, so no script is needed. */
+  .goal-scope {
+    display: contents;
+  }
+  .goal-metrics {
+    display: none;
+    order: 1;
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+  .goal-scope:has(> .goal-tile > input:checked) > .goal-metrics {
+    display: block;
+  }
+  /* the radio itself is visually hidden (sr-only), its tile shows the state */
+  .goal-tile {
+    position: relative;
+  }
+  .goal-tile:has(> input:checked) {
+    border-color: rgb(var(--al-accent));
+    background-color: rgb(var(--al-accent) / 0.16);
+  }
+  .goal-tile:has(> input:focus-visible) {
+    outline: 2px solid rgb(var(--al-focus));
+    outline-offset: 2px;
+  }
+  /* a goal's ring fills up when the page opens */
+  .goal-ring {
+    animation: goal-ring 0.9s ease-out;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .goal-ring {
+      animation: none;
+    }
+  }
+
   /* A spoiler is hidden until clicked (app.js toggles .revealed): the text
      takes the colour of its own background. */
   .spoiler {
@@ -183,6 +220,12 @@
     font-feature-settings: "liga";
     -webkit-font-smoothing: antialiased;
     user-select: none;
+  }
+}
+
+@keyframes goal-ring {
+  from {
+    stroke-dasharray: 0 100;
   }
 }
 

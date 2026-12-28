@@ -438,6 +438,55 @@
     img.src = src;
   });
 
+  // The goal form (progressive enhancement; it works without): suggested
+  // targets for the chosen metric fill the target field, and a line says what
+  // the target means over the days left of the chosen year.
+  function goalSync(form) {
+    var scope = form.querySelector('input[name="scope"]:checked');
+    var metric = scope && scope.closest("[data-scope]").querySelector("input[data-picks]:checked");
+    var year = form.querySelector('input[name="year"]:checked');
+    if (!metric || !year) {
+      return;
+    }
+    var picks = metric.getAttribute("data-picks").split(",");
+    form.querySelectorAll("[data-goal-pick]").forEach(function (button, i) {
+      button.textContent = picks[i] || "";
+      button.hidden = !picks[i];
+    });
+    form.querySelector("[data-goal-picks]").hidden = false;
+    var target = Number(form.elements.target.value);
+    var days = Number(year.getAttribute("data-days"));
+    var unit = metric.getAttribute("data-unit");
+    var text = "";
+    if (target >= 1 && days > 0) {
+      var monthly = target / (days / 30.4);
+      var weekly = target / (days / 7);
+      if (days < 31) {
+        text = target + unit + " in " + days + (days === 1 ? " day" : " days");
+      } else if (weekly >= 2) {
+        text = "About " + Math.round(weekly) + unit + " a week";
+      } else if (monthly >= 1.5) {
+        text = "About " + Math.round(monthly) + unit + " a month";
+      } else {
+        text = "About 1" + unit + " every " + Math.round(days / target) + " days";
+      }
+    }
+    form.querySelector("[data-goal-hint]").textContent = text;
+  }
+  document.querySelectorAll("[data-goal-form]").forEach(function (form) {
+    form.addEventListener("input", function () {
+      goalSync(form);
+    });
+    form.addEventListener("click", function (event) {
+      var pick = event.target.closest("[data-goal-pick]");
+      if (pick) {
+        form.elements.target.value = pick.textContent;
+        goalSync(form);
+      }
+    });
+    goalSync(form);
+  });
+
   // The navigation menu (nav.html): below lg a <details> panel that opens
   // without JavaScript; here Escape or a click outside closes it, and a page
   // restored from the back/forward cache comes back closed. On large screens

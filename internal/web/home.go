@@ -1,9 +1,9 @@
 package web
 
 // The home page, GET /: one page across every enabled plugin with five
-// sections, each hidden when empty: Up next (active entries as list
+// sections, each hidden when empty: the year's goals (goalsYear), Up next (active entries as list
 // cards naming the next unit and the releases aired beyond progress), Coming up (the next 7 days of stored releases, the calendar's
-// data), Series in progress, Recently updated and the current year's goals. Every section is assembled
+// data), Series in progress and Recently updated. Every section is assembled
 // from bounded per-kind queries merged in Go; rows, cards, +1, status labels
 // and URLs come from the list's own builders.
 
@@ -37,7 +37,7 @@ type homeView struct {
 	Series      []homeSeries
 	Recent      []homeRecent
 	CalendarURL string
-	Goals       goalList // the current year's goals
+	Goals       goalList // the goals of goalsYear
 }
 
 type homeLink struct{ Label, Href string }

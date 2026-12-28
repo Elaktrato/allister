@@ -88,7 +88,7 @@ func TestGoalsPageCRUD(t *testing.T) {
 
 	// edit: the form is filled in, the post replaces the goal
 	edit := e.get("/goals?year=2026&edit=" + strconv.FormatInt(ids[0], 10)).Body.String()
-	mustContain(t, edit, `name="id" value="`+strconv.FormatInt(ids[0], 10)+`"`, `value="Five things"`, `value="finished:" selected`)
+	mustContain(t, edit, `name="id" value="`+strconv.FormatInt(ids[0], 10)+`"`, `value="Five things"`, `name="scope" value="" checked`, `name="metric." value="finished" data-picks="5,10,12,24,52" data-unit="" checked`)
 	rec = e.postGoal(url.Values{"id": {strconv.FormatInt(ids[0], 10)}, "year": {"2027"}, "what": {"units:book"}, "target": {"300"}, "label": {""}})
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/goals?year=2027" {
 		t.Fatalf("edit: %d %q %s", rec.Code, rec.Header().Get("Location"), rec.Body.String())
@@ -170,9 +170,10 @@ func TestGoalsPageRefusals(t *testing.T) {
 func TestGoalsPageChoices(t *testing.T) {
 	e := goalsEnv(t)
 	b := e.get("/goals").Body.String()
-	mustContain(t, b, `value="finished:"`, `value="hours:"`, `value="backlog:"`,
-		`value="units:book"`, `value="hours:anime"`, `value="units:anime"`, `value="units:tv"`, `<optgroup label="Books">`)
-	mustNotContain(t, b, `value="units:"`, `value="hours:book"`, `value="hours:tv"`)
+	mustContain(t, b, `name="metric." value="finished"`, `name="metric." value="hours"`, `name="metric." value="backlog"`,
+		`name="metric.book" value="units"`, `name="metric.anime" value="hours"`, `name="metric.anime" value="units"`, `name="metric.tv" value="units"`,
+		`name="scope" value="book"`, "What should count?")
+	mustNotContain(t, b, `name="metric." value="units"`, `name="metric.book" value="hours"`, `name="metric.tv" value="hours"`)
 }
 
 func TestGoalProgressOnHomeAndStats(t *testing.T) {
@@ -238,7 +239,6 @@ func TestGoalProgressOnHomeAndStats(t *testing.T) {
 	}
 	mustNotContain(t, e.get("/stats").Body.String(), "data-goal=")
 	mustNotContain(t, e.get("/stats?period=custom&from=2026-01-01&to=2026-06-30").Body.String(), "data-goal=")
-	mustContain(t, e.get("/stats").Body.String(), `href="/goals"`)
 }
 
 // TestHomeGoalsUseConfiguredZone: the home page's year is the current year in
@@ -248,10 +248,12 @@ func TestHomeGoalsUseConfiguredZone(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 31, 23, 30, 0, 0, time.UTC)
 	e.now = &now
-	if _, err := e.lib.SaveGoal(ctx, library.Goal{Year: 2027, Metric: library.GoalFinished, Target: 1}); err != nil {
-		t.Fatal(err)
+	for _, year := range []int{2026, 2027} {
+		if _, err := e.lib.SaveGoal(ctx, library.Goal{Year: year, Metric: library.GoalFinished, Target: 1}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	mustNotContain(t, e.get("/").Body.String(), "home-goals")
+	mustContain(t, e.get("/").Body.String(), ">Goals 2026</h2>")
 	if err := e.set.SetTimeZone(ctx, "Europe/Berlin"); err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +274,7 @@ func TestGoalsHiddenForDisabledPluginOnPages(t *testing.T) {
 	for _, path := range []string{"/", "/goals", "/stats?period=year"} {
 		mustNotContain(t, e.get(path).Body.String(), `data-goal="`+strconv.FormatInt(g.ID, 10)+`"`)
 	}
-	mustNotContain(t, e.get("/goals").Body.String(), `value="finished:tv"`)
+	mustNotContain(t, e.get("/goals").Body.String(), `name="metric.tv"`)
 	if err := e.reg.For(1).SetEnabled(ctx, "tv", true); err != nil {
 		t.Fatal(err)
 	}
@@ -375,15 +377,15 @@ func TestGoalEditKeepsUnavailableChoice(t *testing.T) {
 	}
 	ids := strconv.FormatInt(id, 10)
 	b := e.get("/goals?year=2026&edit=" + ids).Body.String()
-	mustContain(t, b, `<option value="hours:book" selected>Hours (not available)</option>`)
-	if n := strings.Count(b, " selected>"); n != 1 {
-		t.Fatalf("%d selected options", n)
+	mustContain(t, b, `name="scope" value="book" checked`, `name="metric.book" value="hours" data-picks="25,50,100,200,365" data-unit="h" checked`, "Hours (not available)")
+	if n := strings.Count(b, `name="metric.book"`); n != 4 {
+		t.Fatalf("%d metrics", n)
 	}
 	rec := e.postGoal(url.Values{"id": {ids}, "year": {"2026"}, "what": {"hours:book"}, "target": {"5"}})
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("unavailable choice saved: %d", rec.Code)
 	}
-	mustContain(t, rec.Body.String(), `<option value="hours:book" selected>Hours (not available)</option>`)
+	mustContain(t, rec.Body.String(), `name="metric.book" value="hours" data-picks="25,50,100,200,365" data-unit="h" checked`, "Hours (not available)")
 	// an offered choice saves
 	rec = e.postGoal(url.Values{"id": {ids}, "year": {"2026"}, "what": {"finished:book"}, "target": {"5"}})
 	if rec.Code != http.StatusSeeOther {
@@ -391,4 +393,144 @@ func TestGoalEditKeepsUnavailableChoice(t *testing.T) {
 	}
 	// the new goal form offers no unavailable choice
 	mustNotContain(t, e.get("/goals?year=2026").Body.String(), "(not available)")
+}
+
+// TestGoalsShowNextYearAhead: goals set before their year starts show on the
+// home page and are the goals page's default while the current year has none.
+func TestGoalsShowNextYearAhead(t *testing.T) {
+	e := goalsEnv(t)
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	e.now = &now
+	next, err := e.lib.SaveGoal(context.Background(), library.Goal{Year: 2027, PluginID: "book", Metric: library.GoalFinished, Target: 15})
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := e.get("/").Body.String()
+	mustContain(t, home, ">Goals 2027</h2>", "Starts in 4 days", `href="/goals?year=2027"`)
+	mustContain(t, goalHTML(t, home, next.ID), "15 finished entries", "Not started")
+	mustContain(t, e.get("/goals").Body.String(), ">Goals 2027</h1>")
+	mustContain(t, e.get("/goals?year=2026").Body.String(), ">Goals 2026</h1>", "No goals for 2026 yet.")
+
+	if _, err := e.lib.SaveGoal(context.Background(), library.Goal{Year: 2026, Metric: library.GoalFinished, Target: 1}); err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, e.get("/").Body.String(), ">Goals 2026</h2>", "4 days left")
+	mustContain(t, e.get("/goals").Body.String(), ">Goals 2026</h1>")
+}
+
+// TestGoalsPastYearIsClosed: no goal is added to, changed in or moved to a
+// year that is over; its goals stay visible and can be deleted.
+func TestGoalsPastYearIsClosed(t *testing.T) {
+	e := goalsEnv(t)
+	ctx := context.Background()
+	old, err := e.lib.SaveGoal(ctx, library.Goal{Year: 2025, Metric: library.GoalFinished, Target: 5, Label: "Old one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur, err := e.lib.SaveGoal(ctx, library.Goal{Year: 2026, Metric: library.GoalFinished, Target: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := e.get("/goals?year=2025").Body.String()
+	mustContain(t, goalHTML(t, b, old.ID), "Old one", "Not reached", "5 short", "/delete")
+	mustContain(t, b, "2025 is over, so its goals can no longer be changed.")
+	mustNotContain(t, b, `id="goal-form"`, "edit=")
+	mustNotContain(t, e.get("/goals?year=2024").Body.String(), `id="goal-form"`)
+	mustNotContain(t, e.get("/goals").Body.String(), `name="year" value="2025"`)
+
+	oldID, curID := strconv.FormatInt(old.ID, 10), strconv.FormatInt(cur.ID, 10)
+	if rec := e.get("/goals?edit=" + oldID); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/goals?year=2025" {
+		t.Fatalf("edit a closed goal: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	for name, form := range map[string]url.Values{
+		"new in a past year":     {"year": {"2025"}, "what": {"finished:"}, "target": {"3"}},
+		"change a past goal":     {"id": {oldID}, "year": {"2025"}, "what": {"finished:"}, "target": {"3"}},
+		"move a past goal":       {"id": {oldID}, "year": {"2026"}, "what": {"finished:"}, "target": {"3"}},
+		"move into a past year":  {"id": {curID}, "year": {"2025"}, "what": {"finished:"}, "target": {"3"}},
+		"new in a far past year": {"year": {"1"}, "what": {"finished:"}, "target": {"3"}},
+	} {
+		rec := e.postGoal(form)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%s: code %d", name, rec.Code)
+			continue
+		}
+		mustContain(t, rec.Body.String(), `role="alert"`, "over", `id="goal-form"`)
+	}
+	for _, g := range []library.Goal{old, cur} {
+		if got, err := e.lib.Goal(ctx, g.ID); err != nil || got != g {
+			t.Errorf("goal changed: %+v, %v", got, err)
+		}
+	}
+	if n := len(e.goalIDs(t, 2025)); n != 1 {
+		t.Errorf("%d goals in 2025", n)
+	}
+	if rec := e.do("POST", "/goals/"+oldID+"/delete", url.Values{}, false); rec.Code != http.StatusSeeOther {
+		t.Errorf("delete a past goal: %d", rec.Code)
+	}
+}
+
+// TestGoalFormScopeAndMetric: the page's own fields; only the chosen scope's
+// metric counts.
+func TestGoalFormScopeAndMetric(t *testing.T) {
+	e := goalsEnv(t)
+	rec := e.postGoal(url.Values{"year": {"2026"}, "scope": {"book"}, "metric.": {"hours"}, "metric.book": {"units"}, "metric.tv": {"backlog"}, "target": {"300"}})
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("add: %d %s", rec.Code, rec.Body.String())
+	}
+	gs, err := e.lib.Goals(context.Background(), 2026)
+	if err != nil || len(gs) != 1 || gs[0].PluginID != "book" || gs[0].Metric != library.GoalUnits {
+		t.Fatalf("goals %+v, %v", gs, err)
+	}
+	if rec := e.postGoal(url.Values{"year": {"2026"}, "scope": {"book"}, "target": {"3"}}); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("no metric: %d", rec.Code)
+	}
+	// a refused form keeps what was chosen
+	b := e.postGoal(url.Values{"year": {"2027"}, "scope": {"tv"}, "metric.tv": {"backlog"}, "target": {"0"}}).Body.String()
+	mustContain(t, b, `name="scope" value="tv" checked`, `name="metric.tv" value="backlog" data-picks="3,5,10,12,24" data-unit="" checked`, `name="year" value="2027" data-days="365" checked`)
+}
+
+// TestGoalPace compares progress with an even pace through the year.
+func TestGoalPace(t *testing.T) {
+	mid := goalClock{Elapsed: 0.5}
+	for _, c := range []struct {
+		name            string
+		metric          string
+		p               float64
+		clock           goalClock
+		key, text, left string
+	}{
+		{"on", library.GoalFinished, 9.5, mid, "on", "On pace", "10 to go"},
+		{"ahead", library.GoalFinished, 13, mid, "ahead", "3 ahead", "7 to go"},
+		{"behind", library.GoalFinished, 8, mid, "behind", "2 behind", "12 to go"},
+		{"hours", library.GoalHours, 7.5, mid, "behind", "2h behind", "12h 30m to go"},
+		{"reached", library.GoalFinished, 20, mid, "reached", "Reached", ""},
+		{"reached last year", library.GoalFinished, 21, goalClock{Over: true}, "reached", "Reached", ""},
+		{"missed", library.GoalFinished, 18, goalClock{Over: true}, "missed", "Not reached", "2 short"},
+		{"upcoming", library.GoalFinished, 0, goalClock{Upcoming: true}, "upcoming", "Not started", "20 to go"},
+	} {
+		got := goalPaceOf(library.Goal{Metric: c.metric, Target: 20}, c.p, c.clock)
+		if got != (goalPace{c.key, c.text, c.left}) {
+			t.Errorf("%s: %+v", c.name, got)
+		}
+	}
+}
+
+func TestGoalClock(t *testing.T) {
+	at := func(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 23, 0, 0, 0, time.UTC) }
+	for _, c := range []struct {
+		now  time.Time
+		year int
+		want goalClock
+	}{
+		{at(2026, 1, 1), 2026, goalClock{DaysLeft: 365, Text: "365 days left"}},
+		{at(2026, 12, 31), 2026, goalClock{Elapsed: 364.0 / 365, Mark: 99, DaysLeft: 1, Text: "1 day left"}},
+		{at(2028, 12, 31), 2028, goalClock{Elapsed: 365.0 / 366, Mark: 99, DaysLeft: 1, Text: "1 day left"}},
+		{at(2026, 12, 31), 2027, goalClock{Upcoming: true, Mark: -1, Text: "Starts in 1 day"}},
+		{at(2026, 6, 1), 9999, goalClock{Upcoming: true, Mark: -1, Text: "Starts on 1 January 9999"}},
+		{at(2026, 1, 1), 2025, goalClock{Over: true, Elapsed: 1, Mark: -1, Text: "2025 is over"}},
+	} {
+		if got := clockOf(c.now, c.year); got != c.want {
+			t.Errorf("%s in %d: %+v, want %+v", c.now, c.year, got, c.want)
+		}
+	}
 }

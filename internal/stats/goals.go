@@ -1,6 +1,8 @@
 package stats
 
 import (
+	"cmp"
+	"slices"
 	"time"
 
 	"github.com/allister/allister/internal/library"
@@ -23,19 +25,9 @@ import (
 //
 // reached is progress >= target. An unknown metric has no progress.
 func GoalProgress(g library.Goal, inputs []Input, year int, loc *time.Location) (progress float64, reached bool) {
-	if loc == nil {
-		loc = time.UTC
-	}
-	var scoped []Input
-	for _, in := range inputs {
-		if g.PluginID == "" || in.PluginID == g.PluginID {
-			scoped = append(scoped, in)
-		}
-	}
-	facts, _ := collectFacts(scoped, yearOptions(year))
-	jan1 := time.Date(year, time.January, 1, 0, 0, 0, 0, time.UTC)
-	addedBy := time.Date(year, time.January, 1, 0, 0, 0, 0, loc)
-	for i := range scoped {
+	facts, _ := collectFacts(goalScope(g, inputs), yearOptions(year))
+	jan1, addedBy := goalYearStart(year, loc)
+	for i := range facts {
 		t := newTotals()
 		for _, f := range facts[i] {
 			addTotals(&t, f, true)
@@ -53,6 +45,59 @@ func GoalProgress(g library.Goal, inputs []Input, year int, loc *time.Location) 
 		}
 	}
 	return progress, progress >= float64(g.Target)
+}
+
+// GoalEntries returns the rows that count towards GoalProgress, the newest
+// finish first and each item once.
+func GoalEntries(g library.Goal, inputs []Input, year int, loc *time.Location) []library.Row {
+	_, all := collectFacts(goalScope(g, inputs), yearOptions(year))
+	jan1, addedBy := goalYearStart(year, loc)
+	var rows []library.Row
+	for _, f := range all {
+		counts := false
+		switch g.Metric {
+		case library.GoalFinished:
+			counts = !f.runOnly && f.row.Entry.Status == library.Completed
+		case library.GoalHours:
+			counts = f.hasTime && f.seconds > 0
+		case library.GoalUnits:
+			counts = f.hasUnits && f.units > 0
+		case library.GoalBacklog:
+			counts = backlogFinish(f, jan1, addedBy)
+		}
+		if counts {
+			rows = append(rows, f.row)
+		}
+	}
+	slices.SortStableFunc(rows, func(a, b library.Row) int {
+		return cmp.Or(b.Entry.FinishedOn.Compare(*a.Entry.FinishedOn), cmp.Compare(b.Item.ID, a.Item.ID))
+	})
+	seen := map[int64]bool{}
+	return slices.DeleteFunc(rows, func(r library.Row) bool {
+		dup := seen[r.Item.ID]
+		seen[r.Item.ID] = true
+		return dup
+	})
+}
+
+// goalScope keeps the inputs a goal covers.
+func goalScope(g library.Goal, inputs []Input) []Input {
+	var scoped []Input
+	for _, in := range inputs {
+		if g.PluginID == "" || in.PluginID == g.PluginID {
+			scoped = append(scoped, in)
+		}
+	}
+	return scoped
+}
+
+// goalYearStart is 1 January of year as a calendar day and as the moment it
+// starts in loc (nil: UTC).
+func goalYearStart(year int, loc *time.Location) (jan1, addedBy time.Time) {
+	if loc == nil {
+		loc = time.UTC
+	}
+	return time.Date(year, time.January, 1, 0, 0, 0, 0, time.UTC), time.Date(year, time.January, 1, 0, 0, 0, 0, loc)
 }
 
 // backlogFinish reports whether f is a finished entry of the year from the

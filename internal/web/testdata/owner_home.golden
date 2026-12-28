@@ -40,6 +40,7 @@
       </ul>
       <ul class="mt-2 grid grid-cols-2 gap-1 border-t border-slate-800 pt-2 sm:grid-cols-3 lg:mt-auto lg:flex lg:flex-col lg:pt-3">
         <li><a href="/stats" class="group flex items-center gap-3 break-words rounded-md px-2.5 py-2.5 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:py-2 lg:px-3 text-slate-400 hover:bg-slate-800/60 hover:text-slate-100"><span class="icon shrink-0 text-slate-500 group-hover:text-slate-300" aria-hidden="true">bar_chart</span><span>Statistics</span></a></li>
+        <li><a href="/goals" class="group flex items-center gap-3 break-words rounded-md px-2.5 py-2.5 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:py-2 lg:px-3 text-slate-400 hover:bg-slate-800/60 hover:text-slate-100"><span class="icon shrink-0 text-slate-500 group-hover:text-slate-300" aria-hidden="true">flag</span><span>Goals</span></a></li>
         <li><a href="/calendar" class="group flex items-center gap-3 break-words rounded-md px-2.5 py-2.5 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:py-2 lg:px-3 text-slate-400 hover:bg-slate-800/60 hover:text-slate-100"><span class="icon shrink-0 text-slate-500 group-hover:text-slate-300" aria-hidden="true">calendar_month</span><span>Calendar</span></a></li>
         <li><a href="/settings" class="group flex items-center gap-3 break-words rounded-md px-2.5 py-2.5 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:py-2 lg:px-3 text-slate-400 hover:bg-slate-800/60 hover:text-slate-100"><span class="icon shrink-0 text-slate-500 group-hover:text-slate-300" aria-hidden="true">settings</span><span>Settings</span></a></li>
         
@@ -54,6 +55,7 @@
     <div class="mx-auto max-w-6xl">
       
 <h1 class="mb-6 text-3xl font-semibold">Home</h1>
+
 
 <section aria-labelledby="home-active" class="mb-8">
   <div class="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-1">
@@ -151,7 +153,6 @@
     
   </ul>
 </section>
-
 
 <div id="dialog-slot" data-swap-statuses="409 422 502 503"></div>
 
