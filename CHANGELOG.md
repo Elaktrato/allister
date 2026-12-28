@@ -4,6 +4,12 @@ All notable changes to Allister. Versions follow [semantic versioning](https://s
 
 How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - YYYY-MM-DD` section on `main`, run `scripts/release-check.sh vX.Y.Z`, then push an annotated tag (`git tag -a vX.Y.Z -m "Allister vX.Y.Z"`, `git push origin vX.Y.Z`). The Release workflow publishes the image and the GitHub release; its notes list every commit since the previous tag, grouped by Conventional Commit prefix. Details: [docs/ci.md](docs/ci.md#releases).
 
+## Unreleased
+
+### Added
+
+- **The calendar link is on the calendar page.** "Subscribe in a calendar app" shows the link for Thunderbird and other calendar apps with a Copy button, in every access mode. Until now it was only on Settings > Security, and Open mode did not show it at all.
+
 ## v0.9.0 - 2026-12-25
 
 Audiobooks, and lengths that read as hours and days. No migrations; the backup format stays 7.

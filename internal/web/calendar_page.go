@@ -32,6 +32,10 @@ type calendarView struct {
 	Return string
 	// Notice is a message above the grid (a refused Mark watched)
 	Notice string
+	// FeedURL is the link calendar apps subscribe to (the full page only);
+	// FeedPrivate: it carries the user's token
+	FeedURL     string
+	FeedPrivate bool
 }
 
 // setReturn stamps the view's own URL on every release (the button's form).
@@ -188,6 +192,12 @@ func (s *server) getCalendarPage(w http.ResponseWriter, r *http.Request) {
 		s.renderPartial(w, "calendar", "calendar_grid", v)
 		return
 	}
+	if v.FeedURL, v.FeedPrivate, err = s.feedURL(r); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	// the page carries the private link, like the Security page
+	w.Header().Set("Cache-Control", "no-store")
 	s.render(w, r, "calendar", v)
 }
 

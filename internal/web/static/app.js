@@ -110,7 +110,7 @@
   });
 
   // A button marked data-copy="<input id>" copies that input's value
-  // (Settings > Security: the calendar link) and shows data-copied-label for
+  // (such as the calendar link) and shows data-copied-label for
   // a moment. Without the clipboard API the text is selected instead. The
   // button's own label is read once into data-label, so a second click while
   // "Copied" shows does not keep that as the label.
