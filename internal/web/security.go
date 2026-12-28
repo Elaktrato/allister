@@ -5,7 +5,8 @@ package web
 // calendar link and sessions. Every route here sits behind the guard (a
 // session in Password and Accounts mode); the cross-origin check covers the
 // POSTs like all others. The password is never rendered; the calendar token
-// shows on this page and in the notice of enabling or renewing it only.
+// shows on this page, in the notice of enabling or renewing it and on the
+// calendar page only.
 
 import (
 	"context"
@@ -75,6 +76,36 @@ func (s *server) calendarURL(r *http.Request, token string) string {
 	return s.siteURL(r) + "/calendar.ics?token=" + token
 }
 
+// feedURL is the feed link of the request's user and whether it is private:
+// the plain address in Open mode, else the one with the user's token.
+func (s *server) feedURL(r *http.Request) (link string, private bool, err error) {
+	if s.deps.Access != nil {
+		mode, err := s.deps.Access.Mode(r.Context())
+		if err != nil {
+			return "", false, err
+		}
+		if mode != auth.ModeOpen {
+			tok, err := s.userCalendarToken(r.Context())
+			if err != nil {
+				return "", false, err
+			}
+			return s.calendarURL(r, tok), true, nil
+		}
+	}
+	return s.siteURL(r) + "/calendar.ics", false, nil
+}
+
+// userCalendarToken is the calendar token of the request's user. A locked
+// instance gives every user one; a token that could not be stored when the
+// account was made is made now.
+func (s *server) userCalendarToken(ctx context.Context) (string, error) {
+	tok, err := s.deps.Access.CalendarToken(ctx, requestUser(ctx))
+	if err != nil || tok != "" {
+		return tok, err
+	}
+	return s.deps.Access.NewCalendarToken(ctx, requestUser(ctx))
+}
+
 // siteURL is the scheme and host the request came to, for links shown to
 // be copied (the calendar link, an invite link) and the calendar feed's
 // event links.
@@ -123,20 +154,11 @@ func (s *server) securityPageFor(r *http.Request, p securityPage) (securityPage,
 		}
 		p.Username = u.Username
 	}
-	tok, err := s.deps.Access.CalendarToken(ctx, requestUser(ctx))
+	tok, err := s.userCalendarToken(ctx)
 	if err != nil {
 		return p, err
 	}
-	if tok == "" {
-		// a locked instance gives every user a calendar token; one that
-		// could not be stored when the account was made is made now
-		if tok, err = s.deps.Access.NewCalendarToken(ctx, requestUser(ctx)); err != nil {
-			return p, err
-		}
-	}
-	if tok != "" {
-		p.CalendarURL = s.calendarURL(r, tok)
-	}
+	p.CalendarURL = s.calendarURL(r, tok)
 	uid, _ := auth.UserID(ctx)
 	list, err := s.deps.Access.Sessions(ctx, uid)
 	if err != nil {
