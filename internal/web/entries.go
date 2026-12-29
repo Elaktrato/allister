@@ -40,13 +40,15 @@ type entryDialog struct {
 	Statuses                                   []statusOpt
 	Progress                                   []progressInput
 	// Combos offers the kind's allowed progress combinations (only when
-	// there are several).
-	Combos []statusOpt
-	Error  string
+	// there are several); SeveralTracks: the selected one has more than one.
+	Combos        []statusOpt
+	SeveralTracks bool
+	Error         string
 	// TagInputs are the values of the own-tag inputs (the entry's names,
 	// then blankTagInputs empty ones); TagNames every existing own tag, the
-	// inputs' suggestions.
+	// inputs' suggestions. TagPreview names the entry's own on one line.
 	TagInputs, TagNames []string
+	TagPreview          string
 	// Ask is set while the dialog asks whether moving a completed run back
 	// starts a new run or corrects the current one (see postEdit).
 	Ask *runQuestion
@@ -251,8 +253,8 @@ func combinationTracks(k plugin.KindDef) []string {
 // keys (the active one, or the one just posted). A kind with several allowed
 // combinations gets an input for EVERY track of its combinations, so a
 // switch and the new track's value fit in one save: tracks outside keys are
-// muted, name a combination that uses them and show their stored (retained)
-// value, never a typed one (those are ignored on save).
+// hidden until the selector picks them (without JavaScript they show and name
+// a combination that uses them) and hold their stored (retained) value, never a typed one (those are ignored on save).
 func (t *entryTarget) dialog(v entryValues, keys []string, ret string, stored map[string]float64) entryDialog {
 	k := t.kind
 	d := entryDialog{entryValues: v, Action: "/list/" + strconv.FormatInt(t.row.Item.ID, 10) + "/edit",
@@ -290,6 +292,7 @@ func (t *entryTarget) dialog(v entryValues, keys []string, ret string, stored ma
 		}
 	}
 	if len(k.Progress.Combinations) > 1 {
+		d.SeveralTracks = len(keys) > 1
 		cur := library.CombinationIndex(k, keys)
 		for i, c := range k.Progress.Combinations {
 			d.Combos = append(d.Combos, statusOpt{Value: comboValue(c), Label: comboLabel(k, c), Selected: i == cur})
@@ -335,6 +338,7 @@ func (s *server) editResponse(w http.ResponseWriter, r *http.Request, t *entryTa
 			d.TagInputs = append(d.TagInputs, name)
 		}
 	}
+	d.TagPreview = strings.Join(d.TagInputs, ", ")
 	d.TagInputs = append(d.TagInputs, make([]string, blankTagInputs)...)
 	if isPartialRequest(r) {
 		s.renderPartialStatus(w, code, "list", "entry_dialog", d)

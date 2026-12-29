@@ -1,6 +1,8 @@
 {{define "progress_inputs"}}
 {{range .}}
-<label class="block text-sm{{if .Inactive}} text-slate-500{{end}}"{{if .Inactive}} data-inactive{{end}}>{{.Label}}{{if .Hint}} <span class="text-xs text-slate-500">({{.Hint}})</span>{{end}}
+{{/* an inactive track is hidden until the selector picks it (app.js);
+     without JavaScript it shows, with its hint */}}
+<label class="block grow basis-[40%] text-sm{{if .Inactive}} hidden [@media(scripting:none)]:block{{end}}"{{if .Inactive}} data-inactive{{end}}>{{.Label}}{{if .Hint}} <span class="hidden text-xs text-slate-400 [@media(scripting:none)]:inline">({{.Hint}})</span>{{end}}
   <span class="mt-1 flex items-center gap-2">
     {{if .Duration}}
     <input type="text" name="{{.Name}}" value="{{.Value}}" placeholder="h:mm:ss" inputmode="numeric" maxlength="20" autocomplete="off"

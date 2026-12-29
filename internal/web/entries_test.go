@@ -643,3 +643,45 @@ func TestEditDurationBoundaries(t *testing.T) {
 		}
 	}
 }
+
+// The notes, review and tags are folded: their text stands next to the label
+// and the closed fields are still part of the form.
+func TestEditDialogFoldsLongFields(t *testing.T) {
+	e := newFixtureEnv(t)
+	id := e.addFixture(t, "book", "book", bookItem("1", "Folded"), library.Entry{Status: library.Active, Notes: "from the sale"})
+	path := "/list/" + idStr(id) + "/edit"
+	b := e.do("GET", path, nil, true).Body.String()
+	if n := strings.Count(b, `<details name="entry-more" data-more`); n != 3 {
+		t.Fatalf("%d folded fields", n)
+	}
+	mustContain(t, b, `group-open:invisible">from the sale</span>`, `name="comment"`, `name="review"`, `name="user_tag"`)
+	if n := strings.Count(b, `group-open:invisible">Add</span>`); n != 2 { // review and tags
+		t.Fatalf("%d empty previews", n)
+	}
+
+	form := url.Values{"status": {"active"}, "comment": {"from the sale"}, "user_tag": {"sand", "loan", ""}}
+	if rec := e.do("POST", path, form, true); rec.Code != 204 {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	b = e.do("GET", path, nil, true).Body.String()
+	mustContain(t, b, `group-open:invisible">loan, sand</span>`)
+}
+
+// Only the chosen tracks show; the selector takes the whole line when it
+// picks several.
+func TestEditDialogHidesOtherTracks(t *testing.T) {
+	e := newFixtureEnv(t)
+	id := e.addFixture(t, "tv", "show", tvWithEpisodes("1", "Tracks", 10), library.Entry{Status: library.Active, Progress: map[string]float64{"episode": 2}})
+	path := "/list/" + idStr(id) + "/edit"
+	const hidden, wide = ` hidden [@media(scripting:none)]:block" data-inactive>`, `text-sm basis-full">Track by`
+	b := e.do("GET", path, nil, true).Body.String()
+	mustContain(t, b, hidden+"Season", hidden+"Position", "data-track-select")
+	mustNotContain(t, b, hidden+"Episode", wide)
+
+	if rec := e.do("POST", path, url.Values{"status": {"active"}, "progress_keys": {"season,episode"}}, true); rec.Code != 204 {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	b = e.do("GET", path, nil, true).Body.String()
+	mustContain(t, b, wide, hidden+"Position")
+	mustNotContain(t, b, hidden+"Season")
+}

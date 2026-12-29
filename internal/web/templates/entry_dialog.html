@@ -1,32 +1,39 @@
 {{define "entry_dialog"}}
-<div data-dialog class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/70 p-4" role="dialog" aria-modal="true" aria-labelledby="entry-dialog-title">
+<div data-dialog class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-labelledby="entry-dialog-title">
+  {{/* never taller than the screen: the fields scroll, the buttons stay */}}
   <form method="post" action="{{.Action}}" hx-post="{{.Action}}" hx-target="#dialog-slot" hx-swap="innerHTML"
-    class="w-full max-w-md space-y-4 rounded border border-slate-700 bg-slate-900 p-5">
+    class="flex max-h-full w-full max-w-md flex-col rounded border border-slate-700 bg-slate-900">
     <input type="hidden" name="return" value="{{.Return}}">
+    <div class="min-h-0 space-y-4 overflow-y-auto p-5">
     <h2 id="entry-dialog-title" class="text-xl font-semibold">{{.Heading}}</h2>
     {{if .Error}}
     <div class="rounded border border-amber-700 bg-amber-950 p-3 text-amber-200" role="alert"><p>{{.Error}}</p></div>
     {{end}}
-    <label class="block text-sm">Status
-      <select name="status" required class="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-2">
-        {{range .Statuses}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
-      </select>
-    </label>
-    {{if .Combos}}
-    <label class="block text-sm">Progress tracking
-      <select name="progress_keys" class="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-2">
-        {{range .Combos}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
-      </select>
-      <span class="mt-1 block text-xs text-slate-400">Only the chosen tracks are saved. Values of tracks you switch off are kept and come back when you switch them on again.</span>
-    </label>
-    {{end}}
     <div class="grid grid-cols-2 gap-3">
+      <label class="block text-sm">Status
+        <select name="status" required class="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-2">
+          {{range .Statuses}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
+        </select>
+      </label>
       <label class="block text-sm">Rating
         <input type="number" min="0" max="10" step="1" name="rating" value="{{.Rating}}" placeholder="0–10"
           class="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-2">
       </label>
-      {{template "progress_inputs" .Progress}}
     </div>
+    {{/* only the chosen tracks show; app.js swaps them with the selector */}}
+    {{if or .Combos .Progress}}
+    <div class="flex flex-wrap gap-3">
+      {{if .Combos}}
+      <label class="block grow text-sm {{if .SeveralTracks}}basis-full{{else}}basis-[40%]{{end}}">Track by
+        <select name="progress_keys" data-track-select class="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-2">
+          {{range .Combos}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
+        </select>
+      </label>
+      {{end}}
+      {{template "progress_inputs" .Progress}}
+      {{if .Combos}}<p data-track-note class="hidden basis-full text-xs text-slate-400">Your other progress values are kept and come back when you switch again.</p>{{end}}
+    </div>
+    {{end}}
     <div class="grid grid-cols-2 gap-3">
       <label class="block text-sm">Started
         <input type="date" name="started_on" value="{{.StartedOn}}" class="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-2">
@@ -35,21 +42,41 @@
         <input type="date" name="finished_on" value="{{.FinishedOn}}" class="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-2">
       </label>
     </div>
-    <label class="block text-sm">Notes
-      <textarea name="comment" rows="3" maxlength="10000" class="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-2">{{.Comment}}</textarea>
-    </label>
-    <label class="block text-sm">Review
-      <textarea name="review" rows="3" maxlength="10000" class="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-2">{{.Review}}</textarea>
-      <span class="mt-1 block text-xs text-slate-400">Formatting: **bold**, *italic*, - lists, [links](https://…), ||spoilers||.</span>
-    </label>
-    <fieldset class="text-sm">
-      <legend>Own tags</legend>
-      <div class="mt-1 flex flex-wrap gap-2">
-        {{range .TagInputs}}<input type="text" name="user_tag" value="{{.}}" list="user-tag-names" autocomplete="off" aria-label="Own tag"{{if not .}} placeholder="Add a tag"{{end}} class="w-36 rounded border border-slate-700 bg-slate-950 px-3 py-2">{{end}}
-      </div>
-      <datalist id="user-tag-names">{{range .TagNames}}<option value="{{.}}"></option>{{end}}</datalist>
-      <span class="mt-1 block text-xs text-slate-400">Your own labels, shared by every list. Clear a field to remove its tag.</span>
-    </fieldset>
+    {{/* folded, one open at a time (the shared name); closed fields are
+         still submitted */}}
+    <div class="divide-y divide-slate-800 border-y border-slate-800 text-sm">
+      <details name="entry-more" data-more class="group">
+        <summary class="flex cursor-pointer list-none items-center gap-3 rounded py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 [&::-webkit-details-marker]:hidden">
+          <span class="w-16 shrink-0">Notes</span>
+          <span data-preview data-empty="Add" class="min-w-0 flex-1 truncate text-slate-400 group-open:invisible">{{or .Comment "Add"}}</span>
+          <span class="icon text-slate-400 group-open:rotate-180" aria-hidden="true">expand_more</span>
+        </summary>
+        <textarea name="comment" rows="4" maxlength="10000" aria-label="Notes" class="mb-3 mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-2">{{.Comment}}</textarea>
+      </details>
+      <details name="entry-more" data-more class="group">
+        <summary class="flex cursor-pointer list-none items-center gap-3 rounded py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 [&::-webkit-details-marker]:hidden">
+          <span class="w-16 shrink-0">Review</span>
+          <span data-preview data-empty="Add" class="min-w-0 flex-1 truncate text-slate-400 group-open:invisible">{{or .Review "Add"}}</span>
+          <span class="icon text-slate-400 group-open:rotate-180" aria-hidden="true">expand_more</span>
+        </summary>
+        <textarea name="review" rows="4" maxlength="10000" aria-label="Review" class="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-2">{{.Review}}</textarea>
+        <p class="mb-3 mt-1 text-xs text-slate-400">Formatting: **bold**, *italic*, - lists, [links](https://…), ||spoilers||.</p>
+      </details>
+      <details name="entry-more" data-more class="group">
+        <summary class="flex cursor-pointer list-none items-center gap-3 rounded py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 [&::-webkit-details-marker]:hidden">
+          <span class="w-16 shrink-0">Own tags</span>
+          <span data-preview data-empty="Add" class="min-w-0 flex-1 truncate text-slate-400 group-open:invisible">{{or .TagPreview "Add"}}</span>
+          <span class="icon text-slate-400 group-open:rotate-180" aria-hidden="true">expand_more</span>
+        </summary>
+        <div class="mt-1 flex flex-wrap gap-2">
+          {{range .TagInputs}}<input type="text" name="user_tag" value="{{.}}" list="user-tag-names" autocomplete="off" aria-label="Own tag"{{if not .}} placeholder="Add a tag"{{end}} class="w-36 rounded border border-slate-700 bg-slate-950 px-3 py-2">{{end}}
+        </div>
+        <datalist id="user-tag-names">{{range .TagNames}}<option value="{{.}}"></option>{{end}}</datalist>
+        <p class="mb-3 mt-1 text-xs text-slate-400">Clear a field to remove its tag.</p>
+      </details>
+    </div>
+    </div>
+    <div class="space-y-3 border-t border-slate-700 px-5 py-3">
     {{with .Ask}}
     {{/* the confirm state: moving a completed run back. The plain "correct"
           button comes first, so Enter keeps the edit as typed. */}}
@@ -63,12 +90,13 @@
       {{if not .StillAiring}}<button type="submit" name="run_choice" value="new" class="btn bg-indigo-600 font-medium hover:bg-indigo-500">{{.Action}} instead</button>{{end}}
     </div>
     {{else}}
-    <div class="flex flex-wrap items-center justify-end gap-3">
-      {{with .RemoveURL}}<button type="submit" form="entry-remove" class="btn mr-auto text-red-300 hover:bg-slate-800">Remove from library</button>{{end}}
+    <div class="flex flex-wrap items-center justify-end gap-1 sm:gap-3">
+      {{with .RemoveURL}}<button type="submit" form="entry-remove" class="btn -ml-3.5 mr-auto text-red-300 hover:bg-slate-800">Remove from library</button>{{end}}
       <a href="{{.CancelURL}}" data-dialog-close class="btn hover:bg-slate-800">Cancel</a>
       <button type="submit" class="btn bg-indigo-600 font-medium hover:bg-indigo-500">{{.Submit}}</button>
     </div>
     {{end}}
+    </div>
   </form>
   {{/* outside the edit form (forms cannot nest); its button above names it */}}
   {{with .RemoveURL}}<form id="entry-remove" method="post" action="{{.}}" hx-post="{{.}}" hx-confirm="{{$.RemoveConfirm}}" class="hidden">

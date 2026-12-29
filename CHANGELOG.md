@@ -4,6 +4,12 @@ All notable changes to Allister. Versions follow [semantic versioning](https://s
 
 How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - YYYY-MM-DD` section on `main`, run `scripts/release-check.sh vX.Y.Z`, then push an annotated tag (`git tag -a vX.Y.Z -m "Allister vX.Y.Z"`, `git push origin vX.Y.Z`). The Release workflow publishes the image and the GitHub release; its notes list every commit since the previous tag, grouped by Conventional Commit prefix. Details: [docs/ci.md](docs/ci.md#releases).
 
+## Unreleased
+
+### Changed
+
+- **A shorter Edit dialog.** Status and rating share a line, only the progress you track is shown (picking another one under "Track by" swaps the field), and notes, review and tags are folded to one line each that shows what is in them. On a small screen the fields scroll while Save stays in view.
+
 ## v0.11.0 - 2026-12-29
 
 Steam achievements with their unlock dates, progress that fills in when you complete something, and tidier cards (migration 00037, backup format 8).

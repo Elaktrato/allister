@@ -33,6 +33,46 @@
     }
   });
 
+  // The edit dialog's "Track by" selector shows the inputs of the chosen
+  // tracks only (without JavaScript every input shows).
+  document.addEventListener("change", function (event) {
+    var select = event.target.closest("[data-track-select]");
+    if (!select) {
+      return;
+    }
+    var keys = select.value.split(",");
+    select.form.querySelectorAll('input[name^="progress."]').forEach(function (input) {
+      var off = keys.indexOf(input.name.slice("progress.".length)) === -1;
+      var label = input.closest("label");
+      label.classList.toggle("hidden", off);
+      label.toggleAttribute("data-inactive", off);
+    });
+    var own = select.closest("label");
+    own.classList.toggle("basis-full", keys.length > 1);
+    own.classList.toggle("basis-[40%]", keys.length === 1);
+    var note = select.form.querySelector("[data-track-note]");
+    if (note) {
+      note.classList.remove("hidden");
+    }
+  });
+
+  // The edit dialog's folded fields: the line next to the label follows what
+  // is typed, so folding a field again never looks like losing it.
+  document.addEventListener("input", function (event) {
+    var more = event.target.closest("[data-more]");
+    var preview = more && more.querySelector("[data-preview]");
+    if (!preview) {
+      return;
+    }
+    var values = [];
+    more.querySelectorAll("textarea, input").forEach(function (field) {
+      if (field.value.trim()) {
+        values.push(field.value.trim());
+      }
+    });
+    preview.textContent = values.join(", ") || preview.getAttribute("data-empty");
+  });
+
   // The Series tab's expand control: htmx loads the parts into the series'
   // own tbody (a plain link to the series page without it); once they are
   // shown, a click empties the tbody again. Collapsed is the default.
