@@ -10,7 +10,7 @@ import (
 
 // TestCardAndRowButtonsShareOneSize: the +1 and the edit button of a list row
 // and of a card are the same square at every width; on a touch screen
-// input.css extends its tap area to 44 px.
+// input.css extends its tap area to 40 x 44 px.
 func TestCardAndRowButtonsShareOneSize(t *testing.T) {
 	e := newEnv(t)
 	e.addEntry(t, anilist.AniList, "1", ip(12), library.Active, 3)

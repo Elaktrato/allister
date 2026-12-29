@@ -58,8 +58,8 @@
   <h1 class="text-3xl font-semibold">Shows</h1>
   <div class="ml-auto flex flex-wrap items-center gap-2">
     <span class="flex overflow-hidden rounded-md border border-slate-700" role="group" aria-label="View">
-  <a href="/tv?view=cards" aria-current="true" title="Card view" class="flex h-[2.375rem] items-center px-2.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 bg-slate-700 text-white"><span class="icon text-[1.125rem]" aria-hidden="true">grid_view</span><span class="sr-only">Card view</span></a>
-  <a href="/tv?view=table" title="Table view" class="flex h-[2.375rem] items-center px-2.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 text-slate-400 hover:bg-slate-800 hover:text-slate-200"><span class="icon text-[1.125rem]" aria-hidden="true">table_view</span><span class="sr-only">Table view</span></a>
+  <a href="/tv?view=cards" aria-current="true" title="Card view" class="flex h-[2.125rem] items-center px-2.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 bg-slate-700 text-white"><span class="icon text-[1.125rem]" aria-hidden="true">grid_view</span><span class="sr-only">Card view</span></a>
+  <a href="/tv?view=table" title="Table view" class="flex h-[2.125rem] items-center px-2.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 text-slate-400 hover:bg-slate-800 hover:text-slate-200"><span class="icon text-[1.125rem]" aria-hidden="true">table_view</span><span class="sr-only">Table view</span></a>
 </span>
     
     <a href="/tv/manual/new" class="btn text-slate-300 hover:bg-slate-800 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">edit_note</span><span>Add manually</span></a>

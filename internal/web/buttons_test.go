@@ -54,7 +54,7 @@ func buttonViolation(tag string) string {
 // they line up on every page and screen width.
 func TestButtonsUseTheSharedSizes(t *testing.T) {
 	// "mark watched" sits on a one-line release inside a calendar day,
-	// where 36 px do not fit
+	// where 32 px do not fit
 	const calendarCheck = `title="Mark watched"`
 	found := 0
 	err := fs.WalkDir(templateFS, "templates", func(path string, d fs.DirEntry, err error) error {
