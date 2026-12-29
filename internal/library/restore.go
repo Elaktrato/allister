@@ -362,6 +362,12 @@ func (l *Library) planRestore(bi BackupItem) (*restorePlan, error) {
 	if err := checkCredits(plan.credits); err != nil {
 		return nil, err
 	}
+	if err := checkAchievements(bi.Achievements); err != nil {
+		return nil, err
+	}
+	if bi.AchievementsCompleted < 0 || bi.AchievementsCompleted > maxAchievements {
+		return nil, invalid("achievements_completed must be 0 to %d", maxAchievements)
+	}
 	if bi.Entry != nil {
 		if plan.entry, err = l.restoreEntry(p, d, *bi.Entry); err != nil {
 			return nil, err
@@ -683,6 +689,14 @@ func (l *Library) writeRestore(ctx context.Context, bi BackupItem, plan *restore
 	}
 	if err := restoreCredits(ctx, tx, l.userID, id, bi.PluginID, plan.p.source, plan.credits); err != nil {
 		return 0, err
+	}
+	if err := insertAchievements(ctx, tx, id, bi.Achievements); err != nil {
+		return 0, err
+	}
+	if bi.AchievementsCompleted > 0 {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO achievement_sets(item_id, completed_total) VALUES (?, ?)`, id, bi.AchievementsCompleted); err != nil {
+			return 0, fmt.Errorf("restore achievements: %w", err)
+		}
 	}
 	if plan.entry != nil {
 		if err := writeRestoredEntry(ctx, tx, l.userID, id, plan.entry); err != nil {

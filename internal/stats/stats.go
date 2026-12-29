@@ -33,6 +33,11 @@ type Input struct {
 	PluginID string
 	Kind     plugin.KindDef
 	Rows     []library.Row
+	// Unlocks are the achievements unlocked in the reviewed year, oldest
+	// first, and Completed the items that got their last one in it. Only
+	// YearReview reads them.
+	Unlocks   []Unlock
+	Completed []int64
 }
 
 // Options narrows the report. From and To are calendar days of the entry's

@@ -11,6 +11,7 @@
 {{- else if eq .Type "tags"}}{{template "section_tags" .}}
 {{- else if eq .Type "recommendations"}}{{template "section_recommendations" .}}
 {{- else if eq .Type "links"}}{{template "section_links" .}}
+{{- else if eq .Type "achievements"}}{{template "section_achievements" .}}
 {{- end}}
 {{end}}
 
@@ -120,5 +121,34 @@
   <ul class="flex flex-wrap gap-x-4 gap-y-1 text-sm">
     {{range .Links}}<li><a href="{{.Href}}" rel="noopener noreferrer" class="text-indigo-300 hover:underline">{{.Label}}</a></li>{{end}}
   </ul>
+</section>
+{{end}}
+
+{{define "achievement"}}
+<li class="flex items-baseline justify-between gap-3">
+  <span class="min-w-0"><span class="font-medium">{{.Name}}</span>{{with .Description}} <span class="text-slate-400">{{.}}</span>{{end}}</span>
+  {{with .Day}}<time datetime="{{.}}" class="shrink-0 whitespace-nowrap text-slate-400">{{.}}</time>{{end}}
+</li>
+{{end}}
+
+{{define "section_achievements"}}
+<section data-achievements>
+  {{template "section_heading" .Heading}}
+  {{with .Achievements}}
+  <p class="flex items-center gap-1 text-sm"><span class="icon text-[1.1rem] text-amber-300" aria-hidden="true">trophy</span>{{.Unlocked}} of {{.Total}} unlocked{{with .CompletedOn}}, the last on {{.}}{{end}}</p>
+  <div class="mt-1 h-2 max-w-md overflow-hidden rounded bg-slate-800" aria-hidden="true"><div class="h-full bg-emerald-500 {{widthClass .Pct}}"></div></div>
+  {{if .Done}}
+  <details class="mt-2">
+    <summary class="cursor-pointer text-sm text-slate-400">Show unlocked ({{.Unlocked}})</summary>
+    <ul class="mt-2 space-y-1 text-sm">{{range .Done}}{{template "achievement" .}}{{end}}</ul>
+  </details>
+  {{end}}
+  {{if .Open}}
+  <details class="mt-2">
+    <summary class="cursor-pointer text-sm text-slate-400">Show locked ({{len .Open}}), may contain spoilers</summary>
+    <ul class="mt-2 space-y-1 text-sm">{{range .Open}}{{template "achievement" .}}{{end}}</ul>
+  </details>
+  {{end}}
+  {{end}}
 </section>
 {{end}}

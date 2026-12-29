@@ -191,6 +191,12 @@ func TestValidateRejects(t *testing.T) {
 		{"fallback duplicates primary", book, func(m *plugin.Manifest) { m.Importers[0].ResolveViaFallback = []string{"books"} }, `importers[0].resolve_via_fallback[0]: duplicate source "books"`},
 		{"idle pause on a file importer", book, func(m *plugin.Manifest) { m.Importers[0].IdlePause = true },
 			`importers[0].idle_pause: requires account_label`},
+		{"achievement source on a file importer", book, func(m *plugin.Manifest) { m.Importers[0].AchievementSource = "books" },
+			`importers[0].achievement_source: requires account_label`},
+		{"unknown achievement source", book, func(m *plugin.Manifest) {
+			m.Importers[0].AccountLabel, m.Importers[0].FileHint, m.Importers[0].Accept = "User", "", nil
+			m.Importers[0].AchievementSource = "ghost"
+		}, `importers[0].achievement_source: unknown source "ghost"`},
 		{"fallback without primary", book, func(m *plugin.Manifest) {
 			m.Importers[0].ResolveVia = ""
 			m.Importers[0].ResolveViaFallback = []string{"books"}

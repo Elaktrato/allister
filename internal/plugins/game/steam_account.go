@@ -29,6 +29,8 @@ type steamAccountImporter struct{ c *steamClient }
 var (
 	_ plugin.Importer        = steamAccountImporter{}
 	_ plugin.AccountImporter = steamAccountImporter{}
+
+	_ plugin.AchievementImporter = steamAccountImporter{}
 )
 
 // Parse refuses a file: this importer fetches the library of a SteamID64.
@@ -94,6 +96,8 @@ func (si steamAccountImporter) ImportAccount(ctx context.Context, steamID string
 			CoverURL:    plugin.HTTPSURL(steamHeaderURL(g.AppID)),
 			UpdatedAt:   lastPlayed,
 			LastActive:  lastPlayed,
+			// a game never played has nothing unlocked
+			HasAchievements: minutes > 0,
 		})
 	}
 	return res, nil

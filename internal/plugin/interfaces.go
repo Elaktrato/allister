@@ -78,6 +78,16 @@ type AccountImporter interface {
 	ImportAccount(ctx context.Context, account string) (ParseResult, error)
 }
 
+// AchievementImporter is the optional capability of an AccountImporter that
+// also knows the account's achievements, one item at a time.
+// ImporterInfo.AchievementSource declares it. Achievements returns every
+// achievement of the row's item, locked ones included, and none (nil, nil)
+// for an item without any. An error costs the row only its achievements; one
+// wrapping ErrBadInput carries a reason that is shown to the user.
+type AchievementImporter interface {
+	Achievements(ctx context.Context, account string, e ParsedEntry) ([]Achievement, error)
+}
+
 // Exporter writes entries to a file format.
 type Exporter interface {
 	Export(ctx context.Context, entries []ExportEntry, w io.Writer) error

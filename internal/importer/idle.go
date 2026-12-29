@@ -28,20 +28,17 @@ type idleRule struct {
 	loc  *time.Location
 }
 
-// loadIdle reads the import owner's cutoff and time zone of ref's plugin for
-// one run.
+// loadIdle reads the import owner's time zone, and the cutoff of ref's
+// plugin, for one run.
 func (r *Runner) loadIdle(ctx context.Context, userID int64, ref *importerRef) {
-	ref.idle = idleRule{}
-	if !ref.info.IdlePause {
-		return
-	}
-	days, loc := settings.DefaultIdleDays, time.UTC
+	ref.idle, ref.loc = idleRule{}, time.UTC
+	days := settings.DefaultIdleDays
 	if r.d.Settings != nil {
 		st := r.d.Settings.For(userID)
-		days, loc = st.IdleDays(ctx, ref.manifest.ID), st.TimeLocation(ctx)
+		days, ref.loc = st.IdleDays(ctx, ref.manifest.ID), st.TimeLocation(ctx)
 	}
-	if days > 0 {
-		ref.idle = idleRule{days: days, loc: loc}
+	if ref.info.IdlePause && days > 0 {
+		ref.idle = idleRule{days: days, loc: ref.loc}
 	}
 }
 
@@ -86,8 +83,13 @@ func (rc *rowCtx) idleNote() string {
 
 // idleStatus is the status an update applies to an existing entry shown as
 // shown: the row's, or "" (keep the entry's) when the idle rule protects it.
+// An importer with achievements never takes an entry out of Completed, with or
+// without an idle cutoff.
 func (rc *rowCtx) idleStatus(shown library.Status) library.Status {
 	st := library.Status(rc.entry.Status)
+	if shown == library.Completed && rc.ref.achievements != nil {
+		return ""
+	}
 	if rc.idle.days == 0 {
 		return st
 	}

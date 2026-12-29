@@ -199,6 +199,14 @@ func buildRowShare(row reviewRow, year int, name string) *shareCard {
 	if n := len(row.Goals.Goals); n > 0 {
 		facts = append(facts, shareFact{strconv.Itoa(goalsReached(row.Goals.Goals)) + " of " + strconv.Itoa(n), "goals reached"})
 	}
+	if a := row.Achievements; a != nil {
+		n := strconv.Itoa(a.Count)
+		if row.HideTotal {
+			heroV, heroL, facts = n, "achievements", facts[:0]
+		} else if len(facts) < 3 {
+			facts = append(facts, shareFact{n, "achievements"})
+		}
+	}
 	c.text(shareMargin, 360, 130, true, "text-strong", shareFit(heroV, 130, true, shareInner))
 	c.text(shareMargin, 412, 34, false, "text-secondary", shareFit(heroL, 34, false, shareInner))
 	col := shareInner / 3

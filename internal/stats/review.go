@@ -54,8 +54,8 @@ type TopEntry struct {
 // Finished counts the completed display runs of the year. Rewatches counts
 // the repeat runs (run number above 1) completed in the year; MostRepeated is
 // the entry with the most of them (MostRepeatedTimes), nil without repeats.
-// A kind has a KindYear only with a finished entry, time or a finished repeat
-// run in the year.
+// A kind has a KindYear only with a finished entry, time, a finished repeat
+// run or an unlocked achievement in the year.
 type KindYear struct {
 	PluginID, Kind    string
 	Totals            Totals
@@ -70,6 +70,8 @@ type KindYear struct {
 	Rewatches         int
 	MostRepeated      *TopEntry
 	MostRepeatedTimes int
+	// Achievements is nil when none was unlocked in the year.
+	Achievements *AchievementsYear
 }
 
 // PluginTime is the time one plugin's kinds measured in the year.
@@ -99,8 +101,8 @@ type Review struct {
 // the statistics page (no status filter): the numbers equal Build's for the
 // period 1 January to 31 December. prev holds the inputs of the previous year
 // and only feeds the genres' previous ranks (nil when unknown). A kind gets a
-// review only when it has a finished entry, time or a finished repeat run in
-// the year (a dated dropped entry alone is no activity). Finished dates are
+// review only when it has a finished entry, time, a finished repeat run or an
+// unlocked achievement (Input.Unlocks, the caller's selection) in the year (a dated dropped entry alone is no activity). Finished dates are
 // calendar days and keep their written day; loc is the configured zone the
 // caller resolved the year in and does not shift them.
 func YearReview(inputs []Input, prev []Input, year int, loc *time.Location) Review {
@@ -114,7 +116,8 @@ func YearReview(inputs []Input, prev []Input, year int, loc *time.Location) Revi
 	for i, in := range inputs {
 		kr := rep.Kinds[i]
 		rewatches, mostRepeated, mostTimes := repeats(facts[i])
-		if kr.Completed == 0 && kr.TimeSeconds == 0 && rewatches == 0 {
+		achievements := achievementsYear(in)
+		if kr.Completed == 0 && kr.TimeSeconds == 0 && rewatches == 0 && achievements == nil {
 			continue
 		}
 		hasTime := in.Kind.Stats != nil && in.Kind.Stats.Time != nil
@@ -129,6 +132,7 @@ func YearReview(inputs []Input, prev []Input, year int, loc *time.Location) Revi
 			Rewatches:         rewatches,
 			MostRepeated:      mostRepeated,
 			MostRepeatedTimes: mostTimes,
+			Achievements:      achievements,
 		}
 		if in.Kind.Genres.Enabled {
 			ranked := rankGenres(facts[i], hasTime, kr.Totals)

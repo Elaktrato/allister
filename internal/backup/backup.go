@@ -85,6 +85,12 @@
 // skips a pair of item and problem that exists already and leaves out one
 // whose item is not in the library. A replace restore replaces them too.
 //
+// Format 8 carries each item's achievements ("achievements": key, name,
+// description, unlocked and unlocked_at) and "achievements_completed", the
+// number of them when an import last completed the entry. An older Allister
+// would silently drop them, so it refuses the format. A restore reads formats
+// 1 to 8.
+//
 // In backup.json "format" and "format_version" must come before "items",
 // "series", "lists", "aliases", "dismissed_duplicates", "goals" and
 // "dismissed_attention" after it, and each of these nine members (and
@@ -137,7 +143,7 @@ const (
 	Format = "allister.backup"
 	// FormatVersion is the backup format version this code writes. A
 	// restore reads it and every older version (MinFormatVersion on).
-	FormatVersion = 7
+	FormatVersion = 8
 	// MinFormatVersion is the oldest format version a restore reads.
 	MinFormatVersion = 1
 	// MaxListed caps every row list of a Report.

@@ -12,7 +12,7 @@ import (
 	"github.com/allister/allister/internal/plugin"
 )
 
-// Backup records (format_version 7 of the universal backup; BackupEntryV1 is
+// Backup records (format_version 8 of the universal backup; BackupEntryV1 is
 // the entry of format 1). The JSON names are part of the backup format:
 // change them only together with the format version. sync_state is
 // deliberately not stored: a restore decides it.
@@ -55,6 +55,11 @@ type BackupItem struct {
 	CreatedAt     string         `json:"created_at,omitempty"` // RFC 3339 UTC
 	UpdatedAt     string         `json:"updated_at,omitempty"` // RFC 3339 UTC
 	Entry         *BackupEntry   `json:"entry,omitempty"`
+	// Achievements (format 8) are the item's achievements in the source's
+	// order; AchievementsCompleted is how many there were when an import
+	// last completed the entry for having all of them.
+	Achievements          []plugin.Achievement `json:"achievements,omitempty"`
+	AchievementsCompleted int                  `json:"achievements_completed,omitempty"`
 }
 
 // BackupTrailer is the trailer of a backed-up item (format 5): its https
@@ -369,6 +374,25 @@ func (l *Library) backupParts(ctx context.Context, ids []int64, items []BackupIt
 			items[i].Links = append(items[i].Links, plugin.Link{Label: a, URL: b})
 			return nil
 		}); err != nil {
+		return err
+	}
+
+	var ach plugin.Achievement
+	if err := l.eachRow(ctx, `SELECT item_id, key, name, description, unlocked, unlocked_at FROM achievements WHERE item_id IN (?) ORDER BY item_id, seq`, ids,
+		func(r *sql.Rows) (_ int64, err error) {
+			ach, err = scanAchievement(r, &id)
+			return id, err
+		},
+		func(i int) error {
+			items[i].Achievements = append(items[i].Achievements, ach)
+			return nil
+		}); err != nil {
+		return err
+	}
+	var completed int
+	if err := l.eachRow(ctx, `SELECT item_id, completed_total FROM achievement_sets WHERE item_id IN (?)`, ids,
+		func(r *sql.Rows) (int64, error) { return id, r.Scan(&id, &completed) },
+		func(i int) error { items[i].AchievementsCompleted = completed; return nil }); err != nil {
 		return err
 	}
 

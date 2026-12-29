@@ -243,8 +243,14 @@ type importerRef struct {
 	source   plugin.Source
 	srcInfo  plugin.SourceInfo
 	fallback []sourceRef
-	// idle is the run's idle cutoff (Handler reads it once per run).
+	// idle is the run's idle cutoff and loc the import owner's time zone
+	// (Handler reads both once per run).
 	idle idleRule
+	loc  *time.Location
+	// achievements is the importer's achievement capability with the source
+	// that paces it, nil when it has none.
+	achievements plugin.AchievementImporter
+	achSource    plugin.SourceInfo
 }
 
 // resolve finds the importer of an installed plugin (enabled or not).
@@ -282,6 +288,12 @@ func (r *Runner) resolve(pluginID, importerID string) (*importerRef, bool) {
 				ref.fallback = append(ref.fallback, sourceRef{source: p.Source(s.ID), info: s})
 				break
 			}
+		}
+	}
+	for _, s := range m.Sources {
+		if ref.info.AchievementSource != "" && s.ID == ref.info.AchievementSource {
+			ref.achievements, _ = p.Importer(importerID).(plugin.AchievementImporter)
+			ref.achSource = s
 		}
 	}
 	return ref, true
@@ -595,6 +607,7 @@ type importJob struct {
 	userID, importID int64
 	lib              *library.Library
 	mode             string
+	account          string // what was imported: an account import's account, else the file name
 }
 
 // Handler is the import_run job handler. It processes the pending rows of
@@ -647,8 +660,8 @@ func (r *Runner) begin(ctx context.Context, p Payload) (*importerRef, importJob,
 		return nil, job, fmt.Errorf("import %d: job of user %d for an import of user %d: %w", p.ImportID, p.UserID, owner, jobs.ErrPermanent)
 	}
 	var state, pluginID, importerID string
-	err = r.d.DB.QueryRowContext(ctx, `SELECT state, plugin_id, importer_id, mode FROM imports WHERE id=? AND user_id=?`, p.ImportID, job.userID).
-		Scan(&state, &pluginID, &importerID, &job.mode)
+	err = r.d.DB.QueryRowContext(ctx, `SELECT state, plugin_id, importer_id, mode, filename FROM imports WHERE id=? AND user_id=?`, p.ImportID, job.userID).
+		Scan(&state, &pluginID, &importerID, &job.mode, &job.account)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, job, nil // deleted
 	}
@@ -816,6 +829,7 @@ type rowCtx struct {
 	// generatedTitle: the title is Submit's "<id label> #<id>", not the file's
 	generatedTitle bool
 	idle           idleState
+	ach            achState
 }
 
 func (rc *rowCtx) pluginID() string { return rc.ref.manifest.ID }
@@ -836,6 +850,9 @@ func (r *Runner) process(ctx context.Context, ref *importerRef, job importJob, p
 	}
 	rc.kind = kind
 	r.applyIdle(rc)
+	if err := r.fetchAchievements(ctx, rc, job.account); err != nil {
+		return err
+	}
 	if rc.idType != "" {
 		rc.value = plugin.SingleLine(rc.entry.ExternalIDs[rc.idType], maxTitleRunes)
 	}
@@ -1146,7 +1163,7 @@ func (r *Runner) handleSaved(ctx context.Context, rc *rowCtx, saved *library.Ite
 		syncNote = r.syncJob(dctx, rc, saved.ID)
 	}
 	if le != nil {
-		return r.updateSaved(dctx, rc, saved, le, syncNote)
+		return r.updateSaved(dctx, rc, saved, le, joinNotes(syncNote, r.saveAchievements(dctx, rc, saved.ID)))
 	}
 	entry, notes := rc.build(saved)
 	entry.ItemID = saved.ID
@@ -1159,18 +1176,27 @@ func (r *Runner) handleSaved(ctx context.Context, rc *rowCtx, saved *library.Ite
 	}
 	label := strings.ToLower(rc.kind.Label)
 	return r.record(dctx, rc.importID, rc.seq, outcomeImported, saved.ID,
-		joinNotes(append([]string{"added to your list (" + label + " was already saved)"}, append(notes, syncNote)...)...))
+		joinNotes(append([]string{"added to your list (" + label + " was already saved)"}, append(notes, syncNote, r.saveNewAchievements(dctx, rc, saved.ID))...)...))
 }
 
 // updateSaved updates the item's existing entry le from the row as the import
 // mode allows; an entry left as it is records the row skipped.
 func (r *Runner) updateSaved(ctx context.Context, rc *rowCtx, saved *library.Item, le *library.Entry, syncNote string) error {
+	complete, err := r.completesEntry(ctx, rc, saved.ID, le)
+	if err != nil {
+		return err
+	}
 	apply := func(e library.Entry, newerThan *time.Time, note string) (done bool, err error) {
 		updated, uerr := rc.lib.ApplyImport(ctx, saved.ID, e, newerThan)
 		switch {
 		case uerr != nil:
 			return true, r.record(ctx, rc.importID, rc.seq, outcomeFailed, saved.ID, uerr.Error())
 		case updated:
+			if complete {
+				if err := rc.lib.SetAchievementsCompleted(ctx, saved.ID, len(rc.ach.list)); err != nil {
+					return true, fmt.Errorf("import %d: %w", rc.importID, err)
+				}
+			}
 			return true, r.record(ctx, rc.importID, rc.seq, outcomeUpdated, saved.ID, joinNotes(note, syncNote))
 		}
 		return false, nil
@@ -1189,7 +1215,18 @@ func (r *Runner) updateSaved(ctx context.Context, rc *rowCtx, saved *library.Ite
 		if status == library.Paused && le.Status != library.Paused {
 			note = joinNotes(note, rc.idleNote())
 		}
-		if done, err := apply(library.Entry{Status: status, Rating: rc.entry.Rating, Progress: rc.entry.Progress}, newerThan, note); done {
+		upd := library.Entry{Status: status, Rating: rc.entry.Rating, Progress: rc.entry.Progress}
+		if complete {
+			upd.Status, upd.FinishedOn = library.Completed, rc.lastUnlockDay()
+			note = "updated from the source; " + rc.completeNote()
+		}
+		if done, err := apply(upd, newerThan, note); done {
+			return err
+		}
+	}
+	// having every achievement completes the entry also without a newer row
+	if complete {
+		if done, err := apply(library.Entry{Status: library.Completed, FinishedOn: rc.lastUnlockDay()}, nil, rc.completeNote()); done {
 			return err
 		}
 	}
@@ -1207,6 +1244,13 @@ func (r *Runner) updateSaved(ctx context.Context, rc *rowCtx, saved *library.Ite
 // build is buildEntry for the row, with the note of an idle pause.
 func (rc *rowCtx) build(item *library.Item) (library.Entry, []string) {
 	entry, notes := buildEntry(rc.kind, item, rc.entry)
+	if rc.allUnlocked() {
+		entry.Status = library.Completed
+		if day := rc.lastUnlockDay(); entry.FinishedOn == nil && day != nil && (entry.StartedOn == nil || !day.Before(*entry.StartedOn)) {
+			entry.FinishedOn = day
+		}
+		return entry, append(notes, rc.completeNote())
+	}
 	if n := rc.idleNote(); n != "" {
 		notes = append(notes, n)
 	}
@@ -1304,5 +1348,5 @@ func (r *Runner) saveManual(ctx context.Context, rc *rowCtx, reason, outcome str
 // finishSaved enqueues the sync job (cover, credits) for a saved item and
 // records the row.
 func (r *Runner) finishSaved(ctx context.Context, rc *rowCtx, itemID int64, outcome, msg string) error {
-	return r.record(ctx, rc.importID, rc.seq, outcome, itemID, joinNotes(msg, r.syncJob(ctx, rc, itemID)))
+	return r.record(ctx, rc.importID, rc.seq, outcome, itemID, joinNotes(msg, r.saveNewAchievements(ctx, rc, itemID), r.syncJob(ctx, rc, itemID)))
 }

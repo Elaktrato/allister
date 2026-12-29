@@ -49,8 +49,9 @@ type rowView struct {
 	// Started and Finished are the entry's calendar days (2006-01-02, "" when unset)
 	Started, Finished string
 	Progress          []progressCell
-	ShowLabels        bool // more than one track: labels are visible
-	BarPct            int  // the card's progress bar (0-100; -1: no bounded total)
+	Achievements      string // "23 / 50", "" for an item without any
+	ShowLabels        bool   // more than one track: labels are visible
+	BarPct            int    // the card's progress bar (0-100; -1: no bounded total)
 	CanIncrement      bool
 	IncrementLabel    string
 	Score, ScoreAttr  string
@@ -390,6 +391,8 @@ func (s *server) rowView(m plugin.Manifest, row library.Row, ret string, cols []
 		switch c.Core {
 		case "":
 			cell.Text, _ = fieldText(c.Field, it.Fields[c.Key])
+		case plugin.ColumnAchievements: // drawn as a text cell
+			cell.Core, cell.Text = "", achievementsText(row.Achievements)
 		case userTagsColumn: // drawn as a text cell
 			cell.Core, cell.Text = "", strings.Join(row.UserTags, ", ")
 		}
@@ -400,6 +403,7 @@ func (s *server) rowView(m plugin.Manifest, row library.Row, ret string, cols []
 	}
 	v.Progress, v.BarPct = rowProgress(k, row)
 	v.ShowLabels = len(v.Progress) > 1
+	v.Achievements = achievementsText(row.Achievements)
 	if def, ok := primaryTrack(k, it.ProgressKeys); ok {
 		total, bounded := progressTotal(def, it.Fields)
 		v.CanIncrement = !bounded || e.Progress[def.Key] < total

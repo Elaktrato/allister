@@ -32,7 +32,7 @@ func TestManifest(t *testing.T) {
 	if k.Label != "Game" || k.LabelPlural != "Games" {
 		t.Fatalf("kind labels = %q %q", k.Label, k.LabelPlural)
 	}
-	if !k.Genres.Enabled || !k.Tags.Enabled || len(k.Sections) != 7 {
+	if !k.Genres.Enabled || !k.Tags.Enabled || len(k.Sections) != 8 {
 		t.Fatalf("%+v", k)
 	}
 	if !slices.Equal(k.Progress.Defaults, []string{"playtime"}) || k.Progress.PrimaryKey != "" {
@@ -107,7 +107,7 @@ func TestGameKindStatusesProgressAndTerms(t *testing.T) {
 func TestGameKindSectionsAndTitles(t *testing.T) {
 	k := gameKind()
 	wantTypes := []plugin.SectionType{
-		plugin.SectionInfo, plugin.SectionText, plugin.SectionTitles,
+		plugin.SectionInfo, plugin.SectionText, plugin.SectionAchievements, plugin.SectionTitles,
 		plugin.SectionGenres, plugin.SectionTags, plugin.SectionRecommendations, plugin.SectionLinks,
 	}
 	if len(k.Sections) != len(wantTypes) {
@@ -136,7 +136,7 @@ func TestGameKindColumns(t *testing.T) {
 			optional = append(optional, c.Key)
 		}
 	}
-	if !slices.Equal(defaults, []string{"year", plugin.ColumnProgress, plugin.ColumnRating, plugin.ColumnStatus, plugin.ColumnUpdated}) {
+	if !slices.Equal(defaults, []string{"year", plugin.ColumnProgress, plugin.ColumnAchievements, plugin.ColumnRating, plugin.ColumnStatus, plugin.ColumnUpdated}) {
 		t.Fatalf("default columns = %+v", defaults)
 	}
 	if !slices.Equal(optional, []string{"platforms", "developer", "publisher", "released_on", "release_status", "time_main", "time_extra", "time_complete"}) {
@@ -236,6 +236,7 @@ func TestManifestImportersAndExporter(t *testing.T) {
 		FallbackTitleLang:  "en",
 		UnmatchedNote:      "Imported from Steam; IGDB and the Steam store had no match for #{id}.",
 		IdlePause:          true,
+		AchievementSource:  SourceSteam,
 	}
 	for _, c := range []struct {
 		idx  int
