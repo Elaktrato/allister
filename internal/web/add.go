@@ -52,7 +52,8 @@ type progressInput struct {
 	Name, Label, Value, Max, Total string
 	Duration, Percent              bool
 	// Inactive marks a track outside the selected combination (edit
-	// dialog), shown muted with Hint naming a combination that uses it.
+	// dialog), hidden until it is selected; Hint names a combination that
+	// uses it, for a page without JavaScript.
 	Inactive bool
 	Hint     string
 }
