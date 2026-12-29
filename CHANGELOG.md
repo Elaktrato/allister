@@ -4,9 +4,9 @@ All notable changes to Allister. Versions follow [semantic versioning](https://s
 
 How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - YYYY-MM-DD` section on `main`, run `scripts/release-check.sh vX.Y.Z`, then push an annotated tag (`git tag -a vX.Y.Z -m "Allister vX.Y.Z"`, `git push origin vX.Y.Z`). The Release workflow publishes the image and the GitHub release; its notes list every commit since the previous tag, grouped by Conventional Commit prefix. Details: [docs/ci.md](docs/ci.md#releases).
 
-## Unreleased
+## v0.11.0 - 2026-12-29
 
-Steam achievements (migration 00037, backup format 8).
+Steam achievements with their unlock dates, progress that fills in when you complete something, and tidier cards (migration 00037, backup format 8).
 
 ### Added
 
@@ -23,6 +23,7 @@ Steam achievements (migration 00037, backup format 8).
 
 ### Upgrading
 
+- **Nothing to do.** Allister updates the v0.10.0 database when it starts. Coming from v0.7.0 or older, read the v0.8.0 notes below first.
 - **Going back to v0.10.0** works on the same database: the achievements are hidden there, and a Steam import may set a completed game back to Playing.
 - Backups are now format 8. v0.10.0 and older refuse them; backups of formats 1 to 7 still restore.
 - The achievements arrive with the next Steam import.
