@@ -3,7 +3,7 @@
 <h1 class="mb-6 text-2xl font-semibold">{{.Heading}}</h1>
 {{if .Kinds}}
 <nav class="mb-4 flex flex-wrap gap-2 text-sm" aria-label="Kind">
-  {{range .Kinds}}<a href="{{.Value}}"{{if .Selected}} aria-current="page"{{end}} class="rounded px-3 py-1 {{if .Selected}}bg-slate-700{{else}}hover:bg-slate-800{{end}}">{{.Label}}</a>{{end}}
+  {{range .Kinds}}<a href="{{.Value}}"{{if .Selected}} aria-current="page"{{end}} class="btn-sm {{if .Selected}}bg-slate-700{{else}}hover:bg-slate-800{{end}}">{{.Label}}</a>{{end}}
 </nav>
 {{end}}
 <form method="post" action="{{.Action}}" enctype="multipart/form-data" class="max-w-2xl space-y-4">
@@ -44,8 +44,8 @@
     <textarea name="comment" rows="3" maxlength="10000" class="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-2">{{.Comment}}</textarea>
   </label>
   <div class="flex justify-end gap-3">
-    <a href="{{.CancelURL}}" class="rounded px-4 py-2 hover:bg-slate-800">Cancel</a>
-    <button type="submit" class="rounded bg-indigo-600 px-4 py-2 font-medium hover:bg-indigo-500">{{.Submit}}</button>
+    <a href="{{.CancelURL}}" class="btn hover:bg-slate-800">Cancel</a>
+    <button type="submit" class="btn bg-indigo-600 font-medium hover:bg-indigo-500">{{.Submit}}</button>
   </div>
 </form>
 {{end}}

@@ -13,7 +13,7 @@
   {{if .Error}}
   <div class="flex flex-wrap items-center gap-3 text-sm">{{template "bulk_fields" .Bar}}</div>
   <div class="flex flex-wrap items-center gap-3">
-    <button type="submit" class="rounded bg-indigo-600 px-4 py-2 font-medium hover:bg-indigo-500">Continue</button>
+    <button type="submit" class="btn bg-indigo-600 font-medium hover:bg-indigo-500">Continue</button>
     <a href="{{.CancelURL}}" class="text-indigo-300 hover:underline">Cancel</a>
   </div>
   {{else}}
@@ -22,7 +22,7 @@
   <input type="hidden" name="expect" value="{{.Count}}">
   <input type="hidden" name="confirm" value="1">
   <div class="flex flex-wrap items-center gap-3">
-    <button type="submit" class="rounded bg-indigo-600 px-4 py-2 font-medium hover:bg-indigo-500">{{.Submit}}</button>
+    <button type="submit" class="btn bg-indigo-600 font-medium hover:bg-indigo-500">{{.Submit}}</button>
     <a href="{{.CancelURL}}" class="text-indigo-300 hover:underline">Cancel</a>
   </div>
   {{end}}

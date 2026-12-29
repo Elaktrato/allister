@@ -3,7 +3,7 @@
 <div class="flex flex-col gap-1">
   <label for="{{.ID}}" class="text-slate-300">{{.Label}}{{if .Set}} <span class="text-emerald-400" data-secret-set="{{.Field}}">set</span>{{end}}</label>
   <input id="{{.ID}}" type="password" name="{{.Field}}" autocomplete="new-password" {{if .Set}}placeholder="Replace (leave empty to keep)" {{end}}class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
-  {{if .Set}}<button type="submit" form="notify-clear-{{.Field}}" class="rounded-md border border-slate-700 px-3 py-2 text-sm text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 self-start">Clear {{.Noun}}</button>{{end}}
+  {{if .Set}}<button type="submit" form="notify-clear-{{.Field}}" class="btn border border-slate-700 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 self-start">Clear {{.Noun}}</button>{{end}}
 </div>
 {{end}}
 {{define "content"}}
@@ -31,7 +31,7 @@
       </dl>
       {{if .CanTest}}
       <form method="post" action="/settings/notify/test">
-        <button type="submit" class="rounded-md border border-slate-700 px-3 py-2 text-sm text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Send test notification</button>
+        <button type="submit" class="btn border border-slate-700 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Send test notification</button>
         <span class="ml-2 text-sm text-slate-400">Sends one message to the saved target now, whatever the switches below say.</span>
       </form>
       {{end}}
@@ -71,7 +71,7 @@
         </fieldset>
         <label class="flex items-start gap-2 text-slate-300"><input type="checkbox" name="allow_http" value="1"{{if .AllowHTTP}} checked{{end}} class="mt-1 h-4 w-4 accent-indigo-500"> <span>Allow plain http on my network (only for an http:// address on your own network; everything else must be https)</span></label>
         <p class="text-slate-400">Changing a server needs its token or secret again.</p>
-        <button type="submit" class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 self-start">Save target</button>
+        <button type="submit" class="btn bg-indigo-600 font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 self-start">Save target</button>
       </form>
     </section>
 
@@ -83,12 +83,12 @@
         <label class="flex items-start gap-2 text-slate-300"><input type="checkbox" name="sync" value="1"{{if .Sync}} checked{{end}} class="mt-1 h-4 w-4 accent-indigo-500"> <span>A background sync gave up (at most one message an hour)</span></label>
         <label class="flex items-start gap-2 text-slate-300"><input type="checkbox" name="backup" value="1"{{if .Backup}} checked{{end}} class="mt-1 h-4 w-4 accent-indigo-500"> <span>A backup or its upload failed</span></label>
         <label class="flex items-start gap-2 text-slate-300"><input type="checkbox" name="sequel" value="1"{{if .Sequel}} checked{{end}} class="mt-1 h-4 w-4 accent-indigo-500"> <span>New sequel: a follow-up to something you finished is listed at the source and is not in your library (checked weekly)</span></label>
-        <button type="submit" class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 self-start">Save</button>
+        <button type="submit" class="btn bg-indigo-600 font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 self-start">Save</button>
       </form>
       {{if .CanCheck}}
       <form method="post" action="/settings/notify/sequels/check" class="mt-4 text-sm">
         <p class="mb-2 text-slate-300" data-sequel-status>{{.SequelLine}}</p>
-        <button type="submit" class="rounded-md border border-slate-700 px-3 py-2 text-sm text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Check now</button>
+        <button type="submit" class="btn border border-slate-700 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Check now</button>
         <span class="ml-2 text-slate-400">Looks for sequels now instead of waiting for the weekly check.</span>
       </form>
       {{end}}

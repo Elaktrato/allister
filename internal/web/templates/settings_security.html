@@ -41,7 +41,7 @@
         </fieldset>
         <label class="flex flex-col gap-1"><span class="text-slate-300">Current password</span>
           <input type="password" name="current" required autocomplete="current-password" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
-        <div><button type="submit" class="rounded-md border border-slate-700 px-3 py-2 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Switch Accounts off</button></div>
+        <div><button type="submit" class="btn border border-slate-700 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Switch Accounts off</button></div>
       </form>
       {{end}}
     </section>
@@ -52,7 +52,7 @@
       <form method="post" action="/settings/security/disable" class="flex flex-col gap-3 text-sm" autocomplete="off">
         <label class="flex flex-col gap-1"><span class="text-slate-300">Current password</span>
           <input type="password" name="current" required autocomplete="current-password" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
-        <div><button type="submit" class="rounded-md border border-slate-700 px-3 py-2 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Turn the lock off</button></div>
+        <div><button type="submit" class="btn border border-slate-700 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Turn the lock off</button></div>
       </form>
       {{else if .Reset}}
       <p class="rounded border border-amber-700 bg-amber-950 p-3 text-sm text-amber-200" role="note" data-reset-note>The password lock was reset by <code>ALLISTER_RESET_ACCESS</code>. Remove that variable and restart Allister to lock again.</p>
@@ -65,7 +65,7 @@
           <input type="password" name="password" required minlength="{{.MinLen}}" autocomplete="new-password" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
         <label class="flex flex-col gap-1"><span class="text-slate-300">Repeat the password</span>
           <input type="password" name="confirm" required minlength="{{.MinLen}}" autocomplete="new-password" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
-        <div><button type="submit" class="rounded-md bg-indigo-600 px-3 py-2 font-medium text-white hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Turn the lock on</button></div>
+        <div><button type="submit" class="btn bg-indigo-600 font-medium text-white hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Turn the lock on</button></div>
       </form>
       {{end}}
     </section>
@@ -88,7 +88,7 @@
         <label class="flex flex-col gap-1"><span class="text-slate-300">Repeat the password</span>
           <input type="password" name="confirm" required minlength="{{.MinLen}}" autocomplete="new-password" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
         {{end}}
-        <div><button type="submit" class="rounded-md bg-indigo-600 px-3 py-2 font-medium text-white hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Switch accounts on</button></div>
+        <div><button type="submit" class="btn bg-indigo-600 font-medium text-white hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Switch accounts on</button></div>
       </form>
       {{end}}
     </section>
@@ -109,7 +109,7 @@
           <input type="password" name="new" required minlength="{{.MinLen}}" autocomplete="new-password" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
         <label class="flex flex-col gap-1"><span class="text-slate-300">Repeat the new password</span>
           <input type="password" name="confirm" required minlength="{{.MinLen}}" autocomplete="new-password" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
-        <div><button type="submit" class="rounded-md bg-indigo-600 px-3 py-2 font-medium text-white hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Change password</button></div>
+        <div><button type="submit" class="btn bg-indigo-600 font-medium text-white hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Change password</button></div>
       </form>
     </section>
 
@@ -119,11 +119,11 @@
       {{if .CalendarURL}}
       <div class="mb-3 flex flex-col gap-2 text-sm sm:flex-row sm:items-center">
         <input id="calendar-link" type="text" readonly value="{{.CalendarURL}}" aria-label="Calendar link" class="w-full min-w-0 rounded-md border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-slate-200 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
-        <button type="button" data-copy="calendar-link" data-copied-label="Copied" class="shrink-0 rounded-md border border-slate-700 px-3 py-2 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Copy</button>
+        <button type="button" data-copy="calendar-link" data-copied-label="Copied" class="btn shrink-0 border border-slate-700 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Copy</button>
       </div>
       {{end}}
       <form method="post" action="/settings/security/calendar" class="text-sm">
-        <button type="submit" class="rounded-md border border-slate-700 px-3 py-2 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">New link</button>
+        <button type="submit" class="btn border border-slate-700 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">New link</button>
         <span class="ml-2 text-slate-400">The old link stops working.</span>
       </form>
     </section>
@@ -138,13 +138,13 @@
             <p class="text-xs text-slate-400">Logged in {{.Created}} · last used {{.LastUsed}}</p>
           </div>
           <form method="post" action="/settings/security/sessions/{{.Hash}}/logout">
-            <button type="submit" class="rounded-md border border-slate-700 px-3 py-1.5 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Log out</button>
+            <button type="submit" class="btn-sm border border-slate-700 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Log out</button>
           </form>
         </li>
         {{end}}
       </ul>
       <form method="post" action="/logout/all" class="text-sm">
-        <button type="submit" class="rounded-md border border-slate-700 px-3 py-2 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Log out everywhere</button>
+        <button type="submit" class="btn border border-slate-700 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Log out everywhere</button>
         <span class="ml-2 text-slate-400">Including this device.</span>
       </form>
     </section>

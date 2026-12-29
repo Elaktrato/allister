@@ -45,34 +45,34 @@
             <option value="" selected>Rating</option>
             {{range .RateOptions}}<option value="{{.Value}}">{{.Label}}</option>{{end}}
           </select>
-          <button type="submit" name="action" value="rate" class="rounded bg-indigo-600 px-3 py-1.5 text-sm font-medium hover:bg-indigo-500">Save</button>
+          <button type="submit" name="action" value="rate" class="btn-sm bg-indigo-600 font-medium hover:bg-indigo-500">Save</button>
         </form>
         {{else if eq .Type "progress"}}
         <form method="post" action="{{.Action}}" hx-post="{{.Action}}" hx-target="closest li" hx-swap="outerHTML" class="flex flex-wrap items-center gap-2">
           <input type="hidden" name="type" value="{{.Type}}">
-          {{if .ToTotal}}<button type="submit" name="action" value="progress_to_total" class="rounded bg-indigo-600 px-3 py-1.5 text-sm font-medium hover:bg-indigo-500">{{.ToTotal}}</button>{{end}}
-          {{if .TotalToProg}}<button type="submit" name="action" value="total_to_progress" class="rounded bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">{{.TotalToProg}}</button>{{end}}
-          {{if .NotDone}}<button type="submit" name="action" value="not_completed" class="rounded bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">{{.NotDone}}</button>{{end}}
+          {{if .ToTotal}}<button type="submit" name="action" value="progress_to_total" class="btn-sm bg-indigo-600 font-medium hover:bg-indigo-500">{{.ToTotal}}</button>{{end}}
+          {{if .TotalToProg}}<button type="submit" name="action" value="total_to_progress" class="btn-sm bg-slate-800 hover:bg-slate-700">{{.TotalToProg}}</button>{{end}}
+          {{if .NotDone}}<button type="submit" name="action" value="not_completed" class="btn-sm bg-slate-800 hover:bg-slate-700">{{.NotDone}}</button>{{end}}
         </form>
         {{end}}
         {{if .HasInputs}}
         <form method="post" action="{{.Action}}" hx-post="{{.Action}}" hx-target="closest li" hx-swap="outerHTML" class="flex flex-wrap items-end gap-3">
           <input type="hidden" name="type" value="{{.Type}}">
           {{template "item_inputs" .Form}}
-          <button type="submit" name="action" value="fields" class="rounded bg-indigo-600 px-3 py-1.5 text-sm font-medium hover:bg-indigo-500">Save</button>
+          <button type="submit" name="action" value="fields" class="btn-sm bg-indigo-600 font-medium hover:bg-indigo-500">Save</button>
         </form>
         {{end}}
         {{if .CanFill}}
         <form method="post" action="{{.Action}}" hx-post="{{.Action}}" hx-target="closest li" hx-swap="outerHTML" hx-disabled-elt="find button" class="inline">
           <input type="hidden" name="type" value="{{.Type}}">
-          <button type="submit" name="action" value="fill" class="rounded bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">Fill from source</button>
+          <button type="submit" name="action" value="fill" class="btn-sm bg-slate-800 hover:bg-slate-700">Fill from source</button>
         </form>
         {{end}}
-        {{with .EditURL}}<a href="{{.}}" class="rounded bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">Edit details</a>{{end}}
-        {{with .UploadURL}}<a href="{{.}}" class="rounded bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">Upload a cover</a>{{end}}
+        {{with .EditURL}}<a href="{{.}}" class="btn-sm bg-slate-800 hover:bg-slate-700">Edit details</a>{{end}}
+        {{with .UploadURL}}<a href="{{.}}" class="btn-sm bg-slate-800 hover:bg-slate-700">Upload a cover</a>{{end}}
         <form method="post" action="{{.Action}}" hx-post="{{.Action}}" hx-target="closest li" hx-swap="outerHTML" class="inline">
           <input type="hidden" name="type" value="{{.Type}}">
-          <button type="submit" name="action" value="dismiss" class="rounded bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">It's fine</button>
+          <button type="submit" name="action" value="dismiss" class="btn-sm bg-slate-800 hover:bg-slate-700">It's fine</button>
         </form>
       </div>
     </div>
@@ -92,7 +92,7 @@
       <form method="post" action="{{.Action}}" hx-post="{{.Action}}" hx-target="closest li" hx-swap="outerHTML" class="mt-2">
         <input type="hidden" name="type" value="{{.Type}}">
         <input type="hidden" name="hidden" value="1">
-        <button type="submit" name="action" value="undismiss" class="rounded bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700">Show again</button>
+        <button type="submit" name="action" value="undismiss" class="btn-sm bg-slate-800 hover:bg-slate-700">Show again</button>
       </form>
     </div>
   </div>
