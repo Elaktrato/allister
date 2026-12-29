@@ -71,8 +71,8 @@ func manifest() plugin.Manifest {
 			Statuses:   statusLabels,
 			Progress: plugin.ProgressSpec{
 				Eligible: []plugin.ProgressDef{
-					{Key: "chapter", Type: plugin.Count, Label: "Chapter", TotalField: "chapters"},
-					{Key: "volume", Type: plugin.Count, Label: "Volume", TotalField: "volumes"},
+					{Key: "chapter", Type: plugin.Count, Label: "Chapter", ShortLabel: "Ch", TotalField: "chapters"},
+					{Key: "volume", Type: plugin.Count, Label: "Volume", ShortLabel: "Vol", TotalField: "volumes"},
 				},
 				// Chapter + Volume by default: +1 adds chapters, the volume
 				// is typed by hand. Items that tracked chapters only switch

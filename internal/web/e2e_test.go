@@ -108,7 +108,7 @@ func TestManualEntryAndPersonFlow(t *testing.T) {
 	e.fp.cast[0].Character.ImageURL = imgs.URL + "/c.jpg"
 	e.fp.cast[0].Actor.ImageURL = imgs.URL + "/a.jpg"
 
-	if rec := e.do("POST", "/anime/anilist/1535/add", url.Values{"status": {"completed"}, "rating": {"8"}}, true); rec.Code != 204 {
+	if rec := e.do("POST", "/anime/anilist/1535/add", url.Values{"status": {"completed"}, "rating": {"8"}, "progress": {"30"}}, true); rec.Code != 204 {
 		t.Fatalf("add: %d", rec.Code)
 	}
 	// run the queued sync job so cast and people exist

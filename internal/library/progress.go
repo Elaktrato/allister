@@ -41,6 +41,41 @@ func progressBound(def plugin.ProgressDef, item *Item) (total float64, bounded b
 	return 0, false
 }
 
+// CompletedProgress returns what a completed entry of item has reached, by
+// key: the total of every active progress track that has a known one.
+// Percent is 100, a count, pages or duration track its total field, and the
+// duration track of the kind's statistics the length of a completed item
+// (StatsTimeDef: CompletedField in minutes, the track in seconds). Tracks
+// without a known total, such as a playtime, are left out.
+func CompletedProgress(kind plugin.KindDef, item *Item) map[string]float64 {
+	out := map[string]float64{}
+	for _, t := range activeTracks(kind, item) {
+		total := t.total
+		if !t.bounded {
+			total = completedSeconds(kind, item, t.key)
+		}
+		// stored progress is a whole number
+		if total = math.Floor(total); total > 0 {
+			out[t.key] = total
+		}
+	}
+	return out
+}
+
+// completedSeconds is the length of a completed item when key is the
+// duration track of the kind's statistics, 0 when it is not or the length is
+// unknown.
+func completedSeconds(kind plugin.KindDef, item *Item, key string) float64 {
+	if kind.Stats == nil || kind.Stats.Time == nil || kind.Stats.Time.DurationKey != key {
+		return 0
+	}
+	v := item.Fields[kind.Stats.Time.CompletedField].Num
+	if v == nil {
+		return 0
+	}
+	return *v * 60
+}
+
 func checkProgressValue(def plugin.ProgressDef, v, total float64, bounded bool) error {
 	what := def.Key
 	if math.IsNaN(v) || math.IsInf(v, 0) {
@@ -243,7 +278,7 @@ func incrementPoint(ctx context.Context, tx *sql.Tx, runID int64, key string) (s
 }
 
 // txItem builds the Item that entry validation needs (active keys and the
-// numeric total fields) from reads inside tx, and returns its KindDef.
+// numeric fields that hold its totals) from reads inside tx, and returns its KindDef.
 func (l *Library) txItem(ctx context.Context, tx *sql.Tx, itemID int64) (*Item, plugin.KindDef, error) {
 	pluginID, kindKey, active, _, err := itemMeta(ctx, tx, l.userID, itemID)
 	if err != nil {
@@ -254,13 +289,19 @@ func (l *Library) txItem(ctx context.Context, tx *sql.Tx, itemID int64) (*Item, 
 		return nil, def, err
 	}
 	it := &Item{ID: itemID, PluginID: pluginID, Kind: kindKey, ProgressKeys: active}
+	var fields []string
 	for _, d := range def.Progress.Eligible {
-		if d.TotalField == "" || !slices.Contains(active, d.Key) {
-			continue
+		if d.TotalField != "" && slices.Contains(active, d.Key) {
+			fields = append(fields, d.TotalField)
 		}
+	}
+	if st := def.Stats; st != nil && st.Time != nil && st.Time.CompletedField != "" && slices.Contains(active, st.Time.DurationKey) {
+		fields = append(fields, st.Time.CompletedField)
+	}
+	for _, key := range fields {
 		var n float64
 		err := tx.QueryRowContext(ctx, `SELECT num FROM item_fields WHERE item_id = ? AND key = ? AND num IS NOT NULL ORDER BY seq LIMIT 1`,
-			itemID, d.TotalField).Scan(&n)
+			itemID, key).Scan(&n)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -270,7 +311,7 @@ func (l *Library) txItem(ctx context.Context, tx *sql.Tx, itemID int64) (*Item, 
 		if it.Fields == nil {
 			it.Fields = map[string]plugin.FieldValue{}
 		}
-		it.Fields[d.TotalField] = plugin.FieldValue{Num: &n}
+		it.Fields[key] = plugin.FieldValue{Num: &n}
 	}
 	return it, def, nil
 }

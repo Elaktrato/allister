@@ -10,9 +10,10 @@
     
     <a href="/tvNORM" title="Part 2 of Saga" class="mt-1 inline-block max-w-full truncate rounded bg-slate-800 px-1.5 text-xs text-indigo-300 hover:underline">2 · Saga</a>
     
-    <div class="mt-1 flex items-center justify-between gap-2 text-xs text-slate-300">
-      <span class="min-w-0"><span><span class="sr-only">Episode</span> 2 / ?</span></span>
-      <span class="flex shrink-0 items-center gap-2">
+    <div class="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-slate-300">
+
+      <span class="min-w-0 whitespace-nowrap"><span data-track class="block"><span class="sr-only">Episode</span> 2 / ?</span></span>
+      <span class="ml-auto flex shrink-0 items-center gap-2">
         <a href="/list/2/edit?return=%2Ftv" hx-get="/list/2/edit?return=%2Ftv" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="btn-icon bg-slate-800/80 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">edit</span></a>
         
         <form method="post" action="/list/2/increment" hx-post="/list/2/increment" hx-target="closest [data-card]" hx-swap="outerHTML" class="inline shrink-0">

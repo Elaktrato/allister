@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -231,6 +232,22 @@ func (s *server) validateAgainstItem(ctx context.Context, kind plugin.KindDef, p
 		return invalidMessage(err)
 	}
 	return ""
+}
+
+// fillCompleted sets the progress of a completed entry to the item's known
+// totals (library.CompletedProgress), as finishing it means. stored are the
+// saved values (nil for a new entry): a value the user changed in the form
+// wins, and then nothing is filled.
+func fillCompleted(kind plugin.KindDef, pc progressContext, e *library.Entry, stored map[string]float64) {
+	if e.Status != library.Completed {
+		return
+	}
+	for key, v := range e.Progress {
+		if v != stored[key] {
+			return
+		}
+	}
+	maps.Copy(e.Progress, library.CompletedProgress(kind, &library.Item{ProgressKeys: pc.Keys, Fields: pc.Fields}))
 }
 
 // parseDay reads a calendar day YYYY-MM-DD as its UTC midnight.
@@ -613,6 +630,7 @@ func (s *server) postAdd(w http.ResponseWriter, r *http.Request, pluginID string
 			s.addConflict(w, r, t, v)
 			return
 		}
+		fillCompleted(t.kind, t.progress(), &entry, nil)
 		msg = s.validateAgainstItem(r.Context(), t.kind, t.progress(), entry)
 	}
 	if msg != "" {
