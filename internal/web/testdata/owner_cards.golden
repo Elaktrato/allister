@@ -58,20 +58,20 @@
   <h1 class="text-3xl font-semibold">Shows</h1>
   <div class="ml-auto flex flex-wrap items-center gap-2">
     <span class="flex overflow-hidden rounded-md border border-slate-700" role="group" aria-label="View">
-  <a href="/tv?view=cards" aria-current="true" title="Card view" class="px-2.5 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 bg-slate-700 text-white"><span class="icon text-[1.125rem]" aria-hidden="true">grid_view</span><span class="sr-only">Card view</span></a>
-  <a href="/tv?view=table" title="Table view" class="px-2.5 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 text-slate-400 hover:bg-slate-800 hover:text-slate-200"><span class="icon text-[1.125rem]" aria-hidden="true">table_view</span><span class="sr-only">Table view</span></a>
+  <a href="/tv?view=cards" aria-current="true" title="Card view" class="flex h-[2.375rem] items-center px-2.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 bg-slate-700 text-white"><span class="icon text-[1.125rem]" aria-hidden="true">grid_view</span><span class="sr-only">Card view</span></a>
+  <a href="/tv?view=table" title="Table view" class="flex h-[2.375rem] items-center px-2.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 text-slate-400 hover:bg-slate-800 hover:text-slate-200"><span class="icon text-[1.125rem]" aria-hidden="true">table_view</span><span class="sr-only">Table view</span></a>
 </span>
     
-    <a href="/tv/manual/new" class="inline-flex items-center gap-1.5 rounded-md px-2.5 py-2 text-sm text-slate-300 hover:bg-slate-800 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">edit_note</span><span>Add manually</span></a>
-    <a href="/tv/search" class="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 py-2 pl-2.5 pr-3.5 text-sm font-medium text-white hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"><span class="icon text-[1.125rem]" aria-hidden="true">add</span><span>Add show</span></a>
+    <a href="/tv/manual/new" class="btn text-slate-300 hover:bg-slate-800 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">edit_note</span><span>Add manually</span></a>
+    <a href="/tv/search" class="btn bg-indigo-600 font-medium text-white hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"><span class="icon text-[1.125rem]" aria-hidden="true">add</span><span>Add show</span></a>
   </div>
 </div>
 
 <nav aria-label="Kinds" class="mb-3 flex flex-wrap gap-2">
   
-  <a href="/tv?view=cards" aria-current="true" class="rounded px-3 py-1 text-sm bg-slate-700 font-medium">All</a>
+  <a href="/tv?view=cards" aria-current="true" class="btn-sm bg-slate-700 font-medium">All</a>
   
-  <a href="/tv?tab=series&amp;view=cards" class="rounded px-3 py-1 text-sm bg-slate-900 hover:bg-slate-800">Series</a>
+  <a href="/tv?tab=series&amp;view=cards" class="btn-sm bg-slate-900 hover:bg-slate-800">Series</a>
   
 </nav>
 
@@ -115,7 +115,7 @@
   
   <fieldset id="filter-sort-control" class="mt-4 flex flex-wrap items-center gap-2"><legend class="sr-only">Sort by</legend>
   <select id="filter-sort-select" name="sort" aria-label="Sort by" class="rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"><option value="updated" selected>Recently updated</option><option value="title">Title</option><option value="rating">Score</option><option value="progress">Progress</option><option value="year">Year</option></select>
-  <button type="submit" id="filter-dir-toggle" name="dir" value="asc" aria-label="Sort ascending" title="Sort ascending" class="rounded-md border border-slate-700 bg-slate-950 p-1.5 text-slate-300 hover:bg-slate-800 hover:text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">arrow_downward</span></button>
+  <button type="submit" id="filter-dir-toggle" name="dir" value="asc" aria-label="Sort ascending" title="Sort ascending" class="btn-icon border border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800 hover:text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">arrow_downward</span></button>
 </fieldset>
   
   <details id="filter-panel" class="group">
@@ -186,14 +186,14 @@
         </fieldset>
       </div>
       <div class="mt-4 flex items-center gap-4 border-t border-slate-800 pt-4">
-        <button type="submit" class="rounded-md bg-indigo-600 px-3 py-1.5 font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Apply</button>
+        <button type="submit" class="btn-sm bg-indigo-600 font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Apply</button>
         <span id="filter-clear"></span>
       </div>
     </div>
   </details>
   
   <div class="mt-3">
-    <button type="submit" formaction="/tv/pick" hx-get="/tv/pick" hx-include="#list-filter" hx-target="#pick-result" hx-swap="innerHTML" hx-push-url="false" hx-sync="this:replace" class="inline-flex items-center gap-1.5 rounded-md border border-slate-700 px-3 py-1.5 font-medium text-slate-200 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">casino</span><span>Pick one</span></button>
+    <button type="submit" formaction="/tv/pick" hx-get="/tv/pick" hx-include="#list-filter" hx-target="#pick-result" hx-swap="innerHTML" hx-push-url="false" hx-sync="this:replace" class="btn-sm border border-slate-700 font-medium text-slate-200 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">casino</span><span>Pick one</span></button>
   </div>
 </form>
 
@@ -222,13 +222,13 @@
     
     <div class="mt-1 flex items-center justify-between gap-2 text-xs text-slate-300">
       <span class="min-w-0"><span><span class="sr-only">Episode</span> 0 / ?</span></span>
-      <span class="flex shrink-0 items-center gap-1">
-        <a href="/list/4/edit?return=%2Ftv%3Fview%3Dcards" hx-get="/list/4/edit?return=%2Ftv%3Fview%3Dcards" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="rounded bg-slate-800/80 p-1 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1rem]" aria-hidden="true">edit</span></a>
+      <span class="flex shrink-0 items-center gap-2">
+        <a href="/list/4/edit?return=%2Ftv%3Fview%3Dcards" hx-get="/list/4/edit?return=%2Ftv%3Fview%3Dcards" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="btn-icon bg-slate-800/80 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">edit</span></a>
         
         <form method="post" action="/list/4/increment" hx-post="/list/4/increment" hx-target="closest [data-card]" hx-swap="outerHTML" class="inline shrink-0">
           <input type="hidden" name="return" value="/tv?view=cards">
           <input type="hidden" name="view" value="cards">
-          <button type="submit" class="inline-flex min-h-11 min-w-11 items-center justify-center rounded bg-slate-800/80 px-2 py-0.5 text-sm hover:bg-slate-700 focus:outline-none sm:min-h-0 sm:min-w-0 focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label="Add one episode to Solo Show">+1</button>
+          <button type="submit" class="btn-icon bg-slate-800/80 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label="Add one episode to Solo Show">+1</button>
         </form>
         
       </span>
@@ -250,13 +250,13 @@
     
     <div class="mt-1 flex items-center justify-between gap-2 text-xs text-slate-300">
       <span class="min-w-0"><span><span class="sr-only">Episode</span> 0 / ?</span></span>
-      <span class="flex shrink-0 items-center gap-1">
-        <a href="/list/3/edit?return=%2Ftv%3Fview%3Dcards" hx-get="/list/3/edit?return=%2Ftv%3Fview%3Dcards" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="rounded bg-slate-800/80 p-1 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1rem]" aria-hidden="true">edit</span></a>
+      <span class="flex shrink-0 items-center gap-2">
+        <a href="/list/3/edit?return=%2Ftv%3Fview%3Dcards" hx-get="/list/3/edit?return=%2Ftv%3Fview%3Dcards" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="btn-icon bg-slate-800/80 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">edit</span></a>
         
         <form method="post" action="/list/3/increment" hx-post="/list/3/increment" hx-target="closest [data-card]" hx-swap="outerHTML" class="inline shrink-0">
           <input type="hidden" name="return" value="/tv?view=cards">
           <input type="hidden" name="view" value="cards">
-          <button type="submit" class="inline-flex min-h-11 min-w-11 items-center justify-center rounded bg-slate-800/80 px-2 py-0.5 text-sm hover:bg-slate-700 focus:outline-none sm:min-h-0 sm:min-w-0 focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label="Add one episode to Show 3Saga">+1</button>
+          <button type="submit" class="btn-icon bg-slate-800/80 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label="Add one episode to Show 3Saga">+1</button>
         </form>
         
       </span>
@@ -278,13 +278,13 @@
     
     <div class="mt-1 flex items-center justify-between gap-2 text-xs text-slate-300">
       <span class="min-w-0"><span><span class="sr-only">Episode</span> 0 / ?</span></span>
-      <span class="flex shrink-0 items-center gap-1">
-        <a href="/list/2/edit?return=%2Ftv%3Fview%3Dcards" hx-get="/list/2/edit?return=%2Ftv%3Fview%3Dcards" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="rounded bg-slate-800/80 p-1 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1rem]" aria-hidden="true">edit</span></a>
+      <span class="flex shrink-0 items-center gap-2">
+        <a href="/list/2/edit?return=%2Ftv%3Fview%3Dcards" hx-get="/list/2/edit?return=%2Ftv%3Fview%3Dcards" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="btn-icon bg-slate-800/80 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">edit</span></a>
         
         <form method="post" action="/list/2/increment" hx-post="/list/2/increment" hx-target="closest [data-card]" hx-swap="outerHTML" class="inline shrink-0">
           <input type="hidden" name="return" value="/tv?view=cards">
           <input type="hidden" name="view" value="cards">
-          <button type="submit" class="inline-flex min-h-11 min-w-11 items-center justify-center rounded bg-slate-800/80 px-2 py-0.5 text-sm hover:bg-slate-700 focus:outline-none sm:min-h-0 sm:min-w-0 focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label="Add one episode to Show 2Saga">+1</button>
+          <button type="submit" class="btn-icon bg-slate-800/80 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label="Add one episode to Show 2Saga">+1</button>
         </form>
         
       </span>
@@ -306,13 +306,13 @@
     
     <div class="mt-1 flex items-center justify-between gap-2 text-xs text-slate-300">
       <span class="min-w-0"><span><span class="sr-only">Episode</span> 0 / ?</span></span>
-      <span class="flex shrink-0 items-center gap-1">
-        <a href="/list/1/edit?return=%2Ftv%3Fview%3Dcards" hx-get="/list/1/edit?return=%2Ftv%3Fview%3Dcards" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="rounded bg-slate-800/80 p-1 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1rem]" aria-hidden="true">edit</span></a>
+      <span class="flex shrink-0 items-center gap-2">
+        <a href="/list/1/edit?return=%2Ftv%3Fview%3Dcards" hx-get="/list/1/edit?return=%2Ftv%3Fview%3Dcards" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="btn-icon bg-slate-800/80 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">edit</span></a>
         
         <form method="post" action="/list/1/increment" hx-post="/list/1/increment" hx-target="closest [data-card]" hx-swap="outerHTML" class="inline shrink-0">
           <input type="hidden" name="return" value="/tv?view=cards">
           <input type="hidden" name="view" value="cards">
-          <button type="submit" class="inline-flex min-h-11 min-w-11 items-center justify-center rounded bg-slate-800/80 px-2 py-0.5 text-sm hover:bg-slate-700 focus:outline-none sm:min-h-0 sm:min-w-0 focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label="Add one episode to Show 1Saga">+1</button>
+          <button type="submit" class="btn-icon bg-slate-800/80 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label="Add one episode to Show 1Saga">+1</button>
         </form>
         
       </span>
@@ -366,7 +366,7 @@
     <option value="1">Saga</option>
   </select></label></span>
 
-    <button type="submit" class="rounded bg-indigo-600 px-4 py-2 font-medium hover:bg-indigo-500">Apply</button>
+    <button type="submit" class="btn bg-indigo-600 font-medium hover:bg-indigo-500">Apply</button>
   </div>
 </form>
 

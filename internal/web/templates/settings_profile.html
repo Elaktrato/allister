@@ -24,7 +24,7 @@
       <p class="mb-3 text-sm text-slate-300">Everyone who can log in here can open your profile at <span class="font-mono text-slate-100">/u/{{.Username}}</span>. It is {{if .Accounts}}<span class="text-emerald-400" data-state="accounts-on">on</span>{{else}}<span class="text-slate-100" data-state="accounts-off">off</span>{{end}}.</p>
       <form method="post" action="/settings/profile/accounts" class="text-sm">
         <input type="hidden" name="on" value="{{if .Accounts}}0{{else}}1{{end}}">
-        <button type="submit" class="rounded-md border border-slate-700 px-3 py-2 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">{{if .Accounts}}Switch off{{else}}Switch on{{end}}</button>
+        <button type="submit" class="btn border border-slate-700 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">{{if .Accounts}}Switch off{{else}}Switch on{{end}}</button>
       </form>
     </section>
     {{end}}
@@ -35,17 +35,17 @@
       {{if .LinkURL}}
       <div class="mb-3 flex flex-col gap-2 text-sm sm:flex-row sm:items-center">
         <input id="profile-link" type="text" readonly value="{{.LinkURL}}" aria-label="Profile link" class="w-full min-w-0 rounded-md border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-slate-200 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
-        <button type="button" data-copy="profile-link" data-copied-label="Copied" class="shrink-0 rounded-md border border-slate-700 px-3 py-2 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Copy</button>
+        <button type="button" data-copy="profile-link" data-copied-label="Copied" class="btn shrink-0 border border-slate-700 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Copy</button>
       </div>
       {{end}}
       <div class="flex flex-wrap items-center gap-2 text-sm">
         <form method="post" action="/settings/profile/link">
           <input type="hidden" name="on" value="{{if .LinkURL}}0{{else}}1{{end}}">
-          <button type="submit" class="rounded-md border border-slate-700 px-3 py-2 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">{{if .LinkURL}}Switch off{{else}}Switch on{{end}}</button>
+          <button type="submit" class="btn border border-slate-700 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">{{if .LinkURL}}Switch off{{else}}Switch on{{end}}</button>
         </form>
         {{if .LinkURL}}
         <form method="post" action="/settings/profile/link/new">
-          <button type="submit" class="rounded-md border border-slate-700 px-3 py-2 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">New link</button>
+          <button type="submit" class="btn border border-slate-700 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">New link</button>
         </form>
         <span class="text-slate-400">Switching off or making a new link stops the old one at once.</span>
         {{end}}

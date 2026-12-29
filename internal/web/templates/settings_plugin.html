@@ -21,7 +21,7 @@
           {{range .LangOptions}}<option value="{{.Value}}"{{if eq .Value $.Lang}} selected{{end}}>{{.Label}}</option>
           {{end}}
         </select>
-        <button type="submit" class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Save</button>
+        <button type="submit" class="btn bg-indigo-600 font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Save</button>
       </form>
     </section>
     <section aria-labelledby="home-heading" class="mb-8 max-w-md rounded-lg border border-slate-800 bg-slate-900/40 p-4">
@@ -40,7 +40,7 @@
             {{end}}
           </select>
         </label>
-        <button type="submit" class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Save</button>
+        <button type="submit" class="btn bg-indigo-600 font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Save</button>
       </form>
     </section>
     {{if .Imports}}
@@ -71,7 +71,7 @@
             <option value="weekly"{{if eq .Schedule "weekly"}} selected{{end}}>Weekly</option>
           </select></label>
         {{end}}
-        <button type="submit" class="self-start rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">{{if .Account}}Save and import{{else}}Import{{end}}</button>
+        <button type="submit" class="btn-sm self-start bg-indigo-600 font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">{{if .Account}}Save and import{{else}}Import{{end}}</button>
       </form>
       {{end}}
       <p class="mt-2 text-xs text-slate-500">Updates need the source's modification times; a format without them (like the XML export) never updates under "newer".</p>
@@ -85,7 +85,7 @@
       <form method="post" action="{{.Action}}" class="flex flex-wrap items-end gap-3">
         <label class="flex flex-col gap-1 text-sm"><span class="text-slate-400">Pause entries without activity for … days (0 = off)</span>
           <input type="number" name="idle_days" value="{{.Value}}" min="0" max="{{.Max}}" step="1" inputmode="numeric" required class="w-28 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
-        <button type="submit" class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Save</button>
+        <button type="submit" class="btn bg-indigo-600 font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Save</button>
       </form>
     </section>
     {{end}}
@@ -95,7 +95,7 @@
       <p class="mb-3 text-sm text-slate-400">Leaves items the source marks as adult out of the lists, the home page, the random pick, the calendar, other items' Related and Recommendations and the search results. Their own pages still open, and statistics still count them.</p>
       <form method="post" action="{{.Action}}" class="flex flex-wrap items-center gap-3">
         <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="hide_adult" value="1"{{if .On}} checked{{end}} class="h-4 w-4 accent-indigo-500"> Hide adult items</label>
-        <button type="submit" class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Save</button>
+        <button type="submit" class="btn bg-indigo-600 font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Save</button>
       </form>
     </section>
     {{end}}
@@ -121,9 +121,9 @@
             <input type="checkbox" id="col-{{$f.Kind}}-{{.Key}}" name="show" value="{{.Key}}"{{if .Shown}} checked{{end}} class="h-4 w-4 accent-indigo-500">
             <label for="col-{{$f.Kind}}-{{.Key}}" class="flex-1 {{if .Shown}}text-slate-200{{else}}text-slate-400{{end}}"><span>{{.Label}}</span>{{with .Width}} <span class="text-xs text-slate-500">{{.}}</span>{{end}}{{with .Note}} <span class="text-xs text-slate-500">({{.}})</span>{{end}}</label>
             {{if .Shown}}
-            <span class="flex gap-1">
-              {{if .Up}}<button type="submit" name="move" value="up:{{.Key}}" aria-label="Move {{.Label}} up" class="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">arrow_upward</span></button>{{else}}<span class="w-[1.625rem]" aria-hidden="true"></span>{{end}}
-              {{if .Down}}<button type="submit" name="move" value="down:{{.Key}}" aria-label="Move {{.Label}} down" class="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">arrow_downward</span></button>{{else}}<span class="w-[1.625rem]" aria-hidden="true"></span>{{end}}
+            <span class="flex gap-2">
+              {{if .Up}}<button type="submit" name="move" value="up:{{.Key}}" aria-label="Move {{.Label}} up" class="btn-icon text-slate-400 hover:bg-slate-800 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">arrow_upward</span></button>{{else}}<span class="w-9" aria-hidden="true"></span>{{end}}
+              {{if .Down}}<button type="submit" name="move" value="down:{{.Key}}" aria-label="Move {{.Label}} down" class="btn-icon text-slate-400 hover:bg-slate-800 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">arrow_downward</span></button>{{else}}<span class="w-9" aria-hidden="true"></span>{{end}}
             </span>
             {{end}}
           </li>
@@ -131,8 +131,8 @@
         </ul>
         </fieldset>
         <div class="flex flex-wrap items-center gap-3">
-          <button type="submit" class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Save columns</button>
-          <button type="submit" name="reset" value="1" class="rounded-md bg-slate-700 px-3 py-2 text-sm font-medium hover:bg-slate-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Reset to defaults</button>
+          <button type="submit" class="btn bg-indigo-600 font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Save columns</button>
+          <button type="submit" name="reset" value="1" class="btn bg-slate-700 font-medium hover:bg-slate-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Reset to defaults</button>
           {{if not .Custom}}<span class="text-xs text-slate-500">Showing the defaults</span>{{end}}
         </div>
       </form>
@@ -172,7 +172,7 @@
     <p class="text-sm text-slate-200">Update {{.Count}} {{if eq .Count 1}}item{{else}}items{{end}} from source? Only empty values are filled in and missing list entries added; nothing you set is changed.</p>
     <input type="hidden" name="confirm" value="1">
     <div class="flex flex-wrap items-center gap-3">
-      <button type="submit" autofocus class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Update from source</button>
+      <button type="submit" autofocus class="btn bg-indigo-600 font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Update from source</button>
       <a href="{{.PageURL}}#refresh" class="text-sm text-slate-400 hover:text-slate-200 hover:underline">Cancel</a>
     </div>
   </form>
@@ -181,7 +181,7 @@
   {{end}}
   {{else}}
   <form method="post" action="{{.Action}}">
-    <button type="submit" class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Update from source</button>
+    <button type="submit" class="btn bg-indigo-600 font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Update from source</button>
   </form>
   {{end}}
   {{end}}

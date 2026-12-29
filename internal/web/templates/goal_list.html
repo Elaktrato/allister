@@ -38,8 +38,8 @@
   <div class="relative flex items-center gap-2 text-sm text-slate-300">
     <span class="icon text-[1.25rem] {{template "review_hue" .Goal.Hue}}" aria-hidden="true">{{.Goal.Icon}}</span><span class="min-w-0 truncate">{{.Goal.Scope}}</span>
     <span class="-mr-2 ml-auto flex shrink-0">
-      {{if not .Closed}}<a href="{{.Goal.EditURL}}" title="Edit" class="flex h-9 w-9 items-center justify-center rounded-md text-slate-400 hover:bg-slate-800 hover:text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.1rem]" aria-hidden="true">edit</span><span class="sr-only">Edit {{.Goal.Title}}</span></a>{{end}}
-      <form method="post" action="{{.Goal.DeleteURL}}" hx-post="{{.Goal.DeleteURL}}" hx-confirm="Delete the goal “{{.Goal.Title}}”?"><button type="submit" title="Delete" class="flex h-9 w-9 items-center justify-center rounded-md text-slate-400 hover:bg-slate-800 hover:text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.1rem]" aria-hidden="true">delete</span><span class="sr-only">Delete {{.Goal.Title}}</span></button></form>
+      {{if not .Closed}}<a href="{{.Goal.EditURL}}" title="Edit" class="btn-icon text-slate-400 hover:bg-slate-800 hover:text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.1rem]" aria-hidden="true">edit</span><span class="sr-only">Edit {{.Goal.Title}}</span></a>{{end}}
+      <form method="post" action="{{.Goal.DeleteURL}}" hx-post="{{.Goal.DeleteURL}}" hx-confirm="Delete the goal “{{.Goal.Title}}”?"><button type="submit" title="Delete" class="btn-icon text-slate-400 hover:bg-slate-800 hover:text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.1rem]" aria-hidden="true">delete</span><span class="sr-only">Delete {{.Goal.Title}}</span></button></form>
     </span>
   </div>
   <div class="relative mt-3 flex items-center gap-4">

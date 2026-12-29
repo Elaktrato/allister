@@ -14,7 +14,7 @@
 {{if .Kinds}}
 <nav aria-label="Kinds" class="mb-3 flex flex-wrap gap-2">
   {{range .Kinds}}
-  <a href="{{.Href}}"{{if .Current}} aria-current="true"{{end}} class="rounded px-3 py-1 text-sm {{if .Current}}bg-slate-700 font-medium{{else}}bg-slate-900 hover:bg-slate-800{{end}}">{{.Label}}</a>
+  <a href="{{.Href}}"{{if .Current}} aria-current="true"{{end}} class="btn-sm {{if .Current}}bg-slate-700 font-medium{{else}}bg-slate-900 hover:bg-slate-800{{end}}">{{.Label}}</a>
   {{end}}
 </nav>
 {{end}}

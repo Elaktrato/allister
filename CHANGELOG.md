@@ -17,6 +17,7 @@ Steam achievements (migration 00037, backup format 8).
 ### Changed
 
 - **A Steam import never moves a game out of Played**, also with "Always update" and the inactivity rule turned off. Before, such an import set it back to Playing.
+- **Buttons have the same sizes everywhere**, on phones and on large screens. On the cards, the pencil and +1 now match; on a touch screen both still react to taps a little past their edge.
 
 ### Upgrading
 

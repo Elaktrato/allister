@@ -13,7 +13,7 @@
     <option value=""{{if eq .Sort ""}} selected{{end}}>Recently updated</option>
     <option value="title"{{if eq .Sort "title"}} selected{{end}}>Title</option>
   </select>
-  <button type="submit" class="rounded bg-slate-800 px-3 py-1.5 text-sm hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Search</button>
+  <button type="submit" class="btn-sm bg-slate-800 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Search</button>
 </form>
 {{end}}
 
@@ -62,7 +62,7 @@
   <td class="py-2 pr-3 whitespace-nowrap">{{.Status}}</td>
   <td class="py-2 pr-3 whitespace-nowrap text-slate-400">{{with .Updated}}<time datetime="{{.}}">{{.}}</time>{{end}}</td>
   <td class="py-2 text-right whitespace-nowrap">
-    <a href="{{.Href}}" hx-get="{{.PartsURL}}" hx-target="next tbody" hx-swap="innerHTML" data-series-toggle aria-expanded="false" data-label-open="Hide the parts of {{.Title}}" data-label-closed="Show the parts of {{.Title}}" aria-label="Show the parts of {{.Title}}" title="Show or hide the parts" class="inline-flex rounded p-1 text-indigo-300 hover:bg-slate-800 hover:text-indigo-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">expand_more</span></a>
+    <a href="{{.Href}}" hx-get="{{.PartsURL}}" hx-target="next tbody" hx-swap="innerHTML" data-series-toggle aria-expanded="false" data-label-open="Hide the parts of {{.Title}}" data-label-closed="Show the parts of {{.Title}}" aria-label="Show the parts of {{.Title}}" title="Show or hide the parts" class="btn-icon text-indigo-300 hover:bg-slate-800 hover:text-indigo-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">expand_more</span></a>
   </td>
 </tr>
 </tbody>
@@ -104,7 +104,7 @@
   <td class="py-2 pr-3 whitespace-nowrap">{{.Status}}</td>
   <td class="py-2 pr-3 whitespace-nowrap text-slate-400">{{with .Updated}}<time datetime="{{.}}">{{.}}</time>{{end}}</td>
   <td class="py-2 text-right whitespace-nowrap">
-    <a href="{{.EditURL}}" hx-get="{{.EditURL}}" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="inline-flex rounded p-1 text-indigo-300 hover:bg-slate-800 hover:text-indigo-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">edit</span></a>
+    <a href="{{.EditURL}}" hx-get="{{.EditURL}}" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="btn-icon text-indigo-300 hover:bg-slate-800 hover:text-indigo-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">edit</span></a>
   </td>
 </tr>
 {{end}}

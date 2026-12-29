@@ -8,20 +8,21 @@ import (
 	"github.com/allister/allister/internal/plugins/anilist"
 )
 
-// TestPhoneLayoutLargeIncrement: below the sm breakpoint the +1 control of a
-// list row and of a card is a thumb-sized target (44 px), from sm up it is
-// back to its normal size.
-func TestPhoneLayoutLargeIncrement(t *testing.T) {
+// TestCardAndRowButtonsShareOneSize: the +1 and the edit button of a list row
+// and of a card are the same square at every width; on a touch screen
+// input.css extends its tap area to 44 px.
+func TestCardAndRowButtonsShareOneSize(t *testing.T) {
 	e := newEnv(t)
 	e.addEntry(t, anilist.AniList, "1", ip(12), library.Active, 3)
 	for _, view := range []string{"table", "cards"} {
 		b := e.get("/anime?view=" + view).Body.String()
-		i := strings.Index(b, `>+1</button>`)
-		if i < 0 {
-			t.Fatalf("%s: no +1 button", view)
+		for end, tag := range map[string]string{`>+1</button>`: "<button", `aria-hidden="true">edit</span></a>`: "<a "} {
+			i := strings.Index(b, end)
+			if i < 0 {
+				t.Fatalf("%s: no %s", view, end)
+			}
+			mustContain(t, b[strings.LastIndex(b[:i], tag):i], `class="btn-icon `)
 		}
-		btn := b[strings.LastIndex(b[:i], "<button"):i]
-		mustContain(t, btn, "min-h-11", "min-w-11", "sm:min-h-0", "sm:min-w-0")
 	}
 }
 

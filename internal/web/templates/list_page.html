@@ -12,7 +12,7 @@
   </div>
   {{if .Error}}<div class="max-w-2xl rounded border border-amber-700 bg-amber-950 p-3 text-amber-200" role="alert"><p>{{.Error}}</p></div>{{end}}
   <nav aria-label="Sort" class="flex flex-wrap gap-2">
-    {{range .Sorts}}<a href="{{.Href}}"{{if .Active}} aria-current="true"{{end}} class="rounded px-3 py-1 text-sm {{if .Active}}bg-slate-700 font-medium{{else}}bg-slate-900 hover:bg-slate-800{{end}}">{{.Label}}</a>
+    {{range .Sorts}}<a href="{{.Href}}"{{if .Active}} aria-current="true"{{end}} class="btn-sm {{if .Active}}bg-slate-700 font-medium{{else}}bg-slate-900 hover:bg-slate-800{{end}}">{{.Label}}</a>
     {{end}}
   </nav>
   {{if .Cards}}
@@ -20,10 +20,10 @@
     {{range .Cards}}
     <div class="space-y-1">
       {{template "list_card" .}}
-      <div class="flex items-center justify-end gap-1">
-        {{if .CanMoveUp}}<form method="post" action="{{.MoveURL}}"><input type="hidden" name="dir" value="up"><button type="submit" aria-label="Move up" title="Move up" class="rounded p-1 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">arrow_upward</span></button></form>{{end}}
-        {{if .CanMoveDown}}<form method="post" action="{{.MoveURL}}"><input type="hidden" name="dir" value="down"><button type="submit" aria-label="Move down" title="Move down" class="rounded p-1 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">arrow_downward</span></button></form>{{end}}
-        <form method="post" action="{{.RemoveURL}}"><button type="submit" aria-label="Remove {{.Title}} from this list" title="Remove from this list" class="rounded p-1 text-red-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">playlist_remove</span></button></form>
+      <div class="flex items-center justify-end gap-2">
+        {{if .CanMoveUp}}<form method="post" action="{{.MoveURL}}"><input type="hidden" name="dir" value="up"><button type="submit" aria-label="Move up" title="Move up" class="btn-icon hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">arrow_upward</span></button></form>{{end}}
+        {{if .CanMoveDown}}<form method="post" action="{{.MoveURL}}"><input type="hidden" name="dir" value="down"><button type="submit" aria-label="Move down" title="Move down" class="btn-icon hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">arrow_downward</span></button></form>{{end}}
+        <form method="post" action="{{.RemoveURL}}"><button type="submit" aria-label="Remove {{.Title}} from this list" title="Remove from this list" class="btn-icon text-red-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">playlist_remove</span></button></form>
       </div>
     </div>
     {{end}}
@@ -39,7 +39,7 @@
       <input id="list-q" type="search" name="q" value="{{.Query}}" maxlength="200" placeholder="Search your library" autocomplete="off"
         hx-get="{{.SearchURL}}" hx-trigger="input changed delay:300ms, search" hx-target="#list-search-results" hx-swap="innerHTML"
         class="min-w-0 flex-1 rounded border border-slate-700 bg-slate-900 px-3 py-2 text-sm">
-      <button type="submit" class="rounded border border-slate-700 px-4 py-2 text-sm hover:bg-slate-800">Search</button>
+      <button type="submit" class="btn border border-slate-700 hover:bg-slate-800">Search</button>
     </form>
     <div id="list-search-results">{{template "list_search_results" .}}</div>
     {{if .Searches}}
@@ -56,11 +56,11 @@
       {{if .Manual}}
       <span class="text-slate-300">Manual order: move entries up and down.</span>
       <input type="hidden" name="order" value="sorted">
-      <button type="submit" class="rounded border border-slate-700 px-3 py-1.5 hover:bg-slate-800">Sort instead</button>
+      <button type="submit" class="btn-sm border border-slate-700 hover:bg-slate-800">Sort instead</button>
       {{else}}
       <span class="text-slate-300">Sorted by title, date added or status.</span>
       <input type="hidden" name="order" value="manual">
-      <button type="submit" class="rounded border border-slate-700 px-3 py-1.5 hover:bg-slate-800">Use manual order</button>
+      <button type="submit" class="btn-sm border border-slate-700 hover:bg-slate-800">Use manual order</button>
       {{end}}
     </form>
   </section>
@@ -70,7 +70,7 @@
     <form method="post" action="{{.BaseURL}}" class="flex gap-2">
       <label for="list-name" class="sr-only">Name of the list</label>
       <input id="list-name" type="text" name="name" value="{{.NameValue}}" maxlength="80" required autocomplete="off" class="min-w-0 flex-1 rounded border border-slate-700 bg-slate-900 px-3 py-2 text-sm">
-      <button type="submit" class="rounded bg-indigo-600 px-4 py-2 font-medium hover:bg-indigo-500">Rename</button>
+      <button type="submit" class="btn bg-indigo-600 font-medium hover:bg-indigo-500">Rename</button>
     </form>
   </section>
 
@@ -78,7 +78,7 @@
     <h2 class="text-lg font-semibold">Delete list</h2>
     <form method="post" action="{{.DeleteURL}}" class="flex flex-wrap items-center gap-3 text-sm">
       <span class="text-slate-300">The entries stay in your library.</span>
-      <button type="submit" class="rounded border border-slate-700 px-4 py-2 text-red-300 hover:bg-slate-800">Delete list</button>
+      <button type="submit" class="btn border border-slate-700 text-red-300 hover:bg-slate-800">Delete list</button>
     </form>
   </section>
 </div>
@@ -95,7 +95,7 @@
     {{else}}<span class="block h-12 w-8 rounded bg-slate-800" aria-hidden="true"></span>{{end}}
     <span class="min-w-0 flex-1 break-words">{{.Title}} <span class="text-sm text-slate-400">{{.Label}}</span></span>
     {{if .InList}}<span class="text-sm text-slate-400">In this list</span>
-    {{else}}<form method="post" action="{{$.AddURL}}"><input type="hidden" name="item" value="{{.ID}}"><button type="submit" class="rounded bg-indigo-600 px-3 py-1 text-sm font-medium hover:bg-indigo-500">Add</button></form>{{end}}
+    {{else}}<form method="post" action="{{$.AddURL}}"><input type="hidden" name="item" value="{{.ID}}"><button type="submit" class="btn-sm bg-indigo-600 font-medium hover:bg-indigo-500">Add</button></form>{{end}}
   </li>
   {{end}}
 </ul>

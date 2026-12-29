@@ -22,7 +22,7 @@
       
       <form method="post" action="/list/2/increment" hx-post="/list/2/increment" hx-target="closest tr" hx-swap="outerHTML" class="inline">
         <input type="hidden" name="return" value="/tv">
-        <button type="submit" class="inline-flex min-h-11 min-w-11 items-center justify-center rounded bg-slate-800 px-2 py-0.5 text-sm hover:bg-slate-700 sm:min-h-0 sm:min-w-0" aria-label="Add one episode to Show 2Saga">+1</button>
+        <button type="submit" class="btn-icon bg-slate-800 hover:bg-slate-700" aria-label="Add one episode to Show 2Saga">+1</button>
       </form>
       
       <a href="/list/2/runs/2/notes/episode/1?return=%2Ftv" hx-get="/list/2/runs/2/notes/episode/1?return=%2Ftv" hx-target="#dialog-slot" hx-swap="innerHTML" class="text-xs text-indigo-300 hover:underline">Note on Episode 1</a>
@@ -32,10 +32,10 @@
   <td class="py-2 pr-3 whitespace-nowrap">Watching</td>
   <td class="hidden py-2 pr-3 whitespace-nowrap text-slate-400 lg:table-cell"><time datetime="NORM">NORM</time></td>
   <td class="py-2 text-right whitespace-nowrap">
-    <a href="/list/2/edit?return=%2Ftv" hx-get="/list/2/edit?return=%2Ftv" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="mr-2 inline-flex rounded p-1 text-indigo-300 hover:bg-slate-800 hover:text-indigo-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">edit</span></a>
+    <a href="/list/2/edit?return=%2Ftv" hx-get="/list/2/edit?return=%2Ftv" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="btn-icon mr-2 text-indigo-300 hover:bg-slate-800 hover:text-indigo-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">edit</span></a>
     <form method="post" action="/list/2/remove" hx-post="/list/2/remove" hx-confirm="Remove this show and all its saved details from your list?" class="inline">
       <input type="hidden" name="return" value="/tv">
-      <button type="submit" aria-label="Remove from list" title="Remove from list" class="rounded p-1 text-red-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">delete</span></button>
+      <button type="submit" aria-label="Remove from list" title="Remove from list" class="btn-icon text-red-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">delete</span></button>
     </form>
   </td>
 </tr>

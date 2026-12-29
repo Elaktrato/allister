@@ -3,7 +3,7 @@
 <div class="max-w-2xl rounded border border-amber-700 bg-amber-950 p-4 text-amber-200" role="alert">
   <p>{{.Message}}</p>
   {{if .Retry}}<button type="button" hx-get="{{.RetryURL}}" hx-target="#results" hx-push-url="true"
-    class="mt-3 rounded bg-indigo-600 px-3 py-1 font-medium text-white hover:bg-indigo-500">Try again</button>{{end}}
+    class="btn-sm mt-3 bg-indigo-600 font-medium text-white hover:bg-indigo-500">Try again</button>{{end}}
 </div>
 {{else if .Results}}
 <ul class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -29,4 +29,4 @@
 <p class="mt-6 text-sm"><a href="{{.ManualURL}}" class="text-indigo-400 hover:underline">Can't find it? Add manually</a></p>
 {{end}}
 
-{{define "search_add_button"}}{{if .InList}}<a id="{{.DomID}}" href="{{.Href}}" class="mt-auto self-start rounded border border-slate-700 px-3 py-1 text-sm text-indigo-300 hover:bg-slate-800">In your list ✓</a>{{else if .AddURL}}<a id="{{.DomID}}" href="{{.Href}}" hx-get="{{.AddURL}}" hx-target="#dialog-slot" hx-swap="innerHTML" class="mt-auto self-start rounded bg-indigo-600 px-3 py-1 text-sm font-medium hover:bg-indigo-500">Add</a>{{else}}<a id="{{.DomID}}" href="{{.Href}}" class="mt-auto self-start rounded bg-indigo-600 px-3 py-1 text-sm font-medium hover:bg-indigo-500">Add</a>{{end}}{{end}}
+{{define "search_add_button"}}{{if .InList}}<a id="{{.DomID}}" href="{{.Href}}" class="btn-sm mt-auto self-start border border-slate-700 text-indigo-300 hover:bg-slate-800">In your list ✓</a>{{else if .AddURL}}<a id="{{.DomID}}" href="{{.Href}}" hx-get="{{.AddURL}}" hx-target="#dialog-slot" hx-swap="innerHTML" class="btn-sm mt-auto self-start bg-indigo-600 font-medium hover:bg-indigo-500">Add</a>{{else}}<a id="{{.DomID}}" href="{{.Href}}" class="btn-sm mt-auto self-start bg-indigo-600 font-medium hover:bg-indigo-500">Add</a>{{end}}{{end}}

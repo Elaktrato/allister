@@ -16,7 +16,7 @@
       {{if .Link}}
       <div class="mt-2 flex flex-col gap-2 text-sm sm:flex-row sm:items-center">
         <input id="invite-link" type="text" readonly value="{{.Link}}" aria-label="Invite link" class="w-full min-w-0 rounded-md border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-slate-200 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
-        <button type="button" data-copy="invite-link" data-copied-label="Copied" class="shrink-0 rounded-md border border-slate-700 px-3 py-2 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Copy</button>
+        <button type="button" data-copy="invite-link" data-copied-label="Copied" class="btn shrink-0 border border-slate-700 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Copy</button>
       </div>
       <p class="mt-2 text-sm text-slate-400">Copy it now: it is not shown again.</p>
       {{end}}
@@ -45,7 +45,7 @@
                 <input type="password" name="password" required minlength="{{$.MinLen}}" autocomplete="new-password" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
               <label class="flex flex-col gap-1"><span class="text-slate-300">Repeat the new password</span>
                 <input type="password" name="confirm" required minlength="{{$.MinLen}}" autocomplete="new-password" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
-              <div><button type="submit" class="rounded-md border border-slate-700 px-3 py-2 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Reset password</button></div>
+              <div><button type="submit" class="btn border border-slate-700 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Reset password</button></div>
             </form>
           </details>
           <details class="text-sm">
@@ -54,7 +54,7 @@
               <p class="text-amber-200">This deletes {{.Username}} and all their data (lists, history, settings and devices). It cannot be undone.</p>
               <label class="flex flex-col gap-1"><span class="text-slate-300">Type <span class="font-mono text-slate-100">{{.Username}}</span> to confirm</span>
                 <input type="text" name="confirm" required maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
-              <div><button type="submit" class="rounded-md border border-amber-700 px-3 py-2 text-amber-200 hover:bg-amber-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Delete {{.Username}}</button></div>
+              <div><button type="submit" class="btn border border-amber-700 text-amber-200 hover:bg-amber-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Delete {{.Username}}</button></div>
             </form>
           </details>
           {{end}}
@@ -74,7 +74,7 @@
           <input type="password" name="password" required minlength="{{.MinLen}}" autocomplete="new-password" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
         <label class="flex flex-col gap-1"><span class="text-slate-300">Repeat the password</span>
           <input type="password" name="confirm" required minlength="{{.MinLen}}" autocomplete="new-password" class="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></label>
-        <div><button type="submit" class="rounded-md bg-indigo-600 px-3 py-2 font-medium text-white hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Add user</button></div>
+        <div><button type="submit" class="btn bg-indigo-600 font-medium text-white hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Add user</button></div>
       </form>
     </section>
 
@@ -87,14 +87,14 @@
         <li class="flex flex-wrap items-center justify-between gap-2 p-3" data-invite="{{.ID}}">
           <p class="text-xs text-slate-400">Created {{.Created}} · Expires {{.Expires}}</p>
           <form method="post" action="/settings/users/invites/{{.ID}}/cancel">
-            <button type="submit" class="rounded-md border border-slate-700 px-3 py-1.5 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Cancel</button>
+            <button type="submit" class="btn-sm border border-slate-700 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Cancel</button>
           </form>
         </li>
         {{end}}
       </ul>
       {{end}}
       <form method="post" action="/settings/users/invites" class="text-sm">
-        <button type="submit" class="rounded-md border border-slate-700 px-3 py-2 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Create an invite link</button>
+        <button type="submit" class="btn border border-slate-700 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Create an invite link</button>
       </form>
     </section>
   </div>

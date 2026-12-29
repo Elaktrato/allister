@@ -20,7 +20,7 @@
           {{range .Presets}}<option value="{{.ID}}"{{if eq .ID $.Preset}} selected{{end}}>{{.Name}}</option>
           {{end}}
         </select>
-        <button type="submit" class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Apply</button>
+        <button type="submit" class="btn bg-indigo-600 font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Apply</button>
       </form>
 
       <details class="group mt-4"{{if .OpenAdvanced}} open{{end}}>
@@ -46,10 +46,10 @@
             </ul>
           </fieldset>
           {{end}}
-          <button type="submit" class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Save colours</button>
+          <button type="submit" class="btn bg-indigo-600 font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Save colours</button>
         </form>
         <form method="post" action="/settings/appearance/palette/reset" class="mt-3">
-          <button type="submit" class="inline-flex items-center gap-1.5 rounded-md bg-slate-700 px-3 py-2 text-sm font-medium hover:bg-slate-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">restart_alt</span><span>Reset to preset</span></button>
+          <button type="submit" class="btn bg-slate-700 font-medium hover:bg-slate-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">restart_alt</span><span>Reset to preset</span></button>
         </form>
       </details>
     </section>
@@ -83,7 +83,7 @@
             {{end}}
           </div>
         </fieldset>
-        <button type="submit" class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Save font</button>
+        <button type="submit" class="btn bg-indigo-600 font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Save font</button>
       </form>
     </section>
     {{if .Uploads}}
@@ -96,7 +96,7 @@
         <li class="flex flex-wrap items-center gap-3 px-3 py-2 text-sm">
           <span class="min-w-0 flex-1 break-words text-slate-200">{{.Name}} <span class="text-xs text-slate-400">{{.Format}}, {{.Size}}{{if .Active}}, in use{{end}}</span></span>
           <form method="post" action="/settings/appearance/fonts/{{.ID}}/delete">
-            <button type="submit" aria-label="Delete {{.Name}}" class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-slate-300 hover:bg-slate-800 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">delete</span><span>Delete</span></button>
+            <button type="submit" aria-label="Delete {{.Name}}" class="btn-sm text-slate-300 hover:bg-slate-800 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">delete</span><span>Delete</span></button>
           </form>
         </li>
         {{end}}
@@ -115,7 +115,7 @@
           <input type="file" id="font-file" name="file" required accept=".woff2,.woff,.ttf,.otf,font/woff2,font/woff,font/ttf,font/otf" class="text-sm text-slate-300">
         </div>
         <div>
-          <button type="submit" class="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"><span class="icon text-[1.125rem]" aria-hidden="true">upload</span><span>Upload font</span></button>
+          <button type="submit" class="btn bg-indigo-600 font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"><span class="icon text-[1.125rem]" aria-hidden="true">upload</span><span>Upload font</span></button>
         </div>
       </form>
       {{end}}

@@ -37,12 +37,12 @@
   {{with $.Paused}}<p class="mt-3 text-sm text-amber-300" data-paused>{{.}}</p>{{end}}
   {{if .CanResume}}
   <form method="post" action="/settings/import/resume" class="mt-4">
-    <button type="submit" class="rounded bg-indigo-600 px-4 py-2 font-medium hover:bg-indigo-500">Resume import</button>
+    <button type="submit" class="btn bg-indigo-600 font-medium hover:bg-indigo-500">Resume import</button>
   </form>
   {{end}}
   {{if .Active}}
   <form method="post" action="/settings/import/cancel" class="mt-4">
-    <button type="submit" class="rounded border border-slate-600 px-4 py-2 hover:bg-slate-800">Cancel import</button>
+    <button type="submit" class="btn border border-slate-600 hover:bg-slate-800">Cancel import</button>
   </form>
   {{end}}
   {{range $.Lists}}{{template "import_list" .}}{{end}}
@@ -79,7 +79,7 @@
       <label class="block flex-1 text-sm">{{if .Single}}{{.Single.Name}} file{{else}}File{{end}} (up to 20 MiB)
         <input type="file" name="file"{{if .Single}}{{if .Single.Accept}} accept="{{.Single.Accept}}"{{end}}{{end}} required class="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-2">
       </label>
-      <button type="submit" class="rounded bg-indigo-600 px-4 py-2 font-medium hover:bg-indigo-500">Upload and import</button>
+      <button type="submit" class="btn bg-indigo-600 font-medium hover:bg-indigo-500">Upload and import</button>
     </form>
     {{else}}
     <p class="mb-4 max-w-2xl text-sm text-slate-400" data-no-importers>No enabled plugin offers an importer. Enable a plugin in <a href="/settings/plugins" class="text-indigo-400 underline hover:text-indigo-300">Settings &gt; Plugins</a> to import a file.</p>

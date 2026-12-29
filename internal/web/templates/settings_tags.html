@@ -16,10 +16,10 @@
           <label for="tag-{{.ID}}" class="sr-only">Name of the tag {{.Name}}</label>
           <input id="tag-{{.ID}}" type="text" name="name" value="{{.Value}}" required autocomplete="off" class="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
           <span class="text-slate-400">{{.Count}}</span>
-          <button type="submit" class="rounded-md border border-slate-700 px-3 py-1.5 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Rename</button>
+          <button type="submit" class="btn-sm border border-slate-700 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Rename</button>
         </form>
         <form method="post" action="{{.DeleteURL}}" hx-post="{{.DeleteURL}}" hx-confirm="{{.Confirm}}">
-          <button type="submit" aria-label="Delete the tag {{.Name}}" title="Delete tag" class="rounded p-1.5 text-red-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">delete</span></button>
+          <button type="submit" aria-label="Delete the tag {{.Name}}" title="Delete tag" class="btn-icon text-red-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">delete</span></button>
         </form>
       </li>
       {{end}}
