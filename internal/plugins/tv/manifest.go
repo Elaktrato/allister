@@ -50,9 +50,9 @@ func showKind() plugin.KindDef {
 		Statuses: showStatuses,
 		Progress: plugin.ProgressSpec{
 			Eligible: []plugin.ProgressDef{
-				{Key: "season", Type: plugin.Count, Label: "Season", TotalField: "seasons"},
-				{Key: "episode", Type: plugin.Count, Label: "Episode", TotalField: "episodes"},
-				{Key: "position", Type: plugin.Duration, Label: "Position", ResetOnPrimary: true},
+				{Key: "season", Type: plugin.Count, Label: "Season", ShortLabel: "S", TotalField: "seasons"},
+				{Key: "episode", Type: plugin.Count, Label: "Episode", ShortLabel: "Ep", TotalField: "episodes"},
+				{Key: "position", Type: plugin.Duration, Label: "Position", ShortLabel: "Pos", ResetOnPrimary: true},
 			},
 			Defaults:     []string{"season", "episode", "position"},
 			Combinations: [][]string{{"season", "episode", "position"}, {"season", "episode"}, {"episode"}, {"episode", "position"}},

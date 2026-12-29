@@ -9,6 +9,7 @@ package web
 // the +1 response.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log"
@@ -37,7 +38,18 @@ type tabView struct {
 }
 
 // progressCell is one active progress track of a row.
-type progressCell struct{ Label, Value string }
+type progressCell struct {
+	Label, Value string
+	Short        string // the label on a card
+	// Empty: nothing to tell yet, so a card leaves the track out. The +1
+	// track with a known total is never empty ("0 / 12").
+	Empty bool
+}
+
+// CardProgress are the tracks a card shows: those that are not empty.
+func (v rowView) CardProgress() []progressCell {
+	return slices.DeleteFunc(slices.Clone(v.Progress), func(c progressCell) bool { return c.Empty })
+}
 
 // rowView is one table row; Return is the list URL the row's forms send back.
 type rowView struct {
@@ -415,28 +427,50 @@ func (s *server) rowView(m plugin.Manifest, row library.Row, ret string, cols []
 }
 
 // rowProgress are the progress cells of a row (one per track the item
-// uses, in the kind's order) and the card's bar (0-100; -1: no bounded
-// total). The owner's row and the profile row share it.
+// uses, in the kind's order) and the card's bar (cardBar). The owner's row
+// and the profile row share it.
 func rowProgress(k plugin.KindDef, row library.Row) (cells []progressCell, barPct int) {
 	it, e := row.Item, row.Entry
-	barPct = -1
 	for _, def := range k.Progress.Eligible {
-		if slices.Contains(it.ProgressKeys, def.Key) {
-			cell := progressCell{Label: def.Label, Value: fmtProgress(def, e.Progress[def.Key], it.Fields)}
-			// a secondary track never set reads "–" rather than "0 / 12";
-			// the primary (+1) track keeps its 0
-			if _, stored := e.Progress[def.Key]; !stored && k.Progress.PrimaryKey != "" && def.Key != k.Progress.PrimaryKey {
-				cell.Value = "–"
-			}
-			cells = append(cells, cell)
+		if !slices.Contains(it.ProgressKeys, def.Key) {
+			continue
 		}
+		cell := progressCell{Label: def.Label, Short: cmp.Or(def.ShortLabel, def.Label), Value: fmtProgress(def, e.Progress[def.Key], it.Fields)}
+		primary := def.Key == k.Progress.PrimaryKey
+		// a secondary track never set reads "–" rather than "0 / 12";
+		// the primary (+1) track keeps its 0
+		if _, stored := e.Progress[def.Key]; !stored && k.Progress.PrimaryKey != "" && !primary {
+			cell.Value = "–"
+		}
+		_, bounded := progressTotal(def, it.Fields)
+		cell.Empty = !(e.Progress[def.Key] > 0) && !(primary && bounded)
+		cells = append(cells, cell)
 	}
+	return cells, cardBar(k, row)
+}
+
+// cardBar is how far the entry is, 0-100, or -1 without a known total: of
+// the +1 track when the item uses it, else of its first track with a total
+// (a percentage, or a listened time of a known length).
+func cardBar(k plugin.KindDef, row library.Row) int {
+	it, e := row.Item, row.Entry
+	totals := library.CompletedProgress(k, &it)
+	pct := func(key string) int { return min(100, max(0, int(e.Progress[key]/totals[key]*100))) }
 	if def, ok := primaryTrack(k, it.ProgressKeys); ok {
-		if total, bounded := progressTotal(def, it.Fields); bounded && total > 0 {
-			barPct = min(100, max(0, int(e.Progress[def.Key]/total*100)))
+		if totals[def.Key] > 0 {
+			return pct(def.Key)
+		}
+		return -1
+	}
+	for _, def := range k.Progress.Eligible {
+		if totals[def.Key] > 0 {
+			if e.Status == library.Completed && e.Progress[def.Key] == 0 {
+				return 100 // finished without tracking it
+			}
+			return pct(def.Key)
 		}
 	}
-	return cells, barPct
+	return -1
 }
 
 // rowScore is the score cell of an entry, its sort attribute and whether it

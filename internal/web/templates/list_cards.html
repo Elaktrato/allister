@@ -1,5 +1,5 @@
 {{/* The list as a grid of cover cards (view=cards): the cover, the title in
-      a semi-opaque overlay, every active track (in manifest order), the
+      a semi-opaque overlay, a line per track with progress (in manifest order), the
       rating when there is one, a +1 bound to the card,
       and the status as a colored corner. Everything else the table shows is
       omitted here. */}}
@@ -25,7 +25,8 @@
     <div class="mt-1 flex items-center gap-1 text-xs text-slate-300" title="Achievements"><span class="icon text-[0.875rem] text-amber-300" aria-hidden="true">trophy</span><span class="sr-only">Achievements</span> <span data-achievements>{{.}}</span></div>{{end}}
     {{if or .RepeatMarker (ge .Repeats 2)}}<div class="mt-1 flex flex-wrap gap-1 text-xs">{{with .RepeatMarker}}<span class="rounded bg-slate-800 px-1.5 text-indigo-300">{{.}}</span>{{end}}{{if ge .Repeats 2}}<span title="{{.RepeatsTitle}}" class="rounded bg-slate-800 px-1.5 text-slate-300">x{{.Repeats}}</span>{{end}}</div>{{end}}
     <div class="mt-1 flex items-center justify-between gap-2 text-xs text-slate-300">
-      <span class="min-w-0">{{range $i, $p := .Progress}}{{if $i}}<span class="text-slate-500" aria-hidden="true"> · </span>{{end}}<span>{{if $.ShowLabels}}<span class="text-slate-400">{{.Label}}</span> {{else}}<span class="sr-only">{{.Label}}</span> {{end}}{{.Value}}</span>{{end}}{{if .Rated}} <span data-rating class="whitespace-nowrap text-amber-300"><span aria-hidden="true">★</span><span class="sr-only">Rating</span> {{.Score}}</span>{{end}}</span>
+{{/* one line per track that has something to tell; the rating ends the last one */}}
+      <span class="min-w-0">{{$tracks := .CardProgress}}{{range $i, $p := $tracks}}<span data-track class="block">{{if $.ShowLabels}}<span class="text-slate-400" aria-hidden="true">{{.Short}}</span> {{end}}<span class="sr-only">{{.Label}}</span> {{.Value}}{{if and $.Rated (eq (len (slice $tracks $i)) 1)}} {{template "card_rating" $}}{{end}}</span>{{end}}{{if and .Rated (not $tracks)}}{{template "card_rating" .}}{{end}}</span>
       <span class="flex shrink-0 items-center gap-1">
         {{with .EditURL}}<a href="{{.}}" hx-get="{{.}}" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="rounded bg-slate-800/80 p-1 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1rem]" aria-hidden="true">edit</span></a>{{end}}
         {{if and .CanIncrement .IncrementURL}}
@@ -41,6 +42,8 @@
   {{if ge .BarPct 0}}<div class="absolute inset-x-0 bottom-0 h-1 bg-slate-800" aria-hidden="true"><div class="h-full {{widthClass .BarPct}} {{template "status_fill" .StatusKey}}"></div></div>{{end}}
 </div>
 {{end}}
+
+{{define "card_rating"}}<span data-rating class="whitespace-nowrap text-amber-300"><span aria-hidden="true">★</span><span class="sr-only">Rating</span> {{.Score}}</span>{{end}}
 
 {{/* the progress bar's fill: the status colour */}}
 {{define "status_fill"}}{{if eq . "active"}}bg-indigo-500{{else if eq . "completed"}}bg-emerald-500{{else if eq . "paused"}}bg-amber-500{{else if eq . "dropped"}}bg-rose-500{{else}}bg-slate-600{{end}}{{end}}

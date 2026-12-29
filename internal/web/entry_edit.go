@@ -42,6 +42,17 @@ func (e *entryEdit) startsNew() bool { return e.movesBack && e.choice == "new" }
 // asks reports whether the run question is still open.
 func (e *entryEdit) asks() bool { return e.movesBack && e.choice != "new" && e.choice != "correct" }
 
+// finishes reports whether a completed save may fill the progress: the entry
+// becomes completed, or none of its target tracks has any progress yet (it
+// was completed before without any, or switched to another track). A
+// completed entry with progress keeps it.
+func (e *entryEdit) finishes() bool {
+	if e.row.Entry.Status != library.Completed {
+		return true
+	}
+	return !slices.ContainsFunc(e.keys, func(key string) bool { return e.stored[key] > 0 })
+}
+
 // dialog is the edit dialog with the posted values.
 func (e *entryEdit) dialog() entryDialog {
 	return e.entryTarget.dialog(e.values, e.keys, e.ret, e.stored)
@@ -54,6 +65,8 @@ func (e *entryEdit) dialog() entryDialog {
 //     parsed): their stored values stay as they are;
 //   - an input of a target track that is posted BLANK clears it to 0 (a
 //     field that is not posted at all keeps its value), in the same write;
+//   - completing the entry fills the target tracks with a known total, unless
+//     a progress value was changed in the form (fillCompleted);
 //   - the target values are checked against the item's totals and
 //     library.UpdateEntry switches the combination and writes the entry in
 //     one transaction.
@@ -186,7 +199,11 @@ func (s *server) checkEdit(ctx context.Context, e *entryEdit) (msg string) {
 	if e.startsNew() {
 		e.entry = newRunEntry(e.row.Entry, e.entry, e.today)
 	}
-	if msg := s.validateAgainstItem(ctx, e.kind, progressContext{Keys: e.keys, Fields: e.row.Item.Fields}, e.entry); msg != "" {
+	pc := progressContext{Keys: e.keys, Fields: e.row.Item.Fields}
+	if e.finishes() {
+		fillCompleted(e.kind, pc, &e.entry, e.stored)
+	}
+	if msg := s.validateAgainstItem(ctx, e.kind, pc, e.entry); msg != "" {
 		return msg
 	}
 	if e.tagsPosted {

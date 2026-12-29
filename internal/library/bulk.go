@@ -150,7 +150,7 @@ func (l *Library) bulk(ctx context.Context, what string, ids []int64, check func
 // BulkSetStatus sets the status of each entry's display run as a correction
 // (it never starts a run). Completed also sets the finish date to the
 // calendar day of today where it is empty and every active progress track
-// with a known total to that total (unbounded tracks stay); Active sets the
+// with a known total to that total (CompletedProgress; other tracks stay); Active sets the
 // start date to today where it is empty; other statuses change the status
 // only. Rows the library refuses (a past display run behind a dropped
 // repeat, dates out of order) are skipped, and so is a row that already has
@@ -186,11 +186,7 @@ func (l *Library) BulkSetStatus(ctx context.Context, ids []int64, st Status, tod
 			if e.FinishedOn == nil {
 				e.FinishedOn = &today
 			}
-			for _, tr := range activeTracks(def, it) {
-				if tr.bounded {
-					e.Progress[tr.key] = tr.total
-				}
-			}
+			maps.Copy(e.Progress, CompletedProgress(def, it))
 		case Active:
 			if e.StartedOn == nil {
 				e.StartedOn = &today

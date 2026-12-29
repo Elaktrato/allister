@@ -117,12 +117,14 @@ type StatusLabels struct {
 
 // ProgressDef is one eligible progress track. The same Type may appear more
 // than once with different keys and labels. TotalField, when set, names a
-// number field of the kind that supplies the track's total.
+// number field of the kind that supplies the track's total. ShortLabel is an
+// optional abbreviation of Label for tight places such as the cards.
 type ProgressDef struct {
 	Key            string       `json:"key"`
 	Type           ProgressType `json:"type"`
 	Label          string       `json:"label"`
 	LabelPlural    string       `json:"label_plural,omitempty"`
+	ShortLabel     string       `json:"short_label,omitempty"`
 	TotalField     string       `json:"total_field,omitempty"`
 	ResetOnPrimary bool         `json:"reset_on_primary,omitempty"`
 }

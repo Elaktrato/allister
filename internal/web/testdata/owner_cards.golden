@@ -221,7 +221,8 @@
     
     
     <div class="mt-1 flex items-center justify-between gap-2 text-xs text-slate-300">
-      <span class="min-w-0"><span><span class="sr-only">Episode</span> 0 / ?</span></span>
+
+      <span class="min-w-0"></span>
       <span class="flex shrink-0 items-center gap-1">
         <a href="/list/4/edit?return=%2Ftv%3Fview%3Dcards" hx-get="/list/4/edit?return=%2Ftv%3Fview%3Dcards" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="rounded bg-slate-800/80 p-1 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1rem]" aria-hidden="true">edit</span></a>
         
@@ -249,7 +250,8 @@
     <a href="/tvNORM" title="Part 3 of Saga" class="mt-1 inline-block max-w-full truncate rounded bg-slate-800 px-1.5 text-xs text-indigo-300 hover:underline">3 · Saga</a>
     
     <div class="mt-1 flex items-center justify-between gap-2 text-xs text-slate-300">
-      <span class="min-w-0"><span><span class="sr-only">Episode</span> 0 / ?</span></span>
+
+      <span class="min-w-0"></span>
       <span class="flex shrink-0 items-center gap-1">
         <a href="/list/3/edit?return=%2Ftv%3Fview%3Dcards" hx-get="/list/3/edit?return=%2Ftv%3Fview%3Dcards" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="rounded bg-slate-800/80 p-1 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1rem]" aria-hidden="true">edit</span></a>
         
@@ -277,7 +279,8 @@
     <a href="/tvNORM" title="Part 2 of Saga" class="mt-1 inline-block max-w-full truncate rounded bg-slate-800 px-1.5 text-xs text-indigo-300 hover:underline">2 · Saga</a>
     
     <div class="mt-1 flex items-center justify-between gap-2 text-xs text-slate-300">
-      <span class="min-w-0"><span><span class="sr-only">Episode</span> 0 / ?</span></span>
+
+      <span class="min-w-0"></span>
       <span class="flex shrink-0 items-center gap-1">
         <a href="/list/2/edit?return=%2Ftv%3Fview%3Dcards" hx-get="/list/2/edit?return=%2Ftv%3Fview%3Dcards" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="rounded bg-slate-800/80 p-1 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1rem]" aria-hidden="true">edit</span></a>
         
@@ -305,7 +308,8 @@
     <a href="/tvNORM" title="Part 1 of Saga" class="mt-1 inline-block max-w-full truncate rounded bg-slate-800 px-1.5 text-xs text-indigo-300 hover:underline">1 · Saga</a>
     
     <div class="mt-1 flex items-center justify-between gap-2 text-xs text-slate-300">
-      <span class="min-w-0"><span><span class="sr-only">Episode</span> 0 / ?</span></span>
+
+      <span class="min-w-0"></span>
       <span class="flex shrink-0 items-center gap-1">
         <a href="/list/1/edit?return=%2Ftv%3Fview%3Dcards" hx-get="/list/1/edit?return=%2Ftv%3Fview%3Dcards" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="rounded bg-slate-800/80 p-1 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1rem]" aria-hidden="true">edit</span></a>
         

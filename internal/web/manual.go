@@ -175,7 +175,9 @@ func (s *server) postManualNew(w http.ResponseWriter, r *http.Request, pluginID 
 		}
 	}
 	if msg == "" {
-		msg = s.validateAgainstItem(r.Context(), k, progressContext{Keys: k.Progress.Defaults, Fields: fields}, entry)
+		pc := progressContext{Keys: k.Progress.Defaults, Fields: fields}
+		fillCompleted(k, pc, &entry, nil)
+		msg = s.validateAgainstItem(r.Context(), k, pc, entry)
 	}
 	if msg == "" && fh != nil && s.deps.CoversDir == "" {
 		msg = "Cover upload is not available on this server."

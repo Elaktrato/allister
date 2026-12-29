@@ -252,8 +252,8 @@ func seriesKind() plugin.KindDef {
 		Statuses:   seriesStatuses,
 		Progress: plugin.ProgressSpec{
 			Eligible: []plugin.ProgressDef{
-				{Key: "volume", Type: plugin.Count, Label: "Volume", TotalField: "volumes"},
-				{Key: "chapter", Type: plugin.Count, Label: "Chapter", TotalField: "chapters"},
+				{Key: "volume", Type: plugin.Count, Label: "Volume", ShortLabel: "Vol", TotalField: "volumes"},
+				{Key: "chapter", Type: plugin.Count, Label: "Chapter", ShortLabel: "Ch", TotalField: "chapters"},
 			},
 			Defaults:     []string{"volume", "chapter"},
 			Combinations: [][]string{{"volume", "chapter"}, {"chapter"}, {"volume"}},
