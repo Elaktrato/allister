@@ -142,7 +142,8 @@ func (r *Runner) Report(ctx context.Context, userID, id int64) (*Report, error) 
 // (rows already saved will not need it); for an importer that resolves by
 // title, a row without an id the source can look up is found by a search and
 // fetched by id, two requests (a row that turns out to have no year is not
-// searched, so the estimate may run high). Without a source it is 0.
+// searched, so the estimate may run high). A row whose achievements are
+// fetched costs one more at that source's pace. Without a source it is 0.
 func (r *Runner) eta(ctx context.Context, rep *Report) (time.Duration, error) {
 	if rep.Remaining == 0 {
 		return 0, nil
@@ -163,7 +164,15 @@ func (r *Runner) eta(ctx context.Context, rep *Report) (time.Duration, error) {
 		}
 		n = lookups + 2*(rep.Remaining-lookups)
 	}
-	return time.Duration(n) * time.Minute / time.Duration(ref.srcInfo.RequestsPerMinute), nil
+	left := time.Duration(n) * time.Minute / time.Duration(ref.srcInfo.RequestsPerMinute)
+	if ref.achievements != nil {
+		if err := r.d.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM import_rows WHERE import_id=? AND outcome=?
+			AND json_valid(data) AND json_extract(data, '$.has_achievements')`, rep.ID, outcomePending).Scan(&n); err != nil {
+			return 0, fmt.Errorf("import report: %w", err)
+		}
+		left += time.Duration(n) * time.Minute / time.Duration(max(ref.achSource.RequestsPerMinute, 1))
+	}
+	return left, nil
 }
 
 // items lists the rows of the user's import with the outcome; a saved item

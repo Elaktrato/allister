@@ -218,6 +218,12 @@ func newScopeFixture(t *testing.T, e *env) *scopeFixture {
 		t.Fatal(err)
 	}
 	f.goal = g.ID
+	if err := l.SaveAchievements(bg, f.book, []plugin.Achievement{{Key: "a", Name: "First", Unlocked: true, UnlockedAt: utc("2026-05-01T00:00:00Z")}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SetAchievementsCompleted(bg, f.book, 1); err != nil {
+		t.Fatal(err)
+	}
 	return f
 }
 
@@ -381,6 +387,20 @@ var scopeCases = map[string]func(f *scopeFixture, u *Library) error{
 	"TouchSchedule": func(f *scopeFixture, u *Library) error {
 		return u.TouchSchedule(bg, f.show, f.now)
 	},
+	"SaveAchievements": func(f *scopeFixture, u *Library) error {
+		return u.SaveAchievements(bg, f.book, []plugin.Achievement{{Key: "x", Name: "Mallory"}})
+	},
+	"Achievements": func(f *scopeFixture, u *Library) error {
+		as, err := u.Achievements(bg, f.book)
+		return leakIf(len(as) > 0, err)
+	},
+	"AchievementsCompleted": func(f *scopeFixture, u *Library) error {
+		n, err := u.AchievementsCompleted(bg, f.book)
+		return leakIf(n > 0, err)
+	},
+	"SetAchievementsCompleted": func(f *scopeFixture, u *Library) error {
+		return u.SetAchievementsCompleted(bg, f.book, 9)
+	},
 	"RecordRefresh": func(f *scopeFixture, u *Library) error {
 		return u.RecordRefresh(bg, f.refresh, RefreshFailed, "taken")
 	},
@@ -407,6 +427,7 @@ var scopeCases = map[string]func(f *scopeFixture, u *Library) error{
 // silentCases may answer a foreign id with nil (a documented no-op or an
 // empty read); every other case must answer not-found.
 var silentCases = map[string]bool{
+	"Achievements": true, "AchievementsCompleted": true,
 	"Item": true, "Entry": true, "RemoveEntry": true, "SetCoverPathIf": true, "SetSeriesCoverIf": true, "SetBannerPath": true, "SetTrailerThumb": true,
 	"SetPersonImagePathIf": true, "Credits": true, "Person": true, "ItemPeople": true, "StoredProgress": true, "StillAiring": true,
 	"Runs": true, "UnitNotes": true, "UndismissAttention": true, "AttentionOf": true, "ApplyImport": true, "AddToList": true,

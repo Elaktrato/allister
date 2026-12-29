@@ -346,6 +346,14 @@ func TestExportEntrySeriesJSON(t *testing.T) {
 	}
 }
 
+func TestAchievementSourceJSON(t *testing.T) {
+	on, _ := json.Marshal(plugin.ImporterInfo{ID: "i", Name: "I", AccountLabel: "User", AchievementSource: "s"})
+	off, _ := json.Marshal(plugin.ImporterInfo{ID: "i", Name: "I"})
+	if !strings.Contains(string(on), `"achievement_source":"s"`) || strings.Contains(string(off), "achievement_source") {
+		t.Errorf("set: %s, unset: %s", on, off)
+	}
+}
+
 func TestIdlePauseJSON(t *testing.T) {
 	on, _ := json.Marshal(plugin.ImporterInfo{ID: "i", Name: "I", AccountLabel: "User", IdlePause: true})
 	if !strings.Contains(string(on), `"idle_pause":true`) {

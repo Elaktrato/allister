@@ -100,7 +100,8 @@
     "Finished": 1,
     "Rewatches": 0,
     "MostRepeated": null,
-    "MostRepeatedTimes": 0
+    "MostRepeatedTimes": 0,
+    "Achievements": null
    }
   ],
   "All": {
@@ -220,7 +221,8 @@
      "FinishedOn": "2025-11-02T00:00:00Z",
      "Cover": ""
     },
-    "MostRepeatedTimes": 2
+    "MostRepeatedTimes": 2,
+    "Achievements": null
    },
    {
     "PluginID": "p2",
@@ -313,7 +315,8 @@
     "Finished": 1,
     "Rewatches": 0,
     "MostRepeated": null,
-    "MostRepeatedTimes": 0
+    "MostRepeatedTimes": 0,
+    "Achievements": null
    }
   ],
   "All": {
@@ -407,7 +410,8 @@
     "Finished": 0,
     "Rewatches": 0,
     "MostRepeated": null,
-    "MostRepeatedTimes": 0
+    "MostRepeatedTimes": 0,
+    "Achievements": null
    }
   ],
   "All": {

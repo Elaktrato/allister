@@ -30,6 +30,7 @@ type listColumn struct {
 var coreColumnLabels = map[string]string{
 	plugin.ColumnProgress: "Progress", plugin.ColumnRating: "Score",
 	plugin.ColumnStatus: "Status", plugin.ColumnUpdated: "Updated",
+	plugin.ColumnAchievements: "Achievements",
 }
 
 // userTagsColumn is the key of the own-tags column (a core column of the
@@ -135,7 +136,8 @@ func pickColumns(offered []listColumn, keys []string) []listColumn {
 
 // columnSort is the sort key of a column, "" when it does not sort: a
 // field column sorts when its field is one of the sort fields, progress
-// when the kind has a +1 track, score and updated always, status never.
+// when the kind has a +1 track, score and updated always, status and
+// achievements never.
 func columnSort(k plugin.KindDef, c listColumn) string {
 	switch c.Core {
 	case plugin.ColumnProgress:
@@ -147,7 +149,7 @@ func columnSort(k plugin.KindDef, c listColumn) string {
 		return string(library.SortRating)
 	case plugin.ColumnUpdated:
 		return string(library.SortUpdated)
-	case plugin.ColumnStatus:
+	case plugin.ColumnStatus, plugin.ColumnAchievements:
 		return ""
 	}
 	for _, fd := range sortFields(k) {

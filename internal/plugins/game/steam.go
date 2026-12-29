@@ -278,34 +278,40 @@ func (c *steamClient) request(ctx context.Context, base, path string, query url.
 	return req, nil
 }
 
-// getBody performs one request and returns its body. Transport errors are
-// deliberately not wrapped (a key can be part of the request URL); the caller
-// maps the status through steamStatusError.
 // getBody sends req and returns the body. keyed says whether the request
 // carries the key (the Web API): only then is a 401/403 a refused credential;
 // the store endpoints take no key, so their refusal is ErrUnavailable.
 func (c *steamClient) getBody(req *http.Request, keyed bool) ([]byte, error) {
+	status, body, err := c.send(req)
+	if serr := steamStatusError(status, keyed); status != 0 && serr != nil {
+		return nil, serr
+	}
+	if err != nil {
+		return nil, err
+	}
+	return body, nil
+}
+
+// send performs one request and returns its status and body, whatever the
+// status is (0 without an answer). Transport errors are deliberately not
+// wrapped: a key can be part of the request URL.
+func (c *steamClient) send(req *http.Request) (int, []byte, error) {
 	resp, err := c.hc.Do(req)
 	if err != nil {
 		if ctxErr := req.Context().Err(); ctxErr != nil {
-			return nil, ctxErr
+			return 0, nil, ctxErr
 		}
-		return nil, fmt.Errorf("steam: %w", plugin.ErrUnavailable)
+		return 0, nil, fmt.Errorf("steam: %w", plugin.ErrUnavailable)
 	}
 	defer resp.Body.Close()
-
-	if err := steamStatusError(resp.StatusCode, keyed); err != nil {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10)) // best-effort drain so the connection can be reused
-		return nil, err
-	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSteamBody+1))
 	if err != nil {
-		return nil, fmt.Errorf("steam: %w", plugin.ErrUnavailable)
+		return resp.StatusCode, nil, fmt.Errorf("steam: %w", plugin.ErrUnavailable)
 	}
 	if len(body) > maxSteamBody {
-		return nil, fmt.Errorf("%w: steam response too large", plugin.ErrBadResponse)
+		return resp.StatusCode, nil, fmt.Errorf("%w: steam response too large", plugin.ErrBadResponse)
 	}
-	return body, nil
+	return resp.StatusCode, body, nil
 }
 
 // steamStatusError maps a Steam status code. 401/403 mean the credential was

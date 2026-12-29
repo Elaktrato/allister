@@ -898,7 +898,7 @@ func TestListLoadsRowsWithBoundedQueries(t *testing.T) {
 		return n.Load()
 	}
 	small, large := run(2), run(100)
-	if small != large || large > 8 {
+	if small != large || large > 9 {
 		t.Fatalf("statements: page of 2 = %d, page of 100 = %d (want equal and small)", small, large)
 	}
 }

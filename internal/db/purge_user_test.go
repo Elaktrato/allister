@@ -148,6 +148,8 @@ func seedSecondUser(t *testing.T, d *sql.DB) {
 	x(`INSERT INTO airings(item_id, season, number, airs_at) VALUES(1001, 0, 1, '2026-03-02T09:00:00Z')`)
 	x(`INSERT INTO notified_releases(item_id, season, number, notified_at) VALUES(1001, 0, 1, ?)`, ts)
 	x(`INSERT INTO notified_returns(item_id, season, notified_at) VALUES(1001, 2, ?)`, ts)
+	x(`INSERT INTO achievements(item_id, key, seq, name, unlocked, unlocked_at) VALUES(1001, 'a', 0, 'First', 1, ?)`, ts)
+	x(`INSERT INTO achievement_sets(item_id, completed_total) VALUES(1001, 1)`)
 	x(`INSERT INTO dismissed_attention(item_id, problem, dismissed_at) VALUES(1001, 'cover', ?)`, ts)
 	x(`INSERT INTO notified_sequels(user_id, kind, source, source_id, notified_at) VALUES(2, 'anime', 'anilist', 'seq-1', ?)`, ts)
 	x(`INSERT INTO imports(id, user_id, filename, state, plugin_id, importer_id) VALUES(1001, 2, 'list.xml', 'running', 'anime', 'xml')`)

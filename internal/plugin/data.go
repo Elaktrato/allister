@@ -130,7 +130,21 @@ type ParsedEntry struct {
 	// not know it. The import runner reads it for an importer with
 	// ImporterInfo.IdlePause.
 	LastActive *time.Time `json:"last_active,omitempty"`
-	Notes      []string   `json:"notes,omitempty"`
+	// HasAchievements asks the import runner to fetch the item's
+	// achievements (ImporterInfo.AchievementSource).
+	HasAchievements bool     `json:"has_achievements,omitempty"`
+	Notes           []string `json:"notes,omitempty"`
+}
+
+// Achievement is one achievement of an item and whether the user has it.
+// Key is the source's stable id within the item. UnlockedAt is an instant,
+// nil when it is locked or the source does not know when it was unlocked.
+type Achievement struct {
+	Key         string     `json:"key"`
+	Name        string     `json:"name"`
+	Description string     `json:"description,omitempty"`
+	Unlocked    bool       `json:"unlocked,omitempty"`
+	UnlockedAt  *time.Time `json:"unlocked_at,omitempty"`
 }
 
 // SkippedRow reports an input row an importer could not use.

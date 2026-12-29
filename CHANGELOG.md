@@ -4,6 +4,26 @@ All notable changes to Allister. Versions follow [semantic versioning](https://s
 
 How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - YYYY-MM-DD` section on `main`, run `scripts/release-check.sh vX.Y.Z`, then push an annotated tag (`git tag -a vX.Y.Z -m "Allister vX.Y.Z"`, `git push origin vX.Y.Z`). The Release workflow publishes the image and the GitHub release; its notes list every commit since the previous tag, grouped by Conventional Commit prefix. Details: [docs/ci.md](docs/ci.md#releases).
 
+## Unreleased
+
+Steam achievements (migration 00037, backup format 8).
+
+### Added
+
+- **Steam achievements with their unlock dates.** The Steam account import now also fetches the achievements of every game you have played. A game's page lists them, and the list shows how many you have ("23 / 50") as a column and on the cards. Steam's "Game details" privacy setting must be Public. An import takes about a minute longer per 60 played games.
+- **Games with every achievement move to Played by themselves**, finished on the day of the last unlock, and stay there when later imports add playtime. Games already in your list move only when the import rule is not "Skip". A game you set back to Playing yourself stays there until it gets more achievements and you have unlocked them all.
+- **Achievements in the year in review**: how many you unlocked and in how many games, the busiest month and the games you completed 100% that year.
+
+### Changed
+
+- **A Steam import never moves a game out of Played**, also with "Always update" and the inactivity rule turned off. Before, such an import set it back to Playing.
+
+### Upgrading
+
+- **Going back to v0.10.0** works on the same database: the achievements are hidden there, and a Steam import may set a completed game back to Playing.
+- Backups are now format 8. v0.10.0 and older refuse them; backups of formats 1 to 7 still restore.
+- The achievements arrive with the next Steam import.
+
 ## v0.10.0 - 2026-12-29
 
 Goals with their own menu entry and a new look, and the calendar link where you look for it. No migrations; the backup format stays 7.

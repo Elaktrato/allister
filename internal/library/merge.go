@@ -48,6 +48,7 @@ const notesDivider = "\n\n---\n\n"
 //   - The other item's dismissed duplicate pairs ("Not a duplicate") move
 //     to the survivor; a pair of the two items themselves is dropped. So do
 //     its dismissed needs-attention problems (the survivor's own stay).
+//   - Achievements: the survivor's own, or the other item's when it has none.
 //   - The other item's identity becomes an alias of the survivor (so
 //     ItemBySource and the duplicate check find the survivor), and its own
 //     aliases move along, unless it is a manual item. A manual survivor of a
@@ -96,6 +97,16 @@ func (l *Library) MergeItems(ctx context.Context, keepID, otherID int64, keys []
 	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO dismissed_attention(item_id, problem, dismissed_at)
 		SELECT ?, problem, dismissed_at FROM dismissed_attention WHERE item_id = ?`, keepID, otherID); err != nil {
 		return fmt.Errorf("merge items: dismissed attention: %w", err)
+	}
+	// a survivor without achievements takes the other item's, with their mark
+	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO achievement_sets(item_id, completed_total)
+		SELECT ?1, completed_total FROM achievement_sets WHERE item_id = ?2
+		AND NOT EXISTS (SELECT 1 FROM achievements WHERE item_id = ?1)`, keepID, otherID); err != nil {
+		return fmt.Errorf("merge items: achievements: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE achievements SET item_id = ?1
+		WHERE item_id = ?2 AND NOT EXISTS (SELECT 1 FROM achievements WHERE item_id = ?1)`, keepID, otherID); err != nil {
+		return fmt.Errorf("merge items: achievements: %w", err)
 	}
 	// a series linked to the other item is linked to the survivor (the
 	// deletion would clear the link)

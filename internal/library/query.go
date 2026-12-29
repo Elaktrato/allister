@@ -173,6 +173,9 @@ type Row struct {
 	// older than the runs migration carry their last change as added time.
 	// Only StatsRows fills it; every other loader leaves it zero.
 	AddedAt time.Time
+	// Achievements counts the item's achievements. Only the loaders of a
+	// list page and of a single row fill it; every other leaves it zero.
+	Achievements AchievementCount
 }
 
 // Page is one page of rows. PageNo is the page actually returned (requests
@@ -828,6 +831,9 @@ func (l *Library) List(ctx context.Context, q Query, lang string) (Page, error) 
 	if pg.Rows, err = l.loadRows(ctx, c.unmatched, whereSQL, whereArgs, order, orderArgs, size, (pageNo-1)*size, lang); err != nil {
 		return Page{}, err
 	}
+	if err := l.loadAchievementCounts(ctx, pg.Rows); err != nil {
+		return Page{}, err
+	}
 	return pg, nil
 }
 
@@ -960,6 +966,9 @@ func (l *Library) Row(ctx context.Context, itemID int64, lang string) (*Row, err
 	man, _ := l.reg.Manifest(pluginID) // an uninstalled plugin has no importers: never unmatched
 	rows, err := l.loadRows(ctx, unmatchedClause(man), ` WHERE items.id = ?`, []any{itemID}, "", nil, 1, 0, lang)
 	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	if err := l.loadAchievementCounts(ctx, rows); err != nil {
 		return nil, err
 	}
 	return &rows[0], nil

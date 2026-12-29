@@ -179,12 +179,14 @@ const (
 	SectionTags            SectionType = "tags"
 	SectionRecommendations SectionType = "recommendations"
 	SectionLinks           SectionType = "links"
+	// SectionAchievements lists the item's achievements (see Achievement).
+	SectionAchievements SectionType = "achievements"
 )
 
 // SectionTypes returns every section type in a stable order.
 func SectionTypes() []SectionType {
 	return []SectionType{SectionInfo, SectionText, SectionTitles, SectionRelated, SectionPeople,
-		SectionGenres, SectionTags, SectionRecommendations, SectionLinks}
+		SectionGenres, SectionTags, SectionRecommendations, SectionLinks, SectionAchievements}
 }
 
 func validSectionType(t SectionType) bool {
@@ -224,6 +226,11 @@ const (
 	ColumnUpdated  = "updated"
 )
 
+// ColumnAchievements is an optional core column ("23 / 50"): a kind whose
+// importer brings achievements may offer it by key. It is not one of
+// CoreColumns, because most kinds have none.
+const ColumnAchievements = "achievements"
+
 // CoreColumns returns the closed set of core column keys in a stable order
 // (a fresh slice).
 func CoreColumns() []string {
@@ -231,7 +238,7 @@ func CoreColumns() []string {
 }
 
 // ColumnDef offers one column of the kind's list table. Key names a field of
-// the kind or a core column (CoreColumns); Label overrides the heading (the
+// the kind or a core column (CoreColumns, ColumnAchievements); Label overrides the heading (the
 // field's label, or the core's "Progress", "Score", "Status", "Updated"):
 // a single line of at most 40 characters. Default columns are shown until
 // the user chooses, in declaration order. Hide is the screen width the
@@ -480,6 +487,12 @@ type ImporterInfo struct {
 	// existing Completed or Dropped entry keeps its status). It requires
 	// AccountLabel (an account importer, which is the one that repeats).
 	IdlePause bool `json:"idle_pause,omitempty"`
+	// AchievementSource names the declared source whose request pace the
+	// importer's achievement calls keep. Setting it says the importer is an
+	// AchievementImporter: the core asks it for the achievements of every
+	// row with ParsedEntry.HasAchievements, and completes an entry whose
+	// achievements are all unlocked. It requires AccountLabel.
+	AchievementSource string `json:"achievement_source,omitempty"`
 }
 
 // ExporterInfo describes an export format.

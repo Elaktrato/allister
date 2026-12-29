@@ -60,6 +60,7 @@ func gameKind() plugin.KindDef {
 		Sections: []plugin.SectionDef{
 			{Type: plugin.SectionInfo, Label: "Details"},
 			{Type: plugin.SectionText, Field: "summary", Label: "Summary"},
+			{Type: plugin.SectionAchievements, Label: "Achievements"},
 			{Type: plugin.SectionTitles, Label: "Titles"},
 			{Type: plugin.SectionGenres, Label: "Genres"},
 			{Type: plugin.SectionTags, Label: "Tags"},
@@ -71,6 +72,7 @@ func gameKind() plugin.KindDef {
 		Columns: []plugin.ColumnDef{
 			{Key: "year", Default: true, Hide: "sm"},
 			{Key: plugin.ColumnProgress, Default: true},
+			{Key: plugin.ColumnAchievements, Default: true, Hide: "md"},
 			{Key: plugin.ColumnRating, Label: "Score", Default: true},
 			{Key: plugin.ColumnStatus, Default: true},
 			{Key: plugin.ColumnUpdated, Default: true, Hide: "lg"},
@@ -124,6 +126,8 @@ func manifest() plugin.Manifest {
 			ManualRows:         true, FallbackTitleLang: "en",
 			UnmatchedNote: "Imported from Steam; IGDB and the Steam store had no match for #{id}.",
 			IdlePause:     true,
+
+			AchievementSource: SourceSteam,
 		}},
 		Exporters: []plugin.ExporterInfo{{ID: ExporterJSON, Name: "JSON", Extension: ".json", MIME: "application/json"}},
 	}

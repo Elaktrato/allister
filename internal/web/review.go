@@ -2,7 +2,7 @@ package web
 
 // The year in review GET /review/{year}: per enabled plugin kind with
 // activity in the calendar year a row of cards (total, top genres, when, top
-// entries, ratings, repeat runs, goals), each left out without data, then the
+// entries, ratings, repeat runs, achievements, goals), each left out without data, then the
 // comparison across the plugins. The numbers come from stats.YearReview over
 // the same unfiltered rows as the statistics page, so they equal its numbers
 // for the period 1 January to 31 December of that year. A future year (in the
@@ -48,6 +48,9 @@ type reviewRow struct {
 	Top             []reviewEntry
 	Ratings         *reviewRatings
 	Rewatch         *reviewRewatch
+	Achievements    *reviewAchievements
+	// HideTotal: only achievements in the year, no time and nothing finished.
+	HideTotal bool
 	// Goals are the plugin's goals of the year (on its first row only).
 	Goals reviewGoals
 	// Share is the row's share card.
@@ -182,6 +185,8 @@ func (s *server) getReview(w http.ResponseWriter, r *http.Request) {
 // statistics page, and builds the rows and the comparison.
 func (s *server) fillReview(ctx context.Context, v *reviewPage) error {
 	scope := s.statsScope(ctx)
+	loc := s.location(ctx)
+	from, to := time.Date(v.Year, time.January, 1, 0, 0, 0, 0, loc), time.Date(v.Year+1, time.January, 1, 0, 0, 0, 0, loc)
 	inputs := make([]stats.Input, 0, len(scope))
 	byItem := map[int64]library.Row{}
 	for _, sk := range scope {
@@ -192,9 +197,17 @@ func (s *server) fillReview(ctx context.Context, v *reviewPage) error {
 		for _, row := range rows {
 			byItem[row.Item.ID] = row
 		}
-		inputs = append(inputs, stats.Input{PluginID: sk.PluginID, Kind: sk.Kind, Rows: rows})
+		in := stats.Input{PluginID: sk.PluginID, Kind: sk.Kind, Rows: rows}
+		unlocks, completed, err := s.libFor(ctx).AchievementUnlocks(ctx, library.KindRef{PluginID: sk.PluginID, Kind: sk.Kind.Key}, from, to)
+		if err != nil {
+			return err
+		}
+		for _, u := range unlocks {
+			in.Unlocks = append(in.Unlocks, stats.Unlock{ItemID: u.ItemID, Name: u.Name, Day: plugin.DateOnly(u.At.In(loc))})
+		}
+		in.Completed = completed
+		inputs = append(inputs, in)
 	}
-	loc := s.location(ctx)
 	// the rows hold every year, so they are the previous year's inputs too
 	rv := stats.YearReview(inputs, inputs, v.Year, loc)
 	if len(rv.Kinds) == 0 {
@@ -311,6 +324,8 @@ func reviewRowOf(ky stats.KindYear, m plugin.Manifest, k plugin.KindDef, byItem 
 	if ky.Rewatches > 0 && ky.MostRepeated != nil {
 		row.Rewatch = &reviewRewatch{Count: ky.Rewatches, Entry: reviewEntryOf(*ky.MostRepeated, 1, m, byItem), Times: ky.MostRepeatedTimes}
 	}
+	row.Achievements = reviewAchievementsOf(ky.Achievements, m, k, byItem)
+	row.HideTotal = ky.Finished == 0 && ky.Totals.TimeSeconds == 0 && ky.Rewatches == 0
 	return row
 }
 

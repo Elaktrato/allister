@@ -78,6 +78,8 @@ type sectionView struct {
 	Links         []extLink
 	// LoadURL is the recommendations endpoint the placeholder loads.
 	LoadURL string
+	// Achievements is the achievements section's data.
+	Achievements *achievementsView
 }
 
 type progressView struct{ Label, Value string }
@@ -599,6 +601,18 @@ func (s *server) section(ctx context.Context, li *loadedItem, sec plugin.Section
 		}
 		sv.LoadURL = recommendationsURL(m, d.Source, d.ID, d.Kind)
 		return sv, true
+	case plugin.SectionAchievements:
+		heading("Achievements")
+		if li.saved == nil {
+			return sv, false
+		}
+		list, err := s.libFor(ctx).Achievements(ctx, li.saved.ID)
+		if err != nil {
+			log.Printf("item %s/%s: achievements: %v", logSafe(m.ID), logSafe(d.ID), err)
+			return sv, false
+		}
+		sv.Achievements = buildAchievements(list, s.location(ctx))
+		return sv, sv.Achievements != nil
 	case plugin.SectionLinks:
 		sv.Links = itemLinks(m, d)
 		return sv, len(sv.Links) > 0

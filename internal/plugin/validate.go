@@ -195,6 +195,14 @@ func validateImporter(p *problems, path string, im ImporterInfo, ids map[string]
 	if im.IdlePause && im.AccountLabel == "" {
 		p.add(path+".idle_pause", "requires account_label")
 	}
+	if im.AchievementSource != "" {
+		if im.AccountLabel == "" {
+			p.add(path+".achievement_source", "requires account_label")
+		}
+		if !slices.ContainsFunc(sources, func(s SourceInfo) bool { return s.ID == im.AchievementSource }) {
+			p.add(path+".achievement_source", "unknown source %q", im.AchievementSource)
+		}
+	}
 	if im.ResolveVia == "" {
 		if im.ResolveByTitle {
 			p.add(path+".resolve_by_title", "resolve_by_title needs resolve_via")
@@ -429,14 +437,14 @@ func validateColumns(p *problems, path string, cols []ColumnDef, fields map[stri
 	for i, c := range cols {
 		cp := fmt.Sprintf("%s.columns[%d]", path, i)
 		_, isField := fields[c.Key]
-		isCore := slices.Contains(CoreColumns(), c.Key)
+		isCore := c.Key == ColumnAchievements || slices.Contains(CoreColumns(), c.Key)
 		switch {
 		case c.Key == "title":
 			p.add(cp+".key", "%q is always shown and cannot be declared", c.Key)
 		case isField && isCore:
 			p.add(cp+".key", "%q names both a field and a core column", c.Key)
 		case !isField && !isCore:
-			p.add(cp+".key", "%q is neither a field of the kind nor a core column (%s)", c.Key, strings.Join(CoreColumns(), ", "))
+			p.add(cp+".key", "%q is neither a field of the kind nor a core column (%s)", c.Key, strings.Join(append(CoreColumns(), ColumnAchievements), ", "))
 		case seen[c.Key]:
 			p.add(cp+".key", "duplicate %q", c.Key)
 		}

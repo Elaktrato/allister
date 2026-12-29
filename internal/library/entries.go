@@ -505,9 +505,10 @@ func removeEntryTx(ctx context.Context, tx *sql.Tx, userID, itemID int64) error 
 // (an import never starts a run; when the display run is a past run, see
 // pastDisplayRun, its status is kept) and bumps its updated_at. With a non-nil
 // newerThan it does nothing when the entry is not older than that source
-// modification time: the user's own later changes win. Everything else
-// (notes, review, dates, the other progress tracks) stays as it is. The
-// change is recorded in the event log with the import origin, which the
+// modification time: the user's own later changes win. A finish date in the
+// row fills an empty one, unless it lies before the start date; dates already
+// set stay. Everything else (notes, review, the other progress tracks) stays
+// as it is. The change is recorded in the event log with the import origin, which the
 // activity heatmap leaves out. It reports whether anything was written.
 func (l *Library) ApplyImport(ctx context.Context, itemID int64, in Entry, newerThan *time.Time) (bool, error) {
 	cur, err := l.Entry(ctx, itemID)
@@ -540,6 +541,9 @@ func (l *Library) ApplyImport(ctx context.Context, itemID int64, in Entry, newer
 	}
 	if in.Status != "" && !past {
 		upd.Status = in.Status
+	}
+	if in.FinishedOn != nil && !past && upd.FinishedOn == nil && (upd.StartedOn == nil || !in.FinishedOn.Before(*upd.StartedOn)) {
+		upd.FinishedOn = in.FinishedOn
 	}
 	if in.Rating != nil {
 		upd.Rating = in.Rating
