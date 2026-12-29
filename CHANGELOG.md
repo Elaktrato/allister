@@ -4,7 +4,9 @@ All notable changes to Allister. Versions follow [semantic versioning](https://s
 
 How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - YYYY-MM-DD` section on `main`, run `scripts/release-check.sh vX.Y.Z`, then push an annotated tag (`git tag -a vX.Y.Z -m "Allister vX.Y.Z"`, `git push origin vX.Y.Z`). The Release workflow publishes the image and the GitHub release; its notes list every commit since the previous tag, grouped by Conventional Commit prefix. Details: [docs/ci.md](docs/ci.md#releases).
 
-## Unreleased
+## v0.10.0 - 2026-12-29
+
+Goals with their own menu entry and a new look, and the calendar link where you look for it. No migrations; the backup format stays 7.
 
 ### Added
 
@@ -15,6 +17,11 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 - **Goals have their own menu entry** next to Statistics and Settings, and a new look: a card per goal with a progress ring, whether you are ahead of or behind pace, what is left and the covers of what counted last. Setting one is a matter of picking tiles, with suggested targets.
 - **Goals on the home page** moved to the top, as rings. Goals set for next year show there and under Goals before the year starts, while the current year has none.
 - **Goals of past years are closed.** Goals can be set for the current year or later; those of a year that is over stay visible and can be deleted, but no longer changed.
+
+### Upgrading
+
+- **Nothing to do.** Allister starts on the v0.9.0 database as it is, without a migration, and your goals are kept. Coming from v0.7.0 or older, read the v0.8.0 notes below first.
+- **Going back to v0.9.0** works on the same database, with your goals, those for next year included.
 
 ## v0.9.0 - 2026-12-25
 
