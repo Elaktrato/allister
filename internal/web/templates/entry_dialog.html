@@ -58,15 +58,15 @@
       {{if and .StillAiring .OnlyNew}}<p class="text-slate-300">Still airing: it can be started again once it has finished airing, and this earlier run stays finished behind the dropped repeat, so there is nothing to change here.</p>{{else if .StillAiring}}<p class="text-slate-300">Still airing: it can be started again once it has finished airing. Correct the current run?</p>{{else if .OnlyNew}}<p class="text-slate-300">This earlier run stays finished behind the dropped repeat. Start a new run with these values ({{.Action}})?</p>{{else}}<p class="text-slate-300">Start a new run with these values ({{.Action}}), or correct the current one?</p>{{end}}
     </div>
     <div class="flex flex-wrap justify-end gap-3">
-      <a href="{{$.CancelURL}}" data-dialog-close class="rounded px-4 py-2 hover:bg-slate-800">Cancel</a>
-      {{if not .OnlyNew}}<button type="submit" name="run_choice" value="correct" class="rounded border border-slate-700 px-4 py-2 hover:bg-slate-800">No, correct this one</button>{{end}}
-      {{if not .StillAiring}}<button type="submit" name="run_choice" value="new" class="rounded bg-indigo-600 px-4 py-2 font-medium hover:bg-indigo-500">{{.Action}} instead</button>{{end}}
+      <a href="{{$.CancelURL}}" data-dialog-close class="btn hover:bg-slate-800">Cancel</a>
+      {{if not .OnlyNew}}<button type="submit" name="run_choice" value="correct" class="btn border border-slate-700 hover:bg-slate-800">No, correct this one</button>{{end}}
+      {{if not .StillAiring}}<button type="submit" name="run_choice" value="new" class="btn bg-indigo-600 font-medium hover:bg-indigo-500">{{.Action}} instead</button>{{end}}
     </div>
     {{else}}
     <div class="flex flex-wrap items-center justify-end gap-3">
-      {{with .RemoveURL}}<button type="submit" form="entry-remove" class="mr-auto rounded px-4 py-2 text-red-300 hover:bg-slate-800">Remove from library</button>{{end}}
-      <a href="{{.CancelURL}}" data-dialog-close class="rounded px-4 py-2 hover:bg-slate-800">Cancel</a>
-      <button type="submit" class="rounded bg-indigo-600 px-4 py-2 font-medium hover:bg-indigo-500">{{.Submit}}</button>
+      {{with .RemoveURL}}<button type="submit" form="entry-remove" class="btn mr-auto text-red-300 hover:bg-slate-800">Remove from library</button>{{end}}
+      <a href="{{.CancelURL}}" data-dialog-close class="btn hover:bg-slate-800">Cancel</a>
+      <button type="submit" class="btn bg-indigo-600 font-medium hover:bg-indigo-500">{{.Submit}}</button>
     </div>
     {{end}}
   </form>

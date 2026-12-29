@@ -10,16 +10,16 @@
     
     <a href="/tvNORM" title="Part 2 of Saga" class="mt-1 inline-block max-w-full truncate rounded bg-slate-800 px-1.5 text-xs text-indigo-300 hover:underline">2 · Saga</a>
     
-    <div class="mt-1 flex items-center justify-between gap-2 text-xs text-slate-300">
+    <div class="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-slate-300">
 
-      <span class="min-w-0"><span data-track class="block"><span class="sr-only">Episode</span> 2 / ?</span></span>
-      <span class="flex shrink-0 items-center gap-1">
-        <a href="/list/2/edit?return=%2Ftv" hx-get="/list/2/edit?return=%2Ftv" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="rounded bg-slate-800/80 p-1 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1rem]" aria-hidden="true">edit</span></a>
+      <span class="min-w-0 whitespace-nowrap"><span data-track class="block"><span class="sr-only">Episode</span> 2 / ?</span></span>
+      <span class="ml-auto flex shrink-0 items-center gap-2">
+        <a href="/list/2/edit?return=%2Ftv" hx-get="/list/2/edit?return=%2Ftv" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="btn-icon bg-slate-800/80 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">edit</span></a>
         
         <form method="post" action="/list/2/increment" hx-post="/list/2/increment" hx-target="closest [data-card]" hx-swap="outerHTML" class="inline shrink-0">
           <input type="hidden" name="return" value="/tv">
           <input type="hidden" name="view" value="cards">
-          <button type="submit" class="inline-flex min-h-11 min-w-11 items-center justify-center rounded bg-slate-800/80 px-2 py-0.5 text-sm hover:bg-slate-700 focus:outline-none sm:min-h-0 sm:min-w-0 focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label="Add one episode to Show 2Saga">+1</button>
+          <button type="submit" class="btn-icon bg-slate-800/80 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label="Add one episode to Show 2Saga">+1</button>
         </form>
         
       </span>

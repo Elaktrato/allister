@@ -4,15 +4,15 @@
   <h1 class="text-3xl font-semibold">{{.Heading}}</h1>
   <div class="ml-auto flex flex-wrap items-center gap-2">
     {{template "view_toggle" .}}
-    {{range .Exports}}<a href="{{.URL}}" class="inline-flex items-center gap-1.5 rounded-md px-2.5 py-2 text-sm text-slate-300 hover:bg-slate-800 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500" download><span class="icon text-[1.125rem]" aria-hidden="true">download</span><span>Export {{.Name}}</span></a>{{end}}
-    {{with .ManualURL}}<a href="{{.}}" class="inline-flex items-center gap-1.5 rounded-md px-2.5 py-2 text-sm text-slate-300 hover:bg-slate-800 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">edit_note</span><span>Add manually</span></a>{{end}}
-    {{if .AddLabel}}<a href="{{.SearchURL}}" class="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 py-2 pl-2.5 pr-3.5 text-sm font-medium text-white hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"><span class="icon text-[1.125rem]" aria-hidden="true">add</span><span>{{.AddLabel}}</span></a>{{end}}
+    {{range .Exports}}<a href="{{.URL}}" class="btn text-slate-300 hover:bg-slate-800 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500" download><span class="icon text-[1.125rem]" aria-hidden="true">download</span><span>Export {{.Name}}</span></a>{{end}}
+    {{with .ManualURL}}<a href="{{.}}" class="btn text-slate-300 hover:bg-slate-800 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">edit_note</span><span>Add manually</span></a>{{end}}
+    {{if .AddLabel}}<a href="{{.SearchURL}}" class="btn bg-indigo-600 font-medium text-white hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"><span class="icon text-[1.125rem]" aria-hidden="true">add</span><span>{{.AddLabel}}</span></a>{{end}}
   </div>
 </div>
 {{if .Kinds}}
 <nav aria-label="Kinds" class="mb-3 flex flex-wrap gap-2">
   {{range .Kinds}}
-  <a href="{{.Href}}"{{if .Current}} aria-current="true"{{end}} class="rounded px-3 py-1 text-sm {{if .Current}}bg-slate-700 font-medium{{else}}bg-slate-900 hover:bg-slate-800{{end}}">{{.Label}}</a>
+  <a href="{{.Href}}"{{if .Current}} aria-current="true"{{end}} class="btn-sm {{if .Current}}bg-slate-700 font-medium{{else}}bg-slate-900 hover:bg-slate-800{{end}}">{{.Label}}</a>
   {{end}}
 </nav>
 {{end}}

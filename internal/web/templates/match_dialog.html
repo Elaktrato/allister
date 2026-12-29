@@ -6,7 +6,7 @@
     {{if .Sources}}
     <nav class="flex flex-wrap gap-2 text-sm" aria-label="Source">
       {{range .Sources}}<a href="{{.Value}}" hx-get="{{.Value}}" hx-target="#dialog-slot" hx-swap="innerHTML"{{if .Selected}} aria-current="true"{{end}}
-        class="rounded px-3 py-1 {{if .Selected}}bg-slate-700{{else}}hover:bg-slate-800{{end}}">{{.Label}}</a>{{end}}
+        class="btn-sm {{if .Selected}}bg-slate-700{{else}}hover:bg-slate-800{{end}}">{{.Label}}</a>{{end}}
     </nav>
     {{end}}
     {{if .Error}}
@@ -21,7 +21,7 @@
         <input type="text" name="source_ref" value="{{.SourceRef}}" maxlength="300"{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}} autocomplete="off"
           class="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-2">
       </label>
-      <button type="submit" class="rounded bg-indigo-600 px-4 py-2 font-medium hover:bg-indigo-500">Match</button>
+      <button type="submit" class="btn bg-indigo-600 font-medium hover:bg-indigo-500">Match</button>
     </form>
     <form method="get" action="{{.SearchURL}}" class="space-y-2" data-no-submit>
       {{if .Sources}}<input type="hidden" name="source" value="{{.Source}}">{{end}}
@@ -31,11 +31,11 @@
           hx-get="{{.SearchURL}}" hx-trigger="keyup changed delay:400ms, search" hx-target="#match-results" hx-swap="innerHTML"
           class="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-2">
       </label>
-      <noscript><button type="submit" class="rounded bg-slate-700 px-3 py-1">Search</button></noscript>
+      <noscript><button type="submit" class="btn-sm bg-slate-700">Search</button></noscript>
     </form>
     <div id="match-results">{{template "match_results" .}}</div>
     <div class="flex justify-end">
-      <a href="{{.CancelURL}}" data-dialog-close class="rounded px-4 py-2 hover:bg-slate-800">Cancel</a>
+      <a href="{{.CancelURL}}" data-dialog-close class="btn hover:bg-slate-800">Cancel</a>
     </div>
   </div>
 </div>
@@ -56,7 +56,7 @@
       <form method="post" action="{{$action}}" hx-post="{{$action}}" hx-target="#dialog-slot" hx-swap="innerHTML" class="mt-auto">
         <input type="hidden" name="source" value="{{$source}}">
         <input type="hidden" name="pick" value="{{.ID}}">
-        <button type="submit" class="rounded bg-indigo-600 px-3 py-1 text-sm font-medium hover:bg-indigo-500">Match</button>
+        <button type="submit" class="btn-sm bg-indigo-600 font-medium hover:bg-indigo-500">Match</button>
       </form>
     </div>
   </li>

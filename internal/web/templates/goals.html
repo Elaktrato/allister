@@ -8,10 +8,10 @@
   <div class="flex flex-wrap items-center gap-x-4 gap-y-3">
     <h1 class="text-3xl font-semibold">Goals {{.Year}}</h1>
     <nav aria-label="Years" class="flex items-center gap-1 text-sm">
-      {{with .PrevURL}}<a href="{{.}}" title="Previous year" class="flex h-9 w-9 items-center justify-center rounded-md border border-slate-700 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon" aria-hidden="true">chevron_left</span><span class="sr-only">Previous year</span></a>{{end}}
-      {{with .NextURL}}<a href="{{.}}" title="Next year" class="flex h-9 w-9 items-center justify-center rounded-md border border-slate-700 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon" aria-hidden="true">chevron_right</span><span class="sr-only">Next year</span></a>{{end}}
+      {{with .PrevURL}}<a href="{{.}}" title="Previous year" class="btn-icon border border-slate-700 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon" aria-hidden="true">chevron_left</span><span class="sr-only">Previous year</span></a>{{end}}
+      {{with .NextURL}}<a href="{{.}}" title="Next year" class="btn-icon border border-slate-700 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon" aria-hidden="true">chevron_right</span><span class="sr-only">Next year</span></a>{{end}}
     </nav>
-    {{if and .List.Goals (not .List.Closed)}}<a href="#goal-form" class="ml-auto flex items-center gap-1.5 rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium hover:bg-indigo-500"><span class="icon text-[1.1rem]" aria-hidden="true">add</span>New goal</a>{{end}}
+    {{if and .List.Goals (not .List.Closed)}}<a href="#goal-form" class="btn ml-auto bg-indigo-600 font-medium hover:bg-indigo-500"><span class="icon text-[1.1rem]" aria-hidden="true">add</span>New goal</a>{{end}}
   </div>
 
   {{if .List.Goals}}
@@ -92,7 +92,7 @@
         <label for="goal-target" class="mb-2 block text-sm font-medium text-slate-300">How many?</label>
         <div class="flex flex-wrap items-center gap-2">
           <input id="goal-target" type="number" name="target" value="{{.Target}}" min="1" max="1000000" step="1" required inputmode="numeric" class="w-32 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-2xl font-bold tabular-nums focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
-          <span data-goal-picks hidden><span class="flex flex-wrap gap-2"><button type="button" data-goal-pick class="rounded-full border border-slate-700 px-3 py-1.5 text-sm tabular-nums text-slate-300 hover:border-slate-600 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"></button><button type="button" data-goal-pick class="rounded-full border border-slate-700 px-3 py-1.5 text-sm tabular-nums text-slate-300 hover:border-slate-600 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"></button><button type="button" data-goal-pick class="rounded-full border border-slate-700 px-3 py-1.5 text-sm tabular-nums text-slate-300 hover:border-slate-600 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"></button><button type="button" data-goal-pick class="rounded-full border border-slate-700 px-3 py-1.5 text-sm tabular-nums text-slate-300 hover:border-slate-600 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"></button><button type="button" data-goal-pick class="rounded-full border border-slate-700 px-3 py-1.5 text-sm tabular-nums text-slate-300 hover:border-slate-600 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"></button></span></span>
+          <span data-goal-picks hidden><span class="flex flex-wrap gap-2"><button type="button" data-goal-pick class="btn-sm rounded-full border border-slate-700 tabular-nums text-slate-300 hover:border-slate-600 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"></button><button type="button" data-goal-pick class="btn-sm rounded-full border border-slate-700 tabular-nums text-slate-300 hover:border-slate-600 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"></button><button type="button" data-goal-pick class="btn-sm rounded-full border border-slate-700 tabular-nums text-slate-300 hover:border-slate-600 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"></button><button type="button" data-goal-pick class="btn-sm rounded-full border border-slate-700 tabular-nums text-slate-300 hover:border-slate-600 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"></button><button type="button" data-goal-pick class="btn-sm rounded-full border border-slate-700 tabular-nums text-slate-300 hover:border-slate-600 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"></button></span></span>
         </div>
         <p data-goal-hint aria-live="polite" class="mt-2 min-h-5 text-sm text-indigo-300"></p>
       </div>
@@ -102,7 +102,7 @@
       </div>
     </div>
     <div class="flex items-center gap-4">
-      <button type="submit" class="rounded-md bg-indigo-600 px-5 py-2.5 font-medium hover:bg-indigo-500">{{if .EditID}}Save goal{{else}}Add goal{{end}}</button>
+      <button type="submit" class="btn bg-indigo-600 font-medium hover:bg-indigo-500">{{if .EditID}}Save goal{{else}}Add goal{{end}}</button>
       {{if .EditID}}<a href="{{.CancelURL}}" class="text-indigo-300 hover:underline">Cancel</a>{{end}}
     </div>
   </form>

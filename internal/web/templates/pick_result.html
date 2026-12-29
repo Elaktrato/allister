@@ -13,9 +13,9 @@
     <p class="mt-1 text-sm text-slate-400">{{.Status}}{{range .Lengths}} · {{.}}{{end}}</p>
     {{if .Genres}}<p class="mt-1 text-sm text-slate-300">{{range $i, $g := .Genres}}{{if $i}}, {{end}}{{$g}}{{end}}</p>{{end}}
     <p class="mt-3 flex flex-wrap items-center gap-2">
-      <a data-roll-again href="{{$.RollURL}}" hx-get="{{$.RollURL}}" hx-target="#pick-result" hx-swap="innerHTML" hx-push-url="false" class="inline-flex items-center gap-1.5 rounded-md border border-slate-700 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">casino</span><span>Roll again</span></a>
-      <a href="{{.Href}}" class="rounded-md px-3 py-1.5 text-sm text-indigo-300 hover:underline">Open</a>
-      {{if .CanStart}}<form method="post" action="{{.StartURL}}" class="inline"><button type="submit" class="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Start</button></form>{{end}}
+      <a data-roll-again href="{{$.RollURL}}" hx-get="{{$.RollURL}}" hx-target="#pick-result" hx-swap="innerHTML" hx-push-url="false" class="btn-sm border border-slate-700 text-slate-200 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">casino</span><span>Roll again</span></a>
+      <a href="{{.Href}}" class="btn-sm text-indigo-300 hover:underline">Open</a>
+      {{if .CanStart}}<form method="post" action="{{.StartURL}}" class="inline"><button type="submit" class="btn-sm bg-indigo-600 font-medium text-white hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Start</button></form>{{end}}
     </p>
   </div>
 </section>

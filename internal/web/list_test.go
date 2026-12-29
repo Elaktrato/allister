@@ -1030,7 +1030,7 @@ func TestOwnerListKeepsItsControls(t *testing.T) {
 	}
 	// and the controls themselves are there
 	b := pages["table"]
-	mustContain(t, b, `<a href="/tv/tvdata/`, `hx-post="/list/`, `class="inline-flex min-h-11`, `hx-get="/list/`, `/remove"`, `data-bulk-row`, `2 · Saga`)
+	mustContain(t, b, `<a href="/tv/tvdata/`, `hx-post="/list/`, `class="btn-icon bg-slate-800 hover:bg-slate-700"`, `hx-get="/list/`, `/remove"`, `data-bulk-row`, `2 · Saga`)
 	c := pages["cards"]
 	mustContain(t, c, `<a href="/tv/tvdata/`, `Edit list entry`, `hx-post="/list/`, `2 · Saga`)
 }

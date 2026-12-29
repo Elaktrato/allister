@@ -13,8 +13,8 @@
       <form method="post" action="/settings/time-zone" class="flex flex-wrap items-center gap-3">
         <label for="time_zone" class="sr-only">Time zone</label>
         <input id="time_zone" name="time_zone" value="{{.TimeZone.Value}}" placeholder="{{.TimeZone.Default}}" maxlength="100" autocomplete="off" spellcheck="false" class="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-900 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
-        <button type="button" data-use-browser-zone class="rounded-md border border-slate-700 px-3 py-2 text-sm text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Use this browser's zone</button>
-        <button type="submit" class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Save</button>
+        <button type="button" data-use-browser-zone class="btn border border-slate-700 text-slate-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Use this browser's zone</button>
+        <button type="submit" class="btn bg-indigo-600 font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Save</button>
       </form>
     </section>
     <section aria-labelledby="list-paging-heading" class="mb-8 max-w-md rounded-lg border border-slate-800 bg-slate-900/40 p-4">
@@ -27,7 +27,7 @@
           <label class="flex items-center gap-2"><input type="radio" name="list_paging" value="scroll"{{if eq .ListPaging "scroll"}} checked{{end}} class="h-4 w-4 accent-indigo-500"> <span>Load more while scrolling (default)</span></label>
           <label class="flex items-center gap-2"><input type="radio" name="list_paging" value="pages"{{if eq .ListPaging "pages"}} checked{{end}} class="h-4 w-4 accent-indigo-500"> <span>Split into pages</span></label>
         </fieldset>
-        <button type="submit" class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Save</button>
+        <button type="submit" class="btn bg-indigo-600 font-medium hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">Save</button>
       </form>
     </section>
     {{if .Plugins}}

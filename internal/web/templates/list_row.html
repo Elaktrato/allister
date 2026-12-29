@@ -22,7 +22,7 @@
       {{if and $.CanIncrement $.IncrementURL}}
       <form method="post" action="{{$.IncrementURL}}" hx-post="{{$.IncrementURL}}" hx-target="closest tr" hx-swap="outerHTML" class="inline">
         <input type="hidden" name="return" value="{{$.Return}}">
-        <button type="submit" class="inline-flex min-h-11 min-w-11 items-center justify-center rounded bg-slate-800 px-2 py-0.5 text-sm hover:bg-slate-700 sm:min-h-0 sm:min-w-0" aria-label="{{$.IncrementLabel}}">+1</button>
+        <button type="submit" class="btn-icon bg-slate-800 hover:bg-slate-700" aria-label="{{$.IncrementLabel}}">+1</button>
       </form>
       {{end}}
       {{with $.NoteURL}}<a href="{{.}}" hx-get="{{.}}" hx-target="#dialog-slot" hx-swap="innerHTML" class="text-xs text-indigo-300 hover:underline">{{$.NoteLabel}}</a>{{end}}
@@ -43,10 +43,10 @@
   {{- end}}
   {{- end}}
   <td class="py-2 text-right whitespace-nowrap">
-    {{with .EditURL}}<a href="{{.}}" hx-get="{{.}}" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="mr-2 inline-flex rounded p-1 text-indigo-300 hover:bg-slate-800 hover:text-indigo-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">edit</span></a>
+    {{with .EditURL}}<a href="{{.}}" hx-get="{{.}}" hx-target="#dialog-slot" hx-swap="innerHTML" aria-label="Edit list entry" title="Edit list entry" class="btn-icon mr-2 text-indigo-300 hover:bg-slate-800 hover:text-indigo-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">edit</span></a>
     {{end}}{{with .RemoveURL}}<form method="post" action="{{.}}" hx-post="{{.}}" hx-confirm="{{$.RemoveConfirm}}" class="inline">
       <input type="hidden" name="return" value="{{$.Return}}">
-      <button type="submit" aria-label="Remove from list" title="Remove from list" class="rounded p-1 text-red-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">delete</span></button>
+      <button type="submit" aria-label="Remove from list" title="Remove from list" class="btn-icon text-red-300 hover:bg-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><span class="icon text-[1.125rem]" aria-hidden="true">delete</span></button>
     </form>
     {{- end}}
   </td>

@@ -19,6 +19,7 @@ Steam achievements (migration 00037, backup format 8).
 - **Completing an entry fills its progress.** Setting an entry to completed in the Edit or Add dialog now sets episodes, chapters, volumes and pages to their known totals, a percentage to 100% and an audiobook or movie to its full length. A progress value you change in the same save is kept, and a game's playtime is never touched. Bulk edit does the same, now including audiobooks and movies. Entries you completed earlier without any progress are filled when you save them again.
 - **Tidier cards.** Each progress value has its own line with a short label (S, Ep, Ch, Vol, Pos), and empty ones are left out. Entries tracked in percent, audiobooks and movies now have a progress bar too.
 - **A Steam import never moves a game out of Played**, also with "Always update" and the inactivity rule turned off. Before, such an import set it back to Playing.
+- **Buttons have the same sizes everywhere**, on phones and on large screens. On the cards, the pencil and +1 now match; on a touch screen both still react to taps a little past their edge.
 
 ### Upgrading
 
