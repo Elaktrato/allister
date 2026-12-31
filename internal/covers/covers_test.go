@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -125,6 +126,19 @@ func TestDownloadRejectsNon2xx(t *testing.T) {
 
 // TestDownloadRejectsOver2MiB: a downloaded image may be at most
 // MaxImageBytes (2 MiB); one byte more is refused and leaves no file.
+// TestDownloadTellsGoneFromOtherFailures: only the statuses that say the
+// image does not exist are ErrGone; trouble that can pass is not.
+func TestDownloadTellsGoneFromOtherFailures(t *testing.T) {
+	for status, gone := range map[int]bool{404: true, 410: true, 403: false, 429: false, 500: false, 503: false} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+		_, err := Download(context.Background(), srv.Client(), t.TempDir(), srv.URL+"/a.jpg")
+		srv.Close()
+		if err == nil || errors.Is(err, ErrGone) != gone || !strings.Contains(err.Error(), fmt.Sprint(status)) {
+			t.Errorf("status %d: err = %v, want ErrGone %v", status, err, gone)
+		}
+	}
+}
+
 func TestDownloadRejectsOver2MiB(t *testing.T) {
 	if MaxImageBytes != 2<<20 {
 		t.Fatalf("MaxImageBytes = %d, want 2 MiB", MaxImageBytes)

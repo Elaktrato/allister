@@ -10,6 +10,7 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 
 - **Game covers imported from Yamtrack load again.** Yamtrack links IGDB's original images, which can be over 10 MB and were refused. Allister now uses IGDB's display size, also for games already in your list (migration 00038).
 - **An image that is too large no longer keeps an entry unsynced.** Its link stays and the entry finishes, instead of being retried ten times after every start.
+- **An image that no longer exists no longer keeps an entry unsynced either.** Allister still tries ten times over about half an hour, in case the image comes back, and then finishes the entry.
 
 ## v0.11.0 - 2026-12-31
 

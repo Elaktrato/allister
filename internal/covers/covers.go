@@ -101,7 +101,10 @@ func Download(ctx context.Context, hc *http.Client, dir, rawURL string) (string,
 		return "", fmt.Errorf("download cover: %w", err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+	switch {
+	case resp.StatusCode == http.StatusNotFound, resp.StatusCode == http.StatusGone:
+		return "", fmt.Errorf("download cover: %s returned status %d: %w", rawURL, resp.StatusCode, ErrGone)
+	case resp.StatusCode < 200, resp.StatusCode > 299:
 		return "", fmt.Errorf("download cover: %s returned status %d", rawURL, resp.StatusCode)
 	}
 	// the type comes from the content, never the Content-Type header: a
@@ -130,6 +133,10 @@ var ErrNotImage = errors.New("not a supported image (jpeg, png, webp or gif)")
 // ErrTooLarge is returned for content over the limit (MaxImageBytes for
 // Download, MaxUploadBytes for Save).
 var ErrTooLarge = errors.New("image too large")
+
+// ErrGone is returned by Download when the server says there is no such image
+// (404 Not Found or 410 Gone).
+var ErrGone = errors.New("image not found")
 
 // Save stores an uploaded image into dir and returns its file name
 // (<sha256 hex><ext>). The type is decided by sniffing the first 512 bytes,

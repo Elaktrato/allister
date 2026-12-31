@@ -40,6 +40,67 @@ func TestSyncPeopleTroubleTakesPartialPath(t *testing.T) {
 	}
 }
 
+// runToEnd runs the item's sync job until it is no longer pending and returns
+// its row and the number of runs.
+func runToEnd(t *testing.T, e *syncEnv, itemID int64) (jobRow, int) {
+	t.Helper()
+	clk := newClock()
+	q := testQueue(t, e.d, clk)
+	q.Register(KindSyncItem, SyncItem(e.deps))
+	jid := enqueue(t, q, KindSyncItem, SyncPayload{UserID: 1, ItemID: itemID, PluginID: "tv"})
+	for n := 1; n <= 2*maxPartials; n++ {
+		clk.Advance(time.Hour)
+		step(t, q)
+		if r := row(t, e.d, jid); r.State != "pending" {
+			return r, n
+		}
+	}
+	t.Fatal("the job never ended")
+	return jobRow{}, 0
+}
+
+// TestSyncSettlesImagesThatStayGone: an image the server keeps answering "not
+// found" for is retried like any other, and on the job's last run its URL
+// stays and the sync finishes, so it is not queued again at every start.
+func TestSyncSettlesImagesThatStayGone(t *testing.T) {
+	for name, tc := range map[string]struct{ cover, person string }{
+		"cover":  {"/missing", "/ok/c1"},
+		"person": {"/ok/cover", "/missing"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newSyncEnv(t)
+			id := e.save(t, "tvdata", e.srv.URL+tc.cover)
+			e.src.Credits = []plugin.Credit{{Role: "actor", Person: person("c1", e.srv.URL+tc.person)}}
+			r, runs := runToEnd(t, e, id)
+			if r.State != "done" || runs != maxPartials {
+				t.Fatalf("job %+v after %d runs, want done after %d", r, runs, maxPartials)
+			}
+			s := e.saved(t, id)
+			if s.SyncState != "done" {
+				t.Fatalf("sync state %q, want done", s.SyncState)
+			}
+			if tc.cover == "/missing" && s.CoverPath != e.srv.URL+"/missing" {
+				t.Fatalf("cover %q, want the URL kept", s.CoverPath)
+			}
+		})
+	}
+}
+
+// TestSyncKeepsRetryingImagesThatMayComeBack: a server in trouble says
+// nothing about the image, so the item stays partial for the next start.
+func TestSyncKeepsRetryingImagesThatMayComeBack(t *testing.T) {
+	e := newSyncEnv(t)
+	id := e.save(t, "tvdata", e.srv.URL+"/missing")
+	e.src.Credits = []plugin.Credit{{Role: "actor", Person: person("c1", e.srv.URL+"/down/c1")}}
+	r, runs := runToEnd(t, e, id)
+	if r.State != "failed" || runs != maxPartials {
+		t.Fatalf("job %+v after %d runs, want failed after %d", r, runs, maxPartials)
+	}
+	if s := e.saved(t, id); s.SyncState != "partial" {
+		t.Fatalf("sync state %q, want partial", s.SyncState)
+	}
+}
+
 func TestSyncOtherPeopleErrorStillConsumesAttempts(t *testing.T) {
 	e := newSyncEnv(t)
 	clk := newClock()
