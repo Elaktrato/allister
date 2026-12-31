@@ -27,6 +27,17 @@ const (
 // Such reschedules are bounded by maxPartials.
 var ErrRetryLater = errors.New("jobs: retry later")
 
+// lastRunKey marks the context of a run after which the queue gives up on
+// another ErrRetryLater (the maxPartials-th partial run).
+type lastRunKey struct{}
+
+// lastRun reports whether ErrRetryLater would no longer bring another run, so
+// a handler can settle what kept failing.
+func lastRun(ctx context.Context) bool {
+	last, _ := ctx.Value(lastRunKey{}).(bool)
+	return last
+}
+
 // ErrPermanent, wrapped in a handler's error, means the job can never
 // succeed (for example a payload that contradicts the stored data): it fails
 // at once instead of retrying.
@@ -301,7 +312,11 @@ func (q *Queue) runOnce(ctx context.Context) (bool, error) {
 		q.report(end, kind, payload)
 		return true, err
 	}
-	herr := q.call(q.handlerContext(ctx, payload), h, json.RawMessage(payload))
+	hctx := q.handlerContext(ctx, payload)
+	if partials+1 >= maxPartials {
+		hctx = context.WithValue(hctx, lastRunKey{}, true)
+	}
+	herr := q.call(hctx, h, json.RawMessage(payload))
 	end, err := q.finish(id, kind, attempts, partials, herr, ctx.Err() != nil)
 	q.report(end, kind, payload)
 	return true, err

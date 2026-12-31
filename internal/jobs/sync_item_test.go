@@ -36,7 +36,7 @@ type syncEnv struct {
 }
 
 // newSyncEnv serves /ok/<n> as images, /big/<n> as images over the download
-// limit and everything else as 404.
+// limit, /down/<n> as 503 and everything else as 404.
 func newSyncEnv(t *testing.T) *syncEnv {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -44,6 +44,10 @@ func newSyncEnv(t *testing.T) *syncEnv {
 			w.Header().Set("Content-Type", "image/jpeg")
 			w.Write([]byte(jpegMagic))
 			w.Write(make([]byte, covers.MaxImageBytes))
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/down/") {
+			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
 		if !strings.HasPrefix(r.URL.Path, "/ok/") {
