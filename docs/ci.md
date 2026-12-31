@@ -110,17 +110,17 @@ Versions released less than a week before pinning were skipped for the previous 
 Versions are semantic version tags on `main`: `vMAJOR.MINOR.PATCH`, release candidates `vMAJOR.MINOR.PATCH-rc.N`. v0.1.0 (2026-11-12) was tagged and released by hand, before these workflows existed; v0.2.0 is the first one the Release workflow publishes.
 
 1. Merge everything for the release into `main` (through pull requests) and wait for CI on `main` to pass.
-2. Move the entries under "Unreleased" in `CHANGELOG.md` to a section for the new version and merge that pull request.
-3. Dry run: `scripts/release-check.sh v0.2.0`. It checks the version format, that the tag does not exist (locally and on `origin`), that the working tree is clean, that you are on `main` and level with `origin/main`, and runs `go vet` and the full test suite. It prints the commands and never tags or pushes.
-4. Tag and push (an annotated tag carries the tagger and date):
+2. Move the entries under "Unreleased" in `CHANGELOG.md` to a section for the new version (`## vX.Y.Z - YYYY-MM-DD`, the first section of the file: drop the "Unreleased" heading) and merge that pull request.
+3. Update your `main` (`git switch main && git pull --ff-only`), then the dry run: `scripts/release-check.sh v0.2.0`. It checks the version format, that `CHANGELOG.md` starts with the section of this version, that the tag does not exist (locally and on `origin`), that the working tree is clean, that you are on `main` and level with `origin/main`, and runs `go vet` and the full test suite. It prints the commands and never tags or pushes.
+4. Tag and push with the commands it prints (an annotated tag carries the tagger and date; the commit is the one just checked):
    ```
-   git tag -a v0.2.0 -m "Allister v0.2.0"
+   git tag -a v0.2.0 -m "Allister v0.2.0" <commit>
    git push origin v0.2.0
    ```
 
 The **Release** workflow then:
 
-1. checks the tag again (`scripts/release-check.sh --tag-only`: semantic version, and the tagged commit is on `main`); a tag elsewhere fails here and publishes nothing;
+1. checks the tag again (`scripts/release-check.sh --tag-only`: semantic version, the tagged commit is on `main`, and its `CHANGELOG.md` starts with the section of this version, which a release candidate does not need); a tag elsewhere or on an outdated commit fails here and publishes nothing;
 2. runs the whole CI workflow on the tagged commit;
 3. builds the image for linux/amd64 and linux/arm64 (the build stages run on the runner's platform and Go cross-compiles, so no emulation is involved) with the version, commit and commit date linked in (`GET /version`, Settings > General), and pushes it to `ghcr.io/<owner>/<repo>` (the name comes from the repository, lower case) with the tags `X.Y.Z`, `X.Y`, `X` (not for `0.y` releases, which may break each other) and `latest`; a release candidate gets only `X.Y.Z-rc.N`. The image carries SLSA provenance (`mode=max`) and SBOM attestations from BuildKit, and is signed keyless with cosign (Sigstore, the workflow's OIDC identity);
 4. builds the static binaries (`allister-vX.Y.Z-linux-amd64`, `-linux-arm64`), smoke-tests the amd64 image, writes an SPDX SBOM (`allister-vX.Y.Z.spdx.json`, Trivy) and `checksums.txt`, and signs the checksums keyless (`checksums.txt.sigstore.json`);
