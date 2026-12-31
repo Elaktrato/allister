@@ -165,3 +165,25 @@ func TestYamtrackGameValidatesBeforeDedupe(t *testing.T) {
 		t.Fatalf("missing skipped rows %v (got %+v)", want, res.Skipped)
 	}
 }
+
+// TestYamtrackGameCoverUsesADisplaySize: Yamtrack links IGDB's original
+// upload, which can be over 10 MB; the import takes the display size instead
+// and leaves every other image URL alone.
+func TestYamtrackGameCoverUsesADisplaySize(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://images.igdb.com/igdb/image/upload/t_original/co1voc.jpg":                "https://images.igdb.com/igdb/image/upload/t_cover_big_2x/co1voc.jpg",
+		"https://images.igdb.com/igdb/image/upload/t_cover_big/co1voc.jpg":               "https://images.igdb.com/igdb/image/upload/t_cover_big/co1voc.jpg",
+		"https://example.com/igdb/image/upload/t_original/co1voc.jpg":                    "https://example.com/igdb/image/upload/t_original/co1voc.jpg",
+		"https://img/a.jpg?u=https://images.igdb.com/igdb/image/upload/t_original/b.jpg": "https://img/a.jpg?u=https://images.igdb.com/igdb/image/upload/t_original/b.jpg",
+		"": "",
+	} {
+		csv := yamtrackGameCSV[:strings.Index(yamtrackGameCSV, "\n")+1] + "1,igdb,game,G," + in + ",,,,Completed,,,,1min\n"
+		res, err := yamtrackGameImporter{}.Parse(context.Background(), strings.NewReader(csv))
+		if err != nil || len(res.Entries) != 1 {
+			t.Fatalf("%q: %+v, %v", in, res, err)
+		}
+		if got := res.Entries[0].CoverURL; got != want {
+			t.Errorf("cover of %q = %q, want %q", in, got, want)
+		}
+	}
+}

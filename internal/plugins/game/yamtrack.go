@@ -102,7 +102,7 @@ func yamtrackGameEntry(row yamtrack.RawRow) (plugin.ParsedEntry, string) {
 		Kind: KindGame, Title: title, Status: row.Status,
 		Rating: row.Rating, StartedOn: row.StartedOn, FinishedOn: row.FinishedOn,
 		Comment:  comment,
-		CoverURL: plugin.HTTPSURL(row.ImageURL),
+		CoverURL: yamtrackGameCover(row.ImageURL),
 		Notes:    append([]string(nil), row.Notes...),
 	}
 	if seconds, ok := yamtrack.ParsePlaytime(row.ProgressRaw); ok {
@@ -117,4 +117,19 @@ func yamtrackGameEntry(row yamtrack.RawRow) (plugin.ParsedEntry, string) {
 		entry.Notes = append(entry.Notes, fmt.Sprintf("source %q is not IGDB; saved as a manual entry", plugin.SingleLine(row.Source, maxIDRunes)))
 	}
 	return entry, ""
+}
+
+// igdbUpload is the path every IGDB image URL starts with; the size follows.
+const igdbUpload = "https://images.igdb.com/igdb/image/upload/"
+
+// yamtrackGameCover returns the row's cover URL. Yamtrack links IGDB's
+// original upload, which can be over 10 MB and is then refused by the cover
+// download; the same image at t_cover_big_2x (528 pixels wide) is around 100 KB.
+// Migration 00038 does the same for covers imported before.
+func yamtrackGameCover(raw string) string {
+	u := plugin.HTTPSURL(raw)
+	if name, ok := strings.CutPrefix(u, igdbUpload+"t_original/"); ok {
+		return igdbUpload + "t_cover_big_2x/" + name
+	}
+	return u
 }

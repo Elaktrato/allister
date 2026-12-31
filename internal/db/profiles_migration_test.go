@@ -25,7 +25,7 @@ func TestProfilesMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	if v, err := goose.GetDBVersion(d); err != nil || v != latestVersion || latestVersion != 37 {
+	if v, err := goose.GetDBVersion(d); err != nil || v != latestVersion || latestVersion != 38 {
 		t.Fatalf("version = %d, %v", v, err)
 	}
 	added := map[string][]string{"users": {"profile_accounts", "profile_link_hash", "profile_link_token"}}
