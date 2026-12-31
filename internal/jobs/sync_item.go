@@ -72,7 +72,7 @@ type SyncDeps struct {
 // while the item still holds the URL the job started from; the banner and
 // the thumbnail are optional decoration: a failed download of either keeps
 // its URL and is only logged, it never makes the sync partial or asks for a
-// retry), fetches the credits from the item's plugin source (Source.People),
+// retry; so does any image over covers.MaxImageBytes), fetches the credits from the item's plugin source (Source.People),
 // stores them and downloads the people's images. It ends with sync_state
 // done, or partial plus a wrapped ErrRetryLater when only images failed, or
 // partial plus the source's error when the credits could not be fetched
@@ -203,7 +203,8 @@ func fetchCredits(ctx context.Context, lib *library.Library, it *library.Item, s
 
 // storeCredits saves the item's credits and downloads the images of its
 // people that are still remote. A failed download is returned as a
-// description and the others are still tried.
+// description (an image that is too large is only logged, see logTooLarge)
+// and the others are still tried.
 func storeCredits(ctx context.Context, deps SyncDeps, lib *library.Library, itemID int64, credits []plugin.Credit) (failures []string, err error) {
 	if err := lib.SaveCredits(ctx, itemID, credits); err != nil {
 		return nil, fmt.Errorf("sync item %d: %w", itemID, err)
@@ -220,6 +221,10 @@ func storeCredits(ctx context.Context, deps SyncDeps, lib *library.Library, item
 			continue
 		}
 		name, err := covers.Download(ctx, deps.HTTP, deps.CoversDir, person.ImagePath)
+		if errors.Is(err, covers.ErrTooLarge) {
+			logTooLarge(itemID, fmt.Sprintf("person %d", person.ID), err)
+			continue
+		}
 		if err != nil {
 			failures = append(failures, fmt.Sprintf("person %d: %v", person.ID, err))
 			continue
@@ -287,7 +292,8 @@ func downloadCoverOnly(ctx context.Context, deps SyncDeps, lib *library.Library,
 // (compare-and-set). A failed cover download is returned as a description
 // and the URL stays; the others are still tried. The banner and the
 // thumbnail are optional decoration: a failed download of either keeps its
-// URL and is logged, never returned, so it does not hold the item partial.
+// URL and is logged, never returned, so it does not hold the item partial. The
+// same goes for any image that is too large (logTooLarge).
 // A cancelled context or a storage error is the returned error.
 func downloadItemImages(ctx context.Context, deps SyncDeps, lib *library.Library, it *library.Item) ([]string, error) {
 	type image struct {
@@ -313,6 +319,10 @@ func downloadItemImages(ctx context.Context, deps SyncDeps, lib *library.Library
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
+			if errors.Is(err, covers.ErrTooLarge) {
+				logTooLarge(it.ID, img.what, err)
+				continue
+			}
 			if img.optional {
 				log.Printf("sync item %d: %s: %v (the URL stays)", it.ID, img.what, err)
 				continue
@@ -329,6 +339,13 @@ func downloadItemImages(ctx context.Context, deps SyncDeps, lib *library.Library
 		}
 	}
 	return failures, nil
+}
+
+// logTooLarge notes an image over covers.MaxImageBytes. It is not a failure to
+// retry: the same URL answers with the same size every time, so the URL stays
+// (pages show the remote image) and the sync can finish.
+func logTooLarge(itemID int64, what string, err error) {
+	log.Printf("sync item %d: %s: %v (the URL stays, no retry)", itemID, what, err)
 }
 
 func setState(ctx context.Context, lib *library.Library, id int64, state string) error {

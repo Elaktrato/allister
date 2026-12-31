@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/allister/allister/internal/covers"
 	"github.com/allister/allister/internal/library"
 	"github.com/allister/allister/internal/plugin"
 	"github.com/allister/allister/internal/plugin/plugintest"
@@ -34,10 +35,17 @@ type syncEnv struct {
 	srv   *httptest.Server
 }
 
-// newSyncEnv serves /ok/<n> as images and everything else as 404.
+// newSyncEnv serves /ok/<n> as images, /big/<n> as images over the download
+// limit and everything else as 404.
 func newSyncEnv(t *testing.T) *syncEnv {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/big/") {
+			w.Header().Set("Content-Type", "image/jpeg")
+			w.Write([]byte(jpegMagic))
+			w.Write(make([]byte, covers.MaxImageBytes))
+			return
+		}
 		if !strings.HasPrefix(r.URL.Path, "/ok/") {
 			http.NotFound(w, r)
 			return
@@ -223,6 +231,63 @@ func TestSyncItemManualCoverFailureIsPartialAndKeepsURL(t *testing.T) {
 	}
 	if s := e.saved(t, id); s.SyncState != "partial" || s.CoverPath != e.srv.URL+"/missing" {
 		t.Fatalf("%+v", s)
+	}
+}
+
+// TestSyncItemTooLargeImageIsSettled: an image over the download limit is the
+// same size on every retry, so its URL stays and the sync finishes done
+// instead of being queued again at every start.
+func TestSyncItemTooLargeImageIsSettled(t *testing.T) {
+	for _, source := range []string{"manual", "tvdata"} {
+		e := newSyncEnv(t)
+		id := e.save(t, source, e.srv.URL+"/big/cover")
+		if err := e.run(id); err != nil {
+			t.Fatalf("%s: err = %v", source, err)
+		}
+		if s := e.saved(t, id); s.SyncState != "done" || s.CoverPath != e.srv.URL+"/big/cover" {
+			t.Fatalf("%s: state=%q cover=%q", source, s.SyncState, s.CoverPath)
+		}
+	}
+}
+
+func TestSyncItemTooLargePersonImageIsSettled(t *testing.T) {
+	e := newSyncEnv(t)
+	id := e.save(t, "tvdata", e.srv.URL+"/ok/cover")
+	e.src.Credits = []plugin.Credit{
+		{Role: "actor", Person: person("c1", e.srv.URL+"/big/c1")},
+		{Role: "actor", Person: person("c2", e.srv.URL+"/ok/c2")},
+	}
+	if err := e.run(id); err != nil {
+		t.Fatal(err)
+	}
+	if s := e.saved(t, id); s.SyncState != "done" || !isLocal(s.CoverPath) {
+		t.Fatalf("%+v", s)
+	}
+	var kept, local int
+	for _, p := range e.people(t, id) {
+		if p.ImagePath == e.srv.URL+"/big/c1" {
+			kept++
+		}
+		if isLocal(p.ImagePath) {
+			local++
+		}
+	}
+	if kept != 1 || local != 1 {
+		t.Fatalf("kept URLs = %d, local images = %d, want 1 and 1", kept, local)
+	}
+}
+
+// TestSyncItemTooLargeImageDoesNotHideOtherFailures: a failure that can pass
+// still asks for a retry next to a settled one.
+func TestSyncItemTooLargeImageDoesNotHideOtherFailures(t *testing.T) {
+	e := newSyncEnv(t)
+	id := e.save(t, "tvdata", e.srv.URL+"/big/cover")
+	e.src.Credits = []plugin.Credit{{Role: "actor", Person: person("c1", e.srv.URL+"/missing")}}
+	if err := e.run(id); !errors.Is(err, ErrRetryLater) {
+		t.Fatalf("err = %v, want ErrRetryLater", err)
+	}
+	if s := e.saved(t, id); s.SyncState != "partial" {
+		t.Fatalf("state %q, want partial", s.SyncState)
 	}
 }
 
