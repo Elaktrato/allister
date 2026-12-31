@@ -10,11 +10,13 @@
 #          commands
 #        scripts/release-check.sh --tag-only vX.Y.Z[-rc.N]
 #          only the tag checks the release workflow runs: semantic version,
-#          and the tagged commit (HEAD) is on main (origin/main, else main)
+#          the tagged commit (HEAD) is on main (origin/main, else main), and
+#          its CHANGELOG.md starts with the section of this version (not
+#          checked for -rc.N)
 set -euo pipefail
 
 usage() {
-	sed -n '5,14s/^# \{0,1\}//p' "$0"
+	sed -n '5,16s/^# \{0,1\}//p' "$0"
 }
 
 tag_only=0
@@ -46,6 +48,16 @@ fi
 git rev-parse -q --verify "$main_ref" >/dev/null || fail "no $main_ref branch"
 git merge-base --is-ancestor HEAD "$main_ref" || fail "HEAD ($(git rev-parse --short HEAD)) is not on $main_ref"
 echo "release-check: $(git rev-parse --short HEAD) is on $main_ref"
+
+# an outdated main is on main too: the newest changelog section tells whether
+# this commit is the one to release (a candidate comes before its section)
+if [[ $tag != *-rc.* ]]; then
+	section=$(git show HEAD:CHANGELOG.md | awk '/^## / && !n++')
+	[ -n "$section" ] || fail "CHANGELOG.md has no version section"
+	[[ $section == "## $tag - "* ]] ||
+		fail "CHANGELOG.md of $(git rev-parse --short HEAD) starts with '$section', not '## $tag - YYYY-MM-DD' (wrong commit, or the changelog is not ready)"
+	echo "release-check: CHANGELOG.md starts with $tag"
+fi
 
 if [ "$tag_only" -eq 1 ]; then
 	exit 0
@@ -79,7 +91,7 @@ cat <<EOF
 
 release-check: ready. To release $tag:
 
-  git tag -a $tag -m "Allister $tag"
+  git tag -a $tag -m "Allister $tag" $(git rev-parse HEAD)
   git push origin $tag
 
 The Release workflow then checks the tag again, runs CI, publishes the image
