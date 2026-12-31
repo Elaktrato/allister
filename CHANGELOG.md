@@ -4,13 +4,7 @@ All notable changes to Allister. Versions follow [semantic versioning](https://s
 
 How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - YYYY-MM-DD` section on `main`, run `scripts/release-check.sh vX.Y.Z`, then push an annotated tag (`git tag -a vX.Y.Z -m "Allister vX.Y.Z"`, `git push origin vX.Y.Z`). The Release workflow publishes the image and the GitHub release; its notes list every commit since the previous tag, grouped by Conventional Commit prefix. Details: [docs/ci.md](docs/ci.md#releases).
 
-## Unreleased
-
-### Changed
-
-- **A shorter Edit dialog.** Status and rating share a line, only the progress you track is shown (picking another one under "Track by" swaps the field), and notes, review and tags are folded to one line each that shows what is in them. On a small screen the fields scroll while Save stays in view.
-
-## v0.11.0 - 2026-12-29
+## v0.11.0 - 2026-12-31
 
 Steam achievements with their unlock dates, progress that fills in when you complete something, and tidier cards (migration 00037, backup format 8).
 
@@ -22,6 +16,7 @@ Steam achievements with their unlock dates, progress that fills in when you comp
 
 ### Changed
 
+- **A shorter Edit dialog.** Status and rating share a line, only the progress you track is shown (picking another one under "Track by" swaps the field), and notes, review and tags are folded to one line each that shows what is in them. On a small screen the fields scroll while Save stays in view.
 - **Completing an entry fills its progress.** Setting an entry to completed in the Edit or Add dialog now sets episodes, chapters, volumes and pages to their known totals, a percentage to 100% and an audiobook or movie to its full length. A progress value you change in the same save is kept, and a game's playtime is never touched. Bulk edit does the same, now including audiobooks and movies. Entries you completed earlier without any progress are filled when you save them again.
 - **Tidier cards.** Each progress value has its own line with a short label (S, Ep, Ch, Vol, Pos), and empty ones are left out. Entries tracked in percent, audiobooks and movies now have a progress bar too.
 - **A Steam import never moves a game out of Played**, also with "Always update" and the inactivity rule turned off. Before, such an import set it back to Playing.
