@@ -49,7 +49,7 @@ func (e *totalsEnv) show(t *testing.T, d plugin.ItemData, st library.Status) int
 	return id
 }
 
-func (e *totalsEnv) run(t *testing.T, ctx context.Context, id int64) error {
+func (e *totalsEnv) run(ctx context.Context, t *testing.T, id int64) error {
 	t.Helper()
 	b, err := json.Marshal(TotalsPayload{UserID: 1, ItemID: id, PluginID: "tvo"})
 	if err != nil {
@@ -93,7 +93,7 @@ func TestRefreshTotals(t *testing.T) {
 			id := e.show(t, totalsData("tvdata", "1", "series", c.stored), library.Active)
 			e.src.Data = totalsData("tvdata", "1", c.typ, c.episodes)
 			e.src.Data.Titles[0].Text = "Renamed"
-			if err := e.run(t, context.Background(), id); err != nil {
+			if err := e.run(context.Background(), t, id); err != nil {
 				t.Fatal(err)
 			}
 			if typ, n := e.state(t, id); typ != c.wantType || n != c.wantEpisodes {
@@ -115,7 +115,7 @@ func TestRefreshTotalsAsksOnlyActiveOngoing(t *testing.T) {
 	paused := e.show(t, totalsData("tvdata", "p", "series", 1), library.Paused)
 	ended := e.show(t, totalsData("tvdata", "e", "miniseries", 1), library.Active)
 	for _, id := range []int64{paused, ended, 999} {
-		if err := e.run(t, context.Background(), id); err != nil {
+		if err := e.run(context.Background(), t, id); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -142,7 +142,7 @@ func TestRefreshTotalsSourceErrors(t *testing.T) {
 		{"bad response", context.Background(), plugin.ErrBadResponse, false},
 	} {
 		e.src.Err = c.err
-		err := e.run(t, c.ctx, id)
+		err := e.run(c.ctx, t, id)
 		if c.retry != errors.Is(err, ErrRetryLater) || (!c.retry && err != nil) {
 			t.Errorf("%s: %v, want retry %v", c.name, err, c.retry)
 		}
