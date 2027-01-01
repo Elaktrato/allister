@@ -353,6 +353,10 @@ var scopeCases = map[string]func(f *scopeFixture, u *Library) error{
 		_, err := u.FillFromSource(bg, f.book, d, nil, false)
 		return err
 	},
+	"RaiseTotals": func(f *scopeFixture, u *Library) error {
+		_, err := u.RaiseTotals(bg, f.book, bookData("other"))
+		return err
+	},
 	"MergeItems": func(f *scopeFixture, u *Library) error { return u.MergeItems(bg, f.book, f.other, nil) },
 	"MergeChanges": func(f *scopeFixture, u *Library) error {
 		cs, err := u.MergeChanges(bg, f.book, f.other)

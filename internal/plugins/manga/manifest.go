@@ -69,6 +69,7 @@ func manifest() plugin.Manifest {
 			Tags:       plugin.TermDef{Enabled: true, Label: "Tags", Editable: true, Filterable: true},
 			Repeat:     &plugin.RepeatDef{Action: "Reread", Marker: "Rereading"},
 			Statuses:   statusLabels,
+			Ongoing:    &plugin.OngoingDef{Field: "release_status", Values: slices.Clone(anilist.OngoingStatusValues)},
 			Progress: plugin.ProgressSpec{
 				Eligible: []plugin.ProgressDef{
 					{Key: "chapter", Type: plugin.Count, Label: "Chapter", ShortLabel: "Ch", TotalField: "chapters"},

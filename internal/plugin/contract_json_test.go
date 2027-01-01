@@ -57,6 +57,7 @@ func TestManifestJSONRoundTrip(t *testing.T) {
 			TitleLanguages: []string{"en", "ja"},
 			TitleFallback:  []string{"ja", "en"},
 			AltTitles:      true, Banner: true, Trailer: true, AdultField: "n",
+			Ongoing:      &plugin.OngoingDef{Field: "e", Values: []string{"a"}},
 			Columns:      []plugin.ColumnDef{{Key: "n", Label: "Number", Default: true, Hide: "md"}, {Key: "rating"}},
 			SeriesHint:   &plugin.SeriesHintDef{TitleField: "e", PositionField: "n", ReleaseField: "d"},
 			SeriesFields: []plugin.FieldDef{{Key: "sf", Label: "SF", Type: plugin.FieldNumber, Min: fptr(1), Editable: true}},

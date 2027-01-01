@@ -1,8 +1,8 @@
 package web
 
 // The home page, GET /: one page across every enabled plugin with five
-// sections, each hidden when empty: the year's goals (goalsYear), Up next (active entries as list
-// cards naming the next unit and the releases aired beyond progress), Coming up (the next 7 days of stored releases, the calendar's
+// sections, each hidden when empty: the year's goals (goalsYear), Up next (active entries that
+// are not caught up, as list cards naming the next unit and the releases aired beyond progress), Coming up (the next 7 days of stored releases, the calendar's
 // data), Series in progress and Recently updated. Every section is assembled
 // from bounded per-kind queries merged in Go; rows, cards, +1, status labels
 // and URLs come from the list's own builders.
@@ -100,6 +100,24 @@ func (s *server) enabledManifests(ctx context.Context) []plugin.Manifest {
 	return out
 }
 
+// upNextEntries returns the newest limit active entries across all kinds
+// that have something next: an entry that is caught up on an ongoing item
+// (library.CaughtUp) is left out and takes no place.
+func (s *server) upNextEntries(ctx context.Context, ms []plugin.Manifest, limit int) ([]homeEntry, error) {
+	active := library.Active
+	for n := limit; ; n *= 2 {
+		got, err := s.homeEntries(ctx, ms, &active, n)
+		if err != nil {
+			return nil, err
+		}
+		full := len(got) == n
+		kept := slices.DeleteFunc(got, func(he homeEntry) bool { return library.CaughtUp(he.k, &he.row.Item, he.row.Entry) })
+		if len(kept) >= limit || !full {
+			return kept[:min(limit, len(kept))], nil
+		}
+	}
+}
+
 // homeEntries loads at most limit newest entries per kind (of the status, or
 // any when nil) and returns the newest limit across all kinds.
 func (s *server) homeEntries(ctx context.Context, ms []plugin.Manifest, status *library.Status, limit int) ([]homeEntry, error) {
@@ -137,9 +155,13 @@ func nextLabel(k plugin.KindDef, keys []string, e library.Entry, fields map[stri
 
 // applyUpNext sets the Up next fields of a home card: the next unit and the
 // releases aired beyond progress (absent from aired: none). The home page and
-// the +1 answer on a home card share it.
+// the +1 answer on a home card share it. A card whose +1 reached the known
+// total of an ongoing item says so: the next load of the page leaves it out.
 func applyUpNext(rv *rowView, k plugin.KindDef, row library.Row, aired map[int64]int) {
 	rv.NextLabel = nextLabel(k, row.Item.ProgressKeys, row.Entry, row.Item.Fields)
+	if library.CaughtUp(k, &row.Item, row.Entry) {
+		rv.NextLabel = "Caught up"
+	}
 	rv.Aired = aired[row.Item.ID]
 }
 
@@ -153,8 +175,7 @@ func (s *server) getHome(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := homeView{CalendarURL: "/calendar"}
-	active := library.Active
-	entries, err := s.homeEntries(ctx, ms, &active, homeActiveLimit)
+	entries, err := s.upNextEntries(ctx, ms, homeActiveLimit)
 	if err != nil {
 		s.internalError(w, r, err)
 		return

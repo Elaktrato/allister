@@ -250,6 +250,7 @@ func seriesKind() plugin.KindDef {
 		Tags:       plugin.TermDef{Enabled: true, Label: "Tags", Editable: true, Filterable: true},
 		Repeat:     &plugin.RepeatDef{Action: "Reread", Marker: "Rereading"},
 		Statuses:   seriesStatuses,
+		Ongoing:    &plugin.OngoingDef{Field: "release_status", Values: slices.Clone(anilist.OngoingStatusValues)},
 		Progress: plugin.ProgressSpec{
 			Eligible: []plugin.ProgressDef{
 				{Key: "volume", Type: plugin.Count, Label: "Volume", ShortLabel: "Vol", TotalField: "volumes"},

@@ -342,6 +342,7 @@ func validateKind(p *problems, path string, k KindDef) {
 			p.add(ap, "field %q must offer the value \"yes\"", k.AdultField)
 		}
 	}
+	validateOngoing(p, path+".ongoing", k)
 	// the series edit form always offers every series field and stores none
 	// as required, so a manifest cannot ask otherwise
 	for i, f := range k.SeriesFields {
@@ -835,5 +836,35 @@ func validateRepeat(p *problems, path string, r *RepeatDef) {
 	}
 	for _, f := range []struct{ name, v string }{{"action", r.Action}, {"marker", r.Marker}} {
 		p.requiredLine(path+"."+f.name, f.v, maxRepeatLabelRunes)
+	}
+}
+
+// validateOngoing checks the kind's OngoingDef: an enum field of the kind and
+// at least one of its values, each listed once.
+func validateOngoing(p *problems, path string, k KindDef) {
+	o := k.Ongoing
+	if o == nil {
+		return
+	}
+	i := slices.IndexFunc(k.Fields, func(f FieldDef) bool { return f.Key == o.Field })
+	switch {
+	case i < 0:
+		p.add(path+".field", "unknown field %q", o.Field)
+		return
+	case k.Fields[i].Type != FieldEnum:
+		p.add(path+".field", "field %q must be an enum field", o.Field)
+		return
+	}
+	if len(o.Values) == 0 {
+		p.add(path+".values", "at least one value required")
+	}
+	for j, v := range o.Values {
+		vp := fmt.Sprintf("%s.values[%d]", path, j)
+		if !slices.Contains(k.Fields[i].EnumValues, v) {
+			p.add(vp, "field %q does not offer the value %q", o.Field, v)
+		}
+		if slices.Contains(o.Values[:j], v) {
+			p.add(vp, "duplicate value %q", v)
+		}
 	}
 }

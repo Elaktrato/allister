@@ -1049,6 +1049,24 @@ func TestValidateKindExtras(t *testing.T) {
 			k.AdultField = "adult"
 		}, ".adult_field"},
 		{"adult enum without yes", func(k *plugin.KindDef) { k.AdultField = "type" }, ".adult_field"},
+		{"ongoing", func(k *plugin.KindDef) {
+			k.Ongoing = &plugin.OngoingDef{Field: "type", Values: []string{"series"}}
+		}, ""},
+		{"ongoing with an unknown field", func(k *plugin.KindDef) {
+			k.Ongoing = &plugin.OngoingDef{Field: "nope", Values: []string{"series"}}
+		}, ".ongoing.field: unknown field"},
+		{"ongoing field not enum", func(k *plugin.KindDef) {
+			k.Ongoing = &plugin.OngoingDef{Field: "year", Values: []string{"series"}}
+		}, ".ongoing.field: field \"year\" must be an enum"},
+		{"ongoing without values", func(k *plugin.KindDef) {
+			k.Ongoing = &plugin.OngoingDef{Field: "type"}
+		}, ".ongoing.values: at least one"},
+		{"ongoing with a foreign value", func(k *plugin.KindDef) {
+			k.Ongoing = &plugin.OngoingDef{Field: "type", Values: []string{"nope"}}
+		}, ".ongoing.values[0]: field"},
+		{"ongoing with a value twice", func(k *plugin.KindDef) {
+			k.Ongoing = &plugin.OngoingDef{Field: "type", Values: []string{"series", "series"}}
+		}, ".ongoing.values[1]: duplicate"},
 		{"source refresh on a read-only field", func(k *plugin.KindDef) {
 			k.Fields = append(k.Fields, plugin.FieldDef{Key: "stat", Label: "Stat", Type: plugin.FieldNumber, Show: true, SourceRefresh: true})
 		}, ""},

@@ -255,6 +255,8 @@ func (a *app) registerJobs(ctx context.Context) {
 	// the weekly sequel check asks each chain end once and only fills relations
 	a.queue.Register(jobs.KindSequelCheck, jobs.SequelCheck(syncDeps))
 	a.queue.Register(jobs.KindSchedule, jobs.Schedule(jobs.ScheduleDeps{Library: a.library, Registry: a.registry}))
+	// the daily look for higher totals of ongoing items
+	a.queue.Register(jobs.KindRefreshTotals, jobs.RefreshTotals(syncDeps))
 	a.syncJobs = syncJobs(a.registry)
 	// imports belong to a user and save into that user's library
 	a.imports = importer.New(importer.Deps{
@@ -328,6 +330,7 @@ func (a *app) startWorkers(ctx context.Context) (wait func()) {
 	workers := []func(){
 		func() { pruneSessionsLoop(ctx, a.access) },
 		func() { finishedSchedulesLoop(ctx, a.queue, a.library, a.registry) },
+		func() { ongoingTotalsLoop(ctx, a.queue, a.library) },
 		func() { a.sequels.Run(ctx) },
 		func() { a.notifier.Run(ctx) },
 		func() { a.releases.Run(ctx) },
@@ -530,6 +533,40 @@ func finishedSchedulesLoop(ctx context.Context, queue *jobs.Queue, libStore *lib
 			log.Printf("finished schedules: %v", err)
 		case n > 0:
 			log.Printf("finished schedules: queued %d refreshes", n)
+		}
+	}
+}
+
+// The totals of ongoing items (a running show that gets a new unit) are
+// refreshed daily: a look every hour (the first shortly after start) queues
+// the active entries not asked for a day, spaced like the schedules.
+const (
+	totalsFirst   = 5 * time.Minute
+	totalsEvery   = time.Hour
+	totalsMaxAge  = 24 * time.Hour
+	totalsSpacing = 10 * time.Second
+)
+
+// ongoingTotalsLoop queues the due refreshes of ongoing items
+// (jobs.Queue.EnqueueOngoingTotals) until ctx ends.
+func ongoingTotalsLoop(ctx context.Context, queue *jobs.Queue, libStore *library.Store) {
+	wait := totalsFirst
+	for {
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+		wait = totalsEvery
+		now := time.Now()
+		n, err := queue.EnqueueOngoingTotals(ctx, libStore, now.Add(-totalsMaxAge), now, totalsSpacing)
+		switch {
+		case err != nil && ctx.Err() == nil:
+			log.Printf("ongoing totals: %v", err)
+		case n > 0:
+			log.Printf("ongoing totals: queued %d refreshes", n)
 		}
 	}
 }
