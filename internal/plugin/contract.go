@@ -183,12 +183,15 @@ const (
 	SectionLinks           SectionType = "links"
 	// SectionAchievements lists the item's achievements (see Achievement).
 	SectionAchievements SectionType = "achievements"
+	// SectionGroups lists how many units each group of the item has (see
+	// GroupCount). It needs ProgressSpec.GroupKey.
+	SectionGroups SectionType = "groups"
 )
 
 // SectionTypes returns every section type in a stable order.
 func SectionTypes() []SectionType {
 	return []SectionType{SectionInfo, SectionText, SectionTitles, SectionRelated, SectionPeople,
-		SectionGenres, SectionTags, SectionRecommendations, SectionLinks, SectionAchievements}
+		SectionGenres, SectionTags, SectionRecommendations, SectionLinks, SectionAchievements, SectionGroups}
 }
 
 func validSectionType(t SectionType) bool {

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/allister/allister/internal/plugin"
@@ -59,6 +60,7 @@ type prepared struct {
 	banner   string
 	trailer  *plugin.Trailer // nil: none
 	links    []plugin.Link
+	groups   []plugin.GroupCount
 }
 
 func validLang(s string) bool {
@@ -273,6 +275,9 @@ func (l *Library) prepare(pluginID, kind string, d plugin.ItemData, progress []s
 	if p.links, err = normalizeLinks(d.Links); err != nil {
 		return nil, err
 	}
+	if p.groups, err = normalizeGroups(def, d.Groups); err != nil {
+		return nil, err
+	}
 	return p, nil
 }
 
@@ -405,6 +410,11 @@ func insertItem(ctx context.Context, tx *sql.Tx, userID int64, pluginID, kind st
 	}
 	if err := insertParts(ctx, tx, id, p); err != nil {
 		return 0, err
+	}
+	if len(p.groups) > 0 {
+		if err := replaceGroups(ctx, tx, id, p.groups, time.Now()); err != nil {
+			return 0, err
+		}
 	}
 	return id, nil
 }
@@ -701,6 +711,22 @@ func loadParts(ctx context.Context, q queryer, it *Item) error {
 	}
 	if err := closeRows(rows); err != nil {
 		return fmt.Errorf("load links: %w", err)
+	}
+
+	rows, err = q.QueryContext(ctx, `SELECT number, units FROM item_groups WHERE item_id = ? ORDER BY number`, it.ID)
+	if err != nil {
+		return fmt.Errorf("load groups: %w", err)
+	}
+	for rows.Next() {
+		var g plugin.GroupCount
+		if err := rows.Scan(&g.Number, &g.Units); err != nil {
+			rows.Close()
+			return fmt.Errorf("load groups: %w", err)
+		}
+		it.Groups = append(it.Groups, g)
+	}
+	if err := closeRows(rows); err != nil {
+		return fmt.Errorf("load groups: %w", err)
 	}
 
 	rows, err = q.QueryContext(ctx, `SELECT kind, term, rank, spoiler FROM item_terms WHERE item_id = ? ORDER BY kind, seq`, it.ID)

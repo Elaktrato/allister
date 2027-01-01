@@ -22,7 +22,8 @@ import (
 // the Fields keys it lacks), and credits by role, detail,
 // the people's ids and the counterpart role (never by a person's name);
 // credits only when withCredits is set, and a person already stored keeps
-// its name and URL. An append stops at the list's stored maximum without
+// its name and URL. The groups are the source's own statistic: an answer that
+// has them replaces the stored ones. An append stops at the list's stored maximum without
 // error. It returns the keys written (Change keys, in Change order, with
 // "credits" last when credits were appended); none means nothing changed.
 // A write bumps the item's updated_at like ApplyChanges, never
@@ -50,7 +51,7 @@ func (l *Library) FillFromSource(ctx context.Context, itemID int64, in plugin.It
 		return nil, err
 	}
 	merged := fillMerged(def, it, in)
-	keys := []string{"titles", "genres", "tags", "cover", "banner", "trailer", "links", "relations"}
+	keys := []string{"titles", "genres", "tags", "cover", "banner", "trailer", "links", "relations", "groups"}
 	for _, fd := range def.Fields {
 		keys = append(keys, "field."+fd.Key)
 	}
@@ -122,6 +123,7 @@ func fillMerged(def plugin.KindDef, it *Item, in plugin.ItemData) plugin.ItemDat
 	if links, err := normalizeLinks(in.Links); err == nil {
 		out.Links = appendMissing(it.Links, links, maxLinks, func(k plugin.Link) string { return k.URL })
 	}
+	out.Groups = in.Groups
 	// stored relations the rules no longer accept are left alone
 	if _, err := normalizeRelations(it.Relations); err == nil {
 		out.Relations = fillRelations(it.Relations, in.Relations)

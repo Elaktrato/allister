@@ -417,6 +417,8 @@ func TestUserScopeMigrationRerunIsNoop(t *testing.T) {
 	delete(got, "notified_returns") // 00036, empty
 	delete(got, "achievements")     // 00037, empty
 	delete(got, "achievement_sets") // 00037, empty
+	delete(got, "item_groups")      // 00039, empty
+	delete(got, "item_group_syncs") // 00039, empty
 	got["users"] = dumpTables(t, d2, map[string][]string{"users": {"is_admin", "last_active_at", "profile_accounts", "profile_link_hash", "profile_link_token"}})["users"]
 	compareDumps(t, beforeValues, got)
 }

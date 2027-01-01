@@ -28,6 +28,7 @@ func newSeasonsEnv(t *testing.T) *seasonsEnv {
 	zero := 0.0
 	k.Fields = append(k.Fields, plugin.FieldDef{Key: "seasons", Label: "Seasons", Type: plugin.FieldNumber, Min: &zero, Editable: true})
 	k.Progress.GroupKey = "season"
+	k.Sections = append(k.Sections, plugin.SectionDef{Type: plugin.SectionGroups})
 	for i := range k.Progress.Eligible {
 		if k.Progress.Eligible[i].Key == "season" {
 			k.Progress.Eligible[i].TotalField = "seasons"

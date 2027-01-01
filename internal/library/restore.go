@@ -317,7 +317,7 @@ func (l *Library) planRestore(bi BackupItem) (*restorePlan, error) {
 	d := plugin.ItemData{
 		ItemSummary: plugin.ItemSummary{Source: bi.Source, ID: bi.SourceID, Kind: bi.Kind, Titles: bi.Titles, Fields: fields, CoverURL: bi.CoverURL},
 		ExternalURL: bi.ExternalURL, ExternalIDs: bi.ExternalIDs, Relations: bi.Relations, Genres: bi.Genres, Tags: bi.Tags,
-		BannerURL: bi.Banner, Trailer: tr, Links: bi.Links,
+		BannerURL: bi.Banner, Trailer: tr, Links: bi.Links, Groups: bi.Groups,
 	}
 	p, err := l.prepare(bi.PluginID, bi.Kind, d, bi.ProgressKeys)
 	if err != nil {

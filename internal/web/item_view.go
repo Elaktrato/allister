@@ -80,6 +80,29 @@ type sectionView struct {
 	LoadURL string
 	// Achievements is the achievements section's data.
 	Achievements *achievementsView
+	// Groups are the groups section's rows; MoreGroups the ones folded away.
+	Groups, MoreGroups []groupRow
+}
+
+// groupRow is one group and its unit count ("Volume 2", "12 chapters").
+type groupRow struct{ Name, Units string }
+
+// groupsShown is how many groups the section shows before it folds the rest.
+const groupsShown = 12
+
+// groupRows labels the groups with the kind's group and primary tracks.
+func groupRows(k plugin.KindDef, groups []plugin.GroupCount) []groupRow {
+	group, _ := k.Progress.Track(k.Progress.GroupKey)
+	unit, _ := k.Progress.Track(k.Progress.PrimaryKey)
+	rows := make([]groupRow, len(groups))
+	for i, g := range groups {
+		label := unit.PluralLabel()
+		if g.Units == 1 {
+			label = unit.Label
+		}
+		rows[i] = groupRow{Name: group.Label + " " + strconv.Itoa(g.Number), Units: fmtNum(float64(g.Units)) + " " + lowerFirst(label)}
+	}
+	return rows
 }
 
 type progressView struct{ Label, Value string }
@@ -613,6 +636,13 @@ func (s *server) section(ctx context.Context, li *loadedItem, sec plugin.Section
 		}
 		sv.Achievements = buildAchievements(list, s.location(ctx))
 		return sv, sv.Achievements != nil
+	case plugin.SectionGroups:
+		heading(library.GroupsLabel(k))
+		sv.Groups = groupRows(k, d.Groups)
+		if len(sv.Groups) > groupsShown+1 {
+			sv.Groups, sv.MoreGroups = sv.Groups[:groupsShown], sv.Groups[groupsShown:]
+		}
+		return sv, len(sv.Groups) > 0
 	case plugin.SectionLinks:
 		sv.Links = itemLinks(m, d)
 		return sv, len(sv.Links) > 0

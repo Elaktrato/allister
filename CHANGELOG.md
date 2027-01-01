@@ -8,6 +8,7 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 
 ### Added
 
+- **Episodes per season.** The page of a show from TVmaze or TMDB now lists its seasons and how many episodes each has. Shows already in your library get the list in the background after the update, one show every 10 seconds. For running shows you are watching, the daily check for new episodes keeps it current (migration 00039, backup format 9).
 - **New episodes of running shows arrive by themselves.** Once a day, Allister asks the source of every entry you are watching or reading whether there is more: a higher number of episodes, seasons, chapters or volumes is stored, and so is a changed air or release status. A number never goes down, and nothing else of the entry changes.
 
 ### Changed

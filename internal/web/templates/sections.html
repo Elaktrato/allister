@@ -12,6 +12,7 @@
 {{- else if eq .Type "recommendations"}}{{template "section_recommendations" .}}
 {{- else if eq .Type "links"}}{{template "section_links" .}}
 {{- else if eq .Type "achievements"}}{{template "section_achievements" .}}
+{{- else if eq .Type "groups"}}{{template "section_groups" .}}
 {{- end}}
 {{end}}
 
@@ -121,6 +122,25 @@
   <ul class="flex flex-wrap gap-x-4 gap-y-1 text-sm">
     {{range .Links}}<li><a href="{{.Href}}" rel="noopener noreferrer" class="text-indigo-300 hover:underline">{{.Label}}</a></li>{{end}}
   </ul>
+</section>
+{{end}}
+
+{{define "group_rows"}}
+<ul class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+  {{range .}}<li class="flex items-baseline justify-between gap-3 rounded border border-slate-800 bg-slate-900 px-3 py-2 text-sm"><span class="font-medium">{{.Name}}</span> <span class="text-slate-400">{{.Units}}</span></li>{{end}}
+</ul>
+{{end}}
+
+{{define "section_groups"}}
+<section data-groups>
+  {{template "section_heading" .Heading}}
+  {{template "group_rows" .Groups}}
+  {{with .MoreGroups}}
+  <details class="mt-2">
+    <summary class="cursor-pointer text-sm text-slate-400">Show {{len .}} more</summary>
+    <div class="mt-2">{{template "group_rows" .}}</div>
+  </details>
+  {{end}}
 </section>
 {{end}}
 

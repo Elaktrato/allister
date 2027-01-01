@@ -187,7 +187,7 @@ func TestReplaceRefusesBadArchiveUnchanged(t *testing.T) {
 		want string
 	}{
 		{"corrupt zip", []byte("PK\x03\x04 this is no zip at all"), "not a zip archive"},
-		{"format 9", zipped(header("9") + string(good1) + "]}"), "format version 9"},
+		{"format 10", zipped(header("10") + string(good1) + "]}"), "format version 10"},
 		{"no backup.json", zipOf(t, entry{name: "other.json", body: []byte("{}")}), "no backup.json"},
 		{"damaged after items", zipped(header("2") + string(good1) + `,{"plugin_id": "book", "kind": ,` + string(good2) + "]}"), "damaged"},
 		{"truncated", zipped(header("2") + string(good1) + "," + string(good2[:len(good2)/2])), "damaged"},

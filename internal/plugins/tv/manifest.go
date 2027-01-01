@@ -66,6 +66,7 @@ func showKind() plugin.KindDef {
 		},
 		Sections: []plugin.SectionDef{
 			{Type: plugin.SectionInfo, Label: "Details"},
+			{Type: plugin.SectionGroups, Label: "Episodes per season"},
 			{Type: plugin.SectionText, Field: "synopsis", Label: "Summary"},
 			{Type: plugin.SectionTitles, Label: "Titles"},
 			{Type: plugin.SectionPeople, Label: "Cast", Roles: []string{"actor"}},

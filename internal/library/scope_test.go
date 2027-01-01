@@ -391,6 +391,9 @@ var scopeCases = map[string]func(f *scopeFixture, u *Library) error{
 	"TouchSchedule": func(f *scopeFixture, u *Library) error {
 		return u.TouchSchedule(bg, f.show, f.now)
 	},
+	"SaveGroups": func(f *scopeFixture, u *Library) error {
+		return u.SaveGroups(bg, f.book, []plugin.GroupCount{{Number: 1, Units: 5}}, time.Now())
+	},
 	"SaveAchievements": func(f *scopeFixture, u *Library) error {
 		return u.SaveAchievements(bg, f.book, []plugin.Achievement{{Key: "x", Name: "Mallory"}})
 	},

@@ -14,6 +14,7 @@ func TestBadPayloadIsPermanent(t *testing.T) {
 	handlers := map[string]Handler{
 		KindSyncItem:        SyncItem(SyncDeps{}),
 		KindSeriesCover:     SeriesCover(SyncDeps{}),
+		KindSyncGroups:      SyncGroups(SyncDeps{}),
 		KindSchedule:        Schedule(ScheduleDeps{}),
 		KindScheduledImport: ScheduledImport(ScheduledImportDeps{}),
 	}

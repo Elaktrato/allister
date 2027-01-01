@@ -91,6 +91,10 @@
 // would silently drop them, so it refuses the format. A restore reads formats
 // 1 to 8.
 //
+// Format 9 carries the unit counts of each item's groups ("groups": number
+// and units). An older Allister would silently drop them, so it refuses the
+// format. A restore reads formats 1 to 9.
+//
 // In backup.json "format" and "format_version" must come before "items",
 // "series", "lists", "aliases", "dismissed_duplicates", "goals" and
 // "dismissed_attention" after it, and each of these nine members (and
@@ -143,7 +147,7 @@ const (
 	Format = "allister.backup"
 	// FormatVersion is the backup format version this code writes. A
 	// restore reads it and every older version (MinFormatVersion on).
-	FormatVersion = 8
+	FormatVersion = 9
 	// MinFormatVersion is the oldest format version a restore reads.
 	MinFormatVersion = 1
 	// MaxListed caps every row list of a Report.

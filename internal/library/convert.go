@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/allister/allister/internal/plugin"
 )
@@ -15,8 +16,8 @@ const manualSource = "manual"
 // ConvertToSource turns the manual item itemID into the source item d, in
 // place and in one transaction. The item keeps its id, so its entry, progress
 // and credits stay attached. Source, source id, cover, banner, trailer and
-// external URL are replaced; titles, fields, genres, tags, relations and
-// links are replaced with the same validation and insert code as SaveItem;
+// external URL are replaced; titles, fields, genres, tags, relations,
+// links and groups are replaced with the same validation and insert code as SaveItem;
 // the external ids of the types present in d.ExternalIDs are replaced while
 // ids of other types are kept;
 // sync_state becomes "pending" so the sync job fetches the rest.
@@ -87,6 +88,11 @@ func (l *Library) ConvertToSource(ctx context.Context, itemID int64, d plugin.It
 	}
 	if err := insertParts(ctx, tx, itemID, p); err != nil {
 		return err
+	}
+	if len(p.groups) > 0 {
+		if err := replaceGroups(ctx, tx, itemID, p.groups, time.Now()); err != nil {
+			return err
+		}
 	}
 	if err := clampProgress(ctx, tx, itemID, p.def, &Item{Fields: d.Fields}); err != nil {
 		return err

@@ -60,6 +60,8 @@ type BackupItem struct {
 	// last completed the entry for having all of them.
 	Achievements          []plugin.Achievement `json:"achievements,omitempty"`
 	AchievementsCompleted int                  `json:"achievements_completed,omitempty"`
+	// Groups (format 9) are the unit counts of the item's groups.
+	Groups []plugin.GroupCount `json:"groups,omitempty"`
 }
 
 // BackupTrailer is the trailer of a backed-up item (format 5): its https
@@ -374,6 +376,13 @@ func (l *Library) backupParts(ctx context.Context, ids []int64, items []BackupIt
 			items[i].Links = append(items[i].Links, plugin.Link{Label: a, URL: b})
 			return nil
 		}); err != nil {
+		return err
+	}
+
+	var g plugin.GroupCount
+	if err := l.eachRow(ctx, `SELECT item_id, number, units FROM item_groups WHERE item_id IN (?) ORDER BY item_id, number`, ids,
+		func(r *sql.Rows) (int64, error) { return id, r.Scan(&id, &g.Number, &g.Units) },
+		func(i int) error { items[i].Groups = append(items[i].Groups, g); return nil }); err != nil {
 		return err
 	}
 

@@ -1,6 +1,9 @@
 package tv
 
 import (
+	"maps"
+	"slices"
+
 	"github.com/allister/allister/internal/plugin"
 )
 
@@ -14,6 +17,7 @@ const (
 	maxTags       = 100
 	maxCredits    = 500
 	maxRecs       = 20
+	maxSeasons    = 1000
 )
 
 // showRecord is the source-neutral shape the TV sources map into.
@@ -27,6 +31,8 @@ type showRecord struct {
 	Tags                  []plugin.Tag
 	Credits               []plugin.Credit
 	Recommendations       []plugin.ItemSummary
+	// Seasons are the episode counts by season number.
+	Seasons map[int]int
 }
 
 // showData maps a source record to the contract's Show item.
@@ -43,6 +49,7 @@ func showData(r showRecord) plugin.ItemData {
 		ExternalURL: plugin.HTTPSURL(r.ExternalURL),
 		Genres:      plugin.CleanTerms(r.Genres, maxTermRunes, maxGenres),
 		Tags:        plugin.CleanTags(r.Tags, maxTermRunes, maxTags),
+		Groups:      seasonGroups(r.Seasons),
 	}
 	for key, value := range r.Fields {
 		if key = plugin.SingleLine(key, 40); key == "" {
@@ -74,6 +81,18 @@ func showData(r showRecord) plugin.ItemData {
 		d.ExternalIDs[typ] = value
 	}
 	return d
+}
+
+// seasonGroups returns the seasons that have episodes, by number. Specials
+// (season 0) are left out, as in the episode total.
+func seasonGroups(seasons map[int]int) []plugin.GroupCount {
+	var out []plugin.GroupCount
+	for _, n := range slices.Sorted(maps.Keys(seasons)) {
+		if n >= 1 && seasons[n] >= 1 && len(out) < maxSeasons {
+			out = append(out, plugin.GroupCount{Number: n, Units: seasons[n]})
+		}
+	}
+	return out
 }
 
 func showTitles(ts []plugin.Title) []plugin.Title {

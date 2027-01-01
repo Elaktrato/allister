@@ -30,7 +30,7 @@ func TestBackupRoundTripKeepsDismissedAttention(t *testing.T) {
 	data := a.archive()
 	_, files := open(t, data)
 	body := string(files["backup.json"])
-	if !strings.Contains(body, `"format_version":8`) || strings.Index(body, `"dismissed_attention":[`) < strings.Index(body, `"goals":[`) {
+	if !strings.Contains(body, `"format_version":9`) || strings.Index(body, `"dismissed_attention":[`) < strings.Index(body, `"goals":[`) {
 		t.Fatalf("dismissed_attention missing or out of order: %s", body)
 	}
 
@@ -100,7 +100,7 @@ func TestRestoreRefusesDismissedAttentionBeforeItems(t *testing.T) {
 }
 
 func TestEveryOlderFormatRestoresAndNewerIsRefused(t *testing.T) {
-	for v := 1; v <= 8; v++ {
+	for v := 1; v <= 9; v++ {
 		e := newEnv(t)
 		data := zipOf(t, entry{name: "backup.json", body: []byte(header(strconv.Itoa(v)) + `]}`)})
 		if _, err := e.restore(data, Limits{}, nil); err != nil {
@@ -108,9 +108,9 @@ func TestEveryOlderFormatRestoresAndNewerIsRefused(t *testing.T) {
 		}
 	}
 	e := newEnv(t)
-	_, err := e.restore(zipOf(t, entry{name: "backup.json", body: []byte(header("9") + `]}`)}), Limits{}, nil)
-	if err == nil || !strings.Contains(err.Error(), "format version 9") {
-		t.Fatalf("format 9: %v", err)
+	_, err := e.restore(zipOf(t, entry{name: "backup.json", body: []byte(header("10") + `]}`)}), Limits{}, nil)
+	if err == nil || !strings.Contains(err.Error(), "format version 10") {
+		t.Fatalf("format 10: %v", err)
 	}
 }
 

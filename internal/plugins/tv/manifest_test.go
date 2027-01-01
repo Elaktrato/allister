@@ -18,7 +18,7 @@ func TestManifest(t *testing.T) {
 		t.Fatalf("manifest = %+v", m)
 	}
 	k := m.Kinds[0]
-	if !k.Genres.Enabled || !k.Tags.Enabled || len(k.Sections) != 8 {
+	if !k.Genres.Enabled || !k.Tags.Enabled || len(k.Sections) != 9 {
 		t.Fatalf("kind = %+v", k)
 	}
 	if !slices.Equal(k.Progress.Defaults, []string{"season", "episode", "position"}) || k.Progress.PrimaryKey != "episode" {
