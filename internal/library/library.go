@@ -82,6 +82,8 @@ type Item struct {
 	Trailer *plugin.Trailer
 	// Links are the source's labelled links, in stored order.
 	Links []plugin.Link
+	// Groups are the unit counts of the item's groups, by number.
+	Groups []plugin.GroupCount
 }
 
 // Person is a stored person (author, actor, character, ...), scoped to the

@@ -1095,3 +1095,16 @@ func TestProfilePrefixesAreReserved(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateGroupsSectionNeedsGroupKey(t *testing.T) {
+	m := plugintest.TVPlugin().M
+	k := &m.Kinds[0]
+	k.Sections = append(k.Sections, plugin.SectionDef{Type: plugin.SectionGroups})
+	if err := plugin.Validate(m); err == nil || !strings.Contains(err.Error(), "groups section requires progress.group_key") {
+		t.Fatalf("without a group track: %v", err)
+	}
+	k.Progress.GroupKey = "season"
+	if err := plugin.Validate(m); err != nil {
+		t.Fatal(err)
+	}
+}

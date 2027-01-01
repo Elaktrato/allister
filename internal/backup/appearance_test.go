@@ -289,10 +289,10 @@ func TestBackupRestoreAppliesAppearanceOnlyAfterTheHeader(t *testing.T) {
 	file := hex.EncodeToString(sum[:]) + ".woff2"
 	look := `{"preset":"forest","palette":null,"font":"upload-1","font_scale":"large","fonts":[{"id":1,"name":"Sneaky","file":"` + file + `","format":"woff2"}]}`
 	for name, head := range map[string]string{
-		"appearance first, newer version": `{"appearance":` + look + `,"format":"` + Format + `","format_version":9,"items":[]}`,
+		"appearance first, newer version": `{"appearance":` + look + `,"format":"` + Format + `","format_version":10,"items":[]}`,
 		"appearance first, wrong format":  `{"appearance":` + look + `,"format":"something.else","format_version":1,"items":[]}`,
-		"appearance first, no items, v9":  `{"appearance":` + look + `,"format":"` + Format + `","format_version":9}`,
-		"header first, newer version":     `{"format":"` + Format + `","format_version":9,"appearance":` + look + `,"items":[]}`,
+		"appearance first, no items, v10": `{"appearance":` + look + `,"format":"` + Format + `","format_version":10}`,
+		"header first, newer version":     `{"format":"` + Format + `","format_version":10,"appearance":` + look + `,"items":[]}`,
 		"appearance first, no version":    `{"appearance":` + look + `,"format":"` + Format + `","items":[]}`,
 	} {
 		data := zipOf(t, entry{name: "backup.json", body: []byte(head)}, entry{name: "fonts/" + file, body: good})

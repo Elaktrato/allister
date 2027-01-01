@@ -257,19 +257,16 @@ func tvmazeData(s tvShow, eps []tvEpisode) plugin.ItemData {
 		n := float64(y)
 		fields["year"] = plugin.FieldValue{Num: &n}
 	}
-	seasons, episodes := 0, 0
-	seenSeasons := map[int]bool{}
+	episodes := 0
+	seasons := map[int]int{}
 	for _, e := range eps {
 		if e.Season >= 1 {
 			episodes++
-			if !seenSeasons[e.Season] {
-				seenSeasons[e.Season] = true
-				seasons++
-			}
+			seasons[e.Season]++
 		}
 	}
-	if seasons > 0 {
-		n := float64(seasons)
+	if len(seasons) > 0 {
+		n := float64(len(seasons))
 		fields["seasons"] = plugin.FieldValue{Num: &n}
 	}
 	if episodes > 0 {
@@ -311,7 +308,7 @@ func tvmazeData(s tvShow, eps []tvEpisode) plugin.ItemData {
 		Source: SourceTVmaze, ID: fmt.Sprint(s.ID),
 		Titles: []plugin.Title{{Lang: "en", Text: s.Name}},
 		Fields: fields, CoverURL: showImage(s.Image), ExternalURL: showURL(s.ID),
-		ExternalIDs: ext, Genres: s.Genres,
+		ExternalIDs: ext, Genres: s.Genres, Seasons: seasons,
 	})
 }
 

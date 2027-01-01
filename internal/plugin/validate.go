@@ -386,6 +386,9 @@ func validateKind(p *problems, path string, k KindDef) {
 		if s.Type == SectionTags && !k.Tags.Enabled {
 			p.add(sp, "tags section requires tags to be enabled")
 		}
+		if s.Type == SectionGroups && k.Progress.GroupKey == "" {
+			p.add(sp, "groups section requires progress.group_key")
+		}
 		if s.Field != "" {
 			if _, ok := fields[s.Field]; !ok {
 				p.add(sp+".field", "no field %q", s.Field)

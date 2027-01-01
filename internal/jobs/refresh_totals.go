@@ -29,7 +29,7 @@ type TotalsPayload struct {
 
 // RefreshTotals returns the handler of refresh_totals jobs: it asks the
 // item's source (Details) and raises the item's totals
-// (library.RaiseTotals). Only an active entry of an ongoing item is asked.
+// (library.RaiseTotals) and its group counts (library.SaveGroups). Only an active entry of an ongoing item is asked.
 // Rate limits and outages retry later. Every other trouble of the source
 // ends the job as done, because the next day asks again.
 func RefreshTotals(deps SyncDeps) Handler {
@@ -81,7 +81,9 @@ func refreshTotals(ctx context.Context, deps SyncDeps, p TotalsPayload) error {
 		log.Printf("refresh totals of item %d: %v", it.ID, err)
 		return nil
 	}
-	_, err = lib.RaiseTotals(ctx, it.ID, data)
+	if _, err = lib.RaiseTotals(ctx, it.ID, data); err == nil && len(data.Groups) > 0 {
+		err = lib.SaveGroups(ctx, it.ID, data.Groups, time.Now())
+	}
 	switch {
 	case errors.Is(err, library.ErrNoEntry):
 		return nil // deleted meanwhile

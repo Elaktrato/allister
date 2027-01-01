@@ -13,7 +13,7 @@ import (
 // user; progress_upgrades is instance-wide and stays).
 var replaceTables = []string{"items", "entries", "entry_runs", "run_progress", "unit_notes", "entry_events", "entry_user_tags",
 	"user_tags", "lists", "list_items", "series", "series_parts", "series_fields", "item_aliases", "dismissed_duplicates", "dismissed_attention",
-	"credits", "people", "item_titles", "item_fields", "item_terms", "external_ids", "goals", "achievements", "achievement_sets"}
+	"credits", "people", "item_titles", "item_fields", "item_terms", "external_ids", "goals", "achievements", "achievement_sets", "item_groups", "item_group_syncs"}
 
 // fillLibrary stores items with entries, notes, own tags, a list, a series,
 // an alias, a dismissed pair, credits and a progress upgrade record.
@@ -82,6 +82,12 @@ func fillLibrary(t *testing.T, e *env) (a, b int64) {
 		t.Fatal(err)
 	}
 	if _, err := e.db.Exec(`INSERT INTO progress_upgrades(plugin_id, kind, upgrade_id, items, applied_at) VALUES ('book', 'book', 'u1', 0, '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.Exec(`INSERT INTO item_groups(item_id, number, units) VALUES (?, 1, 5)`, a); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.Exec(`INSERT INTO item_group_syncs(item_id, synced_at) VALUES (?, '2026-01-01T00:00:00Z')`, a); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.lib.SaveAchievements(ctx, a, []plugin.Achievement{{Key: "x", Name: "First"}}); err != nil {

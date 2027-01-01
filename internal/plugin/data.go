@@ -95,6 +95,17 @@ type ItemData struct {
 	Trailer *Trailer `json:"trailer,omitempty"`
 	// Links are further external links of the item (label and HTTPS URL).
 	Links []Link `json:"links,omitempty"`
+	// Groups are the unit counts of the item's groups, when the kind has a
+	// group track (ProgressSpec.GroupKey). Empty means that the source does
+	// not know them.
+	Groups []GroupCount `json:"groups,omitempty"`
+}
+
+// GroupCount is how many units of the primary track one group of an item
+// has: group Number of the group track has Units units. Both are 1 or more.
+type GroupCount struct {
+	Number int `json:"number"`
+	Units  int `json:"units"`
 }
 
 // Trailer is a link to an item's trailer with an optional thumbnail.

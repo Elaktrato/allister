@@ -215,7 +215,7 @@ func (l *Library) itemDataTx(ctx context.Context, q queryer, id int64) (*Item, p
 	d := plugin.ItemData{
 		ItemSummary: plugin.ItemSummary{Source: it.Source, ID: it.SourceID, Kind: it.Kind, Titles: it.Titles, Fields: it.Fields, CoverURL: it.CoverPath},
 		ExternalURL: it.ExternalURL, ExternalIDs: it.ExternalIDs, Relations: it.Relations, Genres: it.Genres, Tags: it.Tags,
-		BannerURL: it.BannerPath, Trailer: it.Trailer, Links: it.Links,
+		BannerURL: it.BannerPath, Trailer: it.Trailer, Links: it.Links, Groups: it.Groups,
 	}
 	saved, err := loadCredits(ctx, q, l.userID, id)
 	if err != nil {

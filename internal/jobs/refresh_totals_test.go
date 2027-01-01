@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -192,4 +193,32 @@ func TestEnqueueOngoingTotals(t *testing.T) {
 	look(0) // asked today
 	clk.Advance(25 * time.Hour)
 	look(2)
+}
+
+// TestRefreshTotalsStoresGroups: the daily answer also brings the group
+// counts up to date, and an answer without them keeps the stored ones.
+func TestRefreshTotalsStoresGroups(t *testing.T) {
+	e := newSyncEnv(t)
+	p := plugintest.TVPlugin(plugintest.WithID("tvo"))
+	k := &p.M.Kinds[0]
+	k.Ongoing = &plugin.OngoingDef{Field: "type", Values: []string{"series"}}
+	k.Progress.GroupKey = "season"
+	if err := e.reg.Register(p); err != nil {
+		t.Fatal(err)
+	}
+	te := &totalsEnv{syncEnv: e, src: p.Sources["tvdata"].(*plugintest.FakeSource)}
+	stored := totalsData("tvdata", "1", "series", 1)
+	stored.Groups = []plugin.GroupCount{{Number: 1, Units: 1}}
+	id := te.show(t, stored, library.Active)
+	te.src.Data = totalsData("tvdata", "1", "series", 2)
+	want := []plugin.GroupCount{{Number: 1, Units: 2}}
+	for _, answer := range [][]plugin.GroupCount{want, nil} {
+		te.src.Data.Groups = answer
+		if err := te.run(context.Background(), t, id); err != nil {
+			t.Fatal(err)
+		}
+		if got := te.saved(t, id).Groups; !slices.Equal(got, want) {
+			t.Fatalf("groups = %v, want %v", got, want)
+		}
+	}
 }

@@ -15,7 +15,7 @@ import (
 
 // Change is one part of an item whose incoming data (a source's answer, or
 // another item) differs from the stored data. Key is stable: "field.<key>",
-// "titles", "genres", "tags", "cover", "banner", "trailer", "links",
+// "titles", "groups", "genres", "tags", "cover", "banner", "trailer", "links",
 // "relations" or "credits". Stored and Incoming are plain display strings;
 // Added and Removed hold the item labels of a list part ("lang: text"
 // titles, "kind: title" relations, "role: name" credits, "label (host)" links).
@@ -41,7 +41,7 @@ type changePart struct {
 type listItem struct{ key, label string }
 
 // ItemChanges compares the incoming data with the stored item and returns one
-// Change per differing part, ordered titles, fields (manifest order), genres,
+// Change per differing part, ordered titles, fields (manifest order), groups, genres,
 // tags, cover, banner, trailer, links, relations, credits. A missing or empty
 // incoming value is never a difference: a field absent from in.Fields or
 // without a value, empty titles, genres, tags, links or relations, an empty
@@ -109,7 +109,7 @@ func (l *Library) applyChangesTx(ctx context.Context, tx *sql.Tx, itemID int64, 
 		return nil, err
 	}
 	known := map[string]bool{"titles": true, "genres": true, "tags": true, "cover": true,
-		"banner": true, "trailer": true, "links": true, "relations": true, "credits": true}
+		"banner": true, "trailer": true, "links": true, "relations": true, "credits": true, "groups": true}
 	for _, fd := range def.Fields {
 		known["field."+fd.Key] = true
 	}
@@ -178,6 +178,9 @@ func (l *Library) changeParts(ctx context.Context, q queryer, itemID int64, in p
 		if p, ok := fieldPart(it, fd, in.Fields); ok {
 			parts = append(parts, p)
 		}
+	}
+	if p, ok := groupsPart(def, it, in.Groups); ok {
+		parts = append(parts, p)
 	}
 	if p, ok := genresPart(def, it, in.Genres); ok {
 		parts = append(parts, p)

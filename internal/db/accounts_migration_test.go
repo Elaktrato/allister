@@ -34,6 +34,8 @@ func TestAccountsMigration(t *testing.T) {
 	delete(after, "notified_returns") // 00036, empty
 	delete(after, "achievements")     // 00037, empty
 	delete(after, "achievement_sets") // 00037, empty
+	delete(after, "item_groups")      // 00039, empty
+	delete(after, "item_group_syncs") // 00039, empty
 	compareDumps(t, before, after)
 	if n := rowCount(t, d, `SELECT count(*) FROM users WHERE id = 1 AND is_admin = 1 AND last_active_at IS NULL AND username = 'owner'`); n != 1 {
 		t.Error("user 1 is not the admin with its name kept")

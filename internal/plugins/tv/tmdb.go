@@ -23,6 +23,7 @@ type tmdbShow struct {
 	Homepage         string                  `json:"homepage"`
 	NumberOfSeasons  int                     `json:"number_of_seasons"`
 	NumberOfEpisodes int                     `json:"number_of_episodes"`
+	Seasons          []tmdbSeason            `json:"seasons"`
 	EpisodeRunTime   []int                   `json:"episode_run_time"`
 	Genres           []struct{ Name string } `json:"genres"`
 	Networks         []struct{ Name string } `json:"networks"`
@@ -41,6 +42,11 @@ type tmdbShow struct {
 		TVDBID *int   `json:"tvdb_id"`
 		IMDBID string `json:"imdb_id"`
 	} `json:"external_ids"`
+}
+
+type tmdbSeason struct {
+	SeasonNumber int `json:"season_number"`
+	EpisodeCount int `json:"episode_count"`
 }
 
 type tmdbCast struct {
@@ -211,11 +217,15 @@ func tmdbData(s tmdbShow) plugin.ItemData {
 	if s.ExternalIDs.IMDBID != "" {
 		ext["imdb"] = s.ExternalIDs.IMDBID
 	}
+	seasons := make(map[int]int, len(s.Seasons))
+	for _, se := range s.Seasons {
+		seasons[se.SeasonNumber] = se.EpisodeCount
+	}
 	return showData(showRecord{
 		Source: SourceTMDB, ID: fmt.Sprint(s.ID),
 		Titles: []plugin.Title{{Lang: "en", Text: s.Name}, {Lang: "original", Text: s.OriginalName}},
 		Fields: fields, CoverURL: tmdbCover(s.PosterPath), ExternalURL: tmdbURL(s.ID),
-		ExternalIDs: ext, Genres: genres, Tags: tags,
+		ExternalIDs: ext, Genres: genres, Tags: tags, Seasons: seasons,
 	})
 }
 

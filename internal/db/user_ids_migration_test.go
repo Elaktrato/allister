@@ -21,7 +21,7 @@ func TestUserIDsMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	if v, err := goose.GetDBVersion(d); err != nil || v != latestVersion || latestVersion != 38 {
+	if v, err := goose.GetDBVersion(d); err != nil || v != latestVersion || latestVersion != 39 {
 		t.Fatalf("version = %d, %v", v, err)
 	}
 	after := dumpTables(t, d, newUsersCols)
@@ -32,6 +32,8 @@ func TestUserIDsMigration(t *testing.T) {
 	delete(after, "notified_returns") // 00036, empty
 	delete(after, "achievements")     // 00037, empty
 	delete(after, "achievement_sets") // 00037, empty
+	delete(after, "item_groups")      // 00039, empty
+	delete(after, "item_group_syncs") // 00039, empty
 	compareDumps(t, before, after)
 	if _, err := d.Exec(`INSERT INTO user_ids(high) VALUES(NULL)`); err == nil {
 		t.Error("a NULL high accepted")

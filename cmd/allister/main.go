@@ -257,6 +257,8 @@ func (a *app) registerJobs(ctx context.Context) {
 	a.queue.Register(jobs.KindSchedule, jobs.Schedule(jobs.ScheduleDeps{Library: a.library, Registry: a.registry}))
 	// the daily look for higher totals of ongoing items
 	a.queue.Register(jobs.KindRefreshTotals, jobs.RefreshTotals(syncDeps))
+	// the group counts of items saved before they were stored
+	a.queue.Register(jobs.KindSyncGroups, jobs.SyncGroups(syncDeps))
 	a.syncJobs = syncJobs(a.registry)
 	// imports belong to a user and save into that user's library
 	a.imports = importer.New(importer.Deps{
@@ -331,6 +333,7 @@ func (a *app) startWorkers(ctx context.Context) (wait func()) {
 		func() { pruneSessionsLoop(ctx, a.access) },
 		func() { finishedSchedulesLoop(ctx, a.queue, a.library, a.registry) },
 		func() { ongoingTotalsLoop(ctx, a.queue, a.library) },
+		func() { groupsLoop(ctx, a.queue, a.library, a.registry) },
 		func() { a.sequels.Run(ctx) },
 		func() { a.notifier.Run(ctx) },
 		func() { a.releases.Run(ctx) },
@@ -567,6 +570,43 @@ func ongoingTotalsLoop(ctx context.Context, queue *jobs.Queue, libStore *library
 			log.Printf("ongoing totals: %v", err)
 		case n > 0:
 			log.Printf("ongoing totals: queued %d refreshes", n)
+		}
+	}
+}
+
+// Items saved before the group counts were stored (how many units each group
+// has) are asked for them once: the first look comes soon after the start, so
+// a library fills up right after the update. Later looks find items that had
+// no usable credential or came from an older backup.
+const (
+	groupsFirst   = 2 * time.Minute
+	groupsEvery   = 6 * time.Hour
+	groupsSpacing = 10 * time.Second
+)
+
+// groupsLoop queues the missing group counts
+// (jobs.Queue.EnqueueMissingGroups) until ctx ends.
+func groupsLoop(ctx context.Context, queue *jobs.Queue, libStore *library.Store, reg *plugin.Registry) {
+	provided := func(pluginID, source string) bool {
+		p, ok := reg.Get(pluginID)
+		return ok && p.Source(source) != nil
+	}
+	wait := groupsFirst
+	for {
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+		wait = groupsEvery
+		n, err := queue.EnqueueMissingGroups(ctx, libStore, provided, time.Now(), groupsSpacing)
+		switch {
+		case err != nil && ctx.Err() == nil:
+			log.Printf("group counts: %v", err)
+		case n > 0:
+			log.Printf("group counts: queued %d items", n)
 		}
 	}
 }
