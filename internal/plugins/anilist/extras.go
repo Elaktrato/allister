@@ -26,6 +26,9 @@ const (
 // ReleaseStatusValues are the values of the release_status enum field.
 var ReleaseStatusValues = []string{"finished", "releasing", "upcoming", "hiatus", "cancelled"}
 
+// OngoingStatusValues are the release statuses that can still bring new units.
+var OngoingStatusValues = []string{"releasing", "upcoming", "hiatus"}
+
 // SeasonValues are the values of the anime season enum field.
 var SeasonValues = []string{"winter", "spring", "summer", "fall"}
 

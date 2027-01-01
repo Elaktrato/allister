@@ -331,6 +331,18 @@ type KindDef struct {
 	// AdultField names an enum field of the kind whose value "yes" marks an
 	// adult item.
 	AdultField string `json:"adult_field,omitempty"`
+	// Ongoing says how to tell that more units of an item will be released.
+	// Optional; without it the core treats every known total as final.
+	Ongoing *OngoingDef `json:"ongoing,omitempty"`
+}
+
+// OngoingDef names an enum field of the kind and those of its values that
+// mean more units can still be released. The core hides an active entry at
+// its known total from Up next while the item is ongoing, and asks the
+// source once a day for higher totals and the field's current value.
+type OngoingDef struct {
+	Field  string   `json:"field"`
+	Values []string `json:"values"`
 }
 
 // AltTitleLang is the reserved title language of alternative titles. It must

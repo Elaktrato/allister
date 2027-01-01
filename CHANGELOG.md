@@ -6,6 +6,14 @@ How a release is cut: move the entries under "Unreleased" to a new `## vX.Y.Z - 
 
 ## Unreleased
 
+### Added
+
+- **New episodes of running shows arrive by themselves.** Once a day, Allister asks the source of every entry you are watching or reading whether there is more: a higher number of episodes, seasons, chapters or volumes is stored, and so is a changed air or release status. A number never goes down, and nothing else of the entry changes.
+
+### Changed
+
+- **Up next leaves out what you are caught up on.** When you have seen every episode so far of a show that still runs (1 of 1, for example), its card leaves the home page. It comes back when a new episode raises the total, or when the show ends, so that you can complete it. The entry stays in your list as Watching. The same applies to anime, manga and light novels.
+
 ### Fixed
 
 - **Game covers imported from Yamtrack load again.** Yamtrack links IGDB's original images, which can be over 10 MB and were refused. Allister now uses IGDB's display size, also for games already in your list (migration 00038).

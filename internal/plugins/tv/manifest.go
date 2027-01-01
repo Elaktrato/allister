@@ -40,9 +40,10 @@ func showKind() plugin.KindDef {
 			{Key: "started_on", Label: "Started", Type: plugin.FieldDate, Show: true, Editable: true},
 			{Key: "ended_on", Label: "Ended", Type: plugin.FieldDate, Show: true, Editable: true},
 		},
-		Genres: plugin.TermDef{Enabled: true, Label: "Genres", Editable: true, Filterable: true},
-		Tags:   plugin.TermDef{Enabled: true, Label: "Tags", Editable: true, Filterable: true},
-		Repeat: &plugin.RepeatDef{Action: "Rewatch", Marker: "Rewatching"},
+		Genres:  plugin.TermDef{Enabled: true, Label: "Genres", Editable: true, Filterable: true},
+		Tags:    plugin.TermDef{Enabled: true, Label: "Tags", Editable: true, Filterable: true},
+		Ongoing: &plugin.OngoingDef{Field: "air_status", Values: []string{"running", "upcoming"}},
+		Repeat:  &plugin.RepeatDef{Action: "Rewatch", Marker: "Rewatching"},
 		Length: []plugin.LengthDef{
 			{Key: "total", Label: "Total time", UnitsField: "episodes", PerUnitField: "runtime"},
 			{Key: "episodes", Label: "Episodes", UnitsField: "episodes"},

@@ -11,6 +11,7 @@ import (
 
 	"github.com/allister/allister/internal/library"
 	"github.com/allister/allister/internal/plugin"
+	"github.com/allister/allister/internal/plugin/plugintest"
 )
 
 // stamp sets the entry's update time (the library stamps "now" in whole
@@ -431,4 +432,56 @@ func TestHomeIncrementSwapKeepsNextAndAired(t *testing.T) {
 	// the list's swapped card stays plain
 	b = post("/tv")
 	mustNotContain(t, b, "aired", "data-next")
+}
+
+// ongoingSeries makes the fixture shows of type "series" ongoing.
+func ongoingSeries(_, tv *plugintest.Plugin) {
+	tv.M.Kinds[0].Ongoing = &plugin.OngoingDef{Field: "type", Values: []string{"series"}}
+}
+
+// TestHomeUpNextHidesCaughtUp: an ongoing show at its known total is not in
+// Up next, takes no card's place and returns when the total rises.
+func TestHomeUpNextHidesCaughtUp(t *testing.T) {
+	e := newFixtureEnv(t, ongoingSeries)
+	ctx := context.Background()
+	active := func(ep float64) library.Entry {
+		return library.Entry{Status: library.Active, Progress: map[string]float64{"episode": ep}}
+	}
+	old := time.Date(2025, 12, 1, 10, 0, 0, 0, time.UTC)
+	for i := range 12 {
+		e.stamp(t, e.addFixture(t, "tv", "show", upNextShow(fmt.Sprint("o", i), fmt.Sprintf("Older%02d", i), 5), active(1)), old)
+	}
+	// newer than the others, so a filter after the limit would lose cards
+	var id int64
+	for i := range 14 {
+		id = e.addFixture(t, "tv", "show", upNextShow(fmt.Sprint("c", i), fmt.Sprintf("Caught%02d", i), 1), active(1))
+	}
+	ended := upNextShow("m", "Ended Show", 1)
+	ended.Fields["type"] = plugin.FieldValue{Text: "miniseries"}
+	e.stamp(t, e.addFixture(t, "tv", "show", ended, active(1)), old.Add(time.Hour))
+
+	sec := section(t, e.get("/").Body.String(), "Up next")
+	mustNotContain(t, sec, "Caught")
+	mustContain(t, sec, "Ended Show") // nothing more will come: it waits to be completed
+	if n := strings.Count(sec, "<div data-card class"); n != 12 {
+		t.Fatalf("cards: %d, want 12", n)
+	}
+	mustContain(t, e.get("/tv").Body.String(), "Caught13") // still in the list
+
+	two := 2.0
+	if _, err := e.lib.RaiseTotals(ctx, id, plugin.ItemData{ItemSummary: plugin.ItemSummary{Fields: map[string]plugin.FieldValue{"episodes": {Num: &two}}}}); err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, cardOf(t, section(t, e.get("/").Body.String(), "Up next"), "Caught13"), "Episode 2")
+}
+
+// TestHomeIncrementToCaughtUp: the +1 that reaches the total answers a card
+// that says so; the next load of the page leaves it out.
+func TestHomeIncrementToCaughtUp(t *testing.T) {
+	e := newFixtureEnv(t, ongoingSeries)
+	id := e.addFixture(t, "tv", "show", upNextShow("1", "Dark", 1), library.Entry{Status: library.Active})
+	mustContain(t, cardOf(t, e.get("/").Body.String(), "Dark"), "Episode 1")
+	rec := e.do("POST", fmt.Sprintf("/list/%d/increment", id), url.Values{"return": {"/"}, "view": {"cards"}}, true)
+	mustContain(t, rec.Body.String(), "Caught up")
+	mustNotContain(t, e.get("/").Body.String(), ">Up next</h2>")
 }

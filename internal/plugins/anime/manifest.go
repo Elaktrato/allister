@@ -73,6 +73,7 @@ func manifest() plugin.Manifest {
 			Statuses: plugin.StatusLabels{
 				Planned: "Plan to watch", Active: "Watching", Paused: "Paused", Completed: "Completed", Dropped: "Dropped",
 			},
+			Ongoing: &plugin.OngoingDef{Field: "release_status", Values: slices.Clone(anilist.OngoingStatusValues)},
 			Progress: plugin.ProgressSpec{
 				Eligible:     []plugin.ProgressDef{{Key: "episode", Type: plugin.Count, Label: "Episode", TotalField: "episodes"}},
 				Defaults:     []string{"episode"},
